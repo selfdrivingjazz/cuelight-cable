@@ -4,7 +4,7 @@ import { loadPresentation, type Occurrence, type Presentation, type Presentation
 import { initialRuntimeState, runtimeReducer, type RuntimeAction, type RuntimeState } from "./state";
 import { CableServerSource, GuideLinkError, mediaSources, type CuelightApp, type GuideSession, type RemoteDescriptor, type RemoteEvent } from "./cuelightApp";
 import { globalRemoteAction } from "./remoteActions";
-import { FileSurface, GalleryOverlay, LivePreview, useAudioBed, useBoundary } from "./playback";
+import { FileSurface, GalleryOverlay, LivePreview, useGalleryBand, useAudioBed, useBoundary } from "./playback";
 import { bedSlot, joinOffset, liveOccurrence, playbackKey } from "./playout";
 import { useControlBridge } from "./controlBridge";
 import { LegacyGuide } from "./components/LegacyGuide";
@@ -362,7 +362,8 @@ function PlayerSurface({ occurrence, gallery, onReady, onExpired, onFailure, onB
         else { connect(); onReady(); }
       }} />
     : <FileSurface key={`${key}:${Boolean(app)}`} app={app} occurrence={occurrence} video={video} muted={programMuted || blockedVideo} volume={volume / 100 * ((occurrence.volume ?? 100) / 100)} onReady={onReady} onExpired={onExpired} onFailure={onFailure} onBlocked={() => setBlockedVideoKey(key)} />;
-  return <section className="player-surface" aria-label="Cable player">
+  const band = useGalleryBand(occurrence, gallery);
+  return <section className="player-surface" data-band={band || undefined} aria-label="Cable player">
     <div className="player-viewport" data-fit={occurrence.fit ?? "fit"}>{media}</div>
     <audio ref={audio} preload="auto" />
     <GalleryOverlay occurrence={occurrence} byDefault={gallery} />
