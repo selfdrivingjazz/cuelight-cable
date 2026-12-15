@@ -1,4 +1,5 @@
 import type { Occurrence, Presentation } from "./presentation";
+import { liveOccurrence, playbackKey } from "./playout";
 
 export type RuntimeState =
   | { kind: "boot" }
@@ -18,7 +19,8 @@ export type RuntimeAction =
   | { type: "REVISION_FAILED"; message: string }
   | { type: "RETRY_REVISION" }
   | { type: "SYNC_REVISION"; presentation: Presentation }
-  | { type: "REFRESH_REVISION"; presentation: Presentation }
+  | { type: "REFRESH_REVISION"; presentation: Presentation; now: number }
+  | { type: "ADVANCE_LIVE"; now: number }
   | { type: "SELECT_CHANNEL"; channelId: string }
   | { type: "SELECT_PROGRAM"; occurrence: Occurrence }
   | { type: "TUNE_LIVE"; occurrence: Occurrence }
@@ -55,8 +57,12 @@ export function runtimeReducer(state: RuntimeState, action: RuntimeAction): Runt
         if (synced.kind === "stale-offline") return { ...synced, selectedId };
         return synced;
       }
-      return { ...state, presentation: action.presentation };
+      return "occurrence" in state
+        ? reconcilePlayer(state, action.presentation, action.now)
+        : { ...state, presentation: action.presentation };
     }
+    case "ADVANCE_LIVE":
+      return "occurrence" in state ? reconcilePlayer(state, state.presentation, action.now) : state;
     case "SELECT_CHANNEL":
       if (state.kind !== "ready" && state.kind !== "stale-offline") return state;
       return { ...state, selectedId: action.channelId };
@@ -65,6 +71,7 @@ export function runtimeReducer(state: RuntimeState, action: RuntimeAction): Runt
       return { kind: "warming", presentation: state.presentation, occurrence: action.occurrence };
     case "TUNE_LIVE":
       if (!("presentation" in state)) return state;
+      if ((state.kind === "player-opening" || state.kind === "player-ready") && playbackKey(state.occurrence) === playbackKey(action.occurrence)) return state;
       return { kind: "player-opening", presentation: state.presentation, occurrence: action.occurrence };
     case "ARTIFACT_READY":
       if (state.kind !== "warming") return state;
@@ -95,4 +102,13 @@ export function runtimeReducer(state: RuntimeState, action: RuntimeAction): Runt
       if (!("presentation" in state)) return state;
       return { kind: "diagnostics", presentation: state.presentation };
   }
+}
+
+function reconcilePlayer(state: Extract<RuntimeState, { occurrence: Occurrence }>, presentation: Presentation, now: number): RuntimeState {
+  const occurrence = liveOccurrence(presentation, state.occurrence.channelId, now);
+  if (!occurrence) return { kind: "ready", presentation, mode: "guide", selectedId: state.occurrence.channelId };
+  if (playbackKey(occurrence) === playbackKey(state.occurrence)) {
+    return occurrence === state.occurrence && presentation === state.presentation ? state : { ...state, presentation, occurrence };
+  }
+  return { kind: "player-opening", presentation, occurrence };
 }

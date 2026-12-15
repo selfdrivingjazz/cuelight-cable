@@ -67,10 +67,13 @@ describe("media sources", () => {
 
   it("plays from the Cuelight app API with the token as access_token", () => {
     const app = new CuelightApp("tok en", "https://cue.example/api/v1/");
-    expect(mediaSources(app, media)).toEqual({
-      src: "https://cue.example/api/v1/app/media/media-signal-sea/content?access_token=tok%20en",
-      poster: "https://cue.example/api/v1/app/media/media-signal-sea/thumbnail?access_token=tok%20en",
-    });
+    const sources = mediaSources(app, media, "b".repeat(64));
+    const content = new URL(sources.src!);
+    expect(content.pathname).toBe("/api/v1/app/media/media-signal-sea/content");
+    expect(Object.fromEntries(content.searchParams)).toEqual({ access_token: "tok en", v: "b".repeat(64) });
+    const poster = new URL(sources.poster!);
+    expect(poster.pathname).toBe("/api/v1/app/media/media-signal-sea/thumbnail");
+    expect(Object.fromEntries(poster.searchParams)).toEqual({ access_token: "tok en" });
   });
 
   it("shows only the Cable server thumbnail in preview mode or after the token was rejected", () => {
@@ -103,7 +106,7 @@ describe("Cable server presentation source", () => {
     });
     const presentation = await loadPresentation(source);
     expect(url).toBe("/api/deployments/dep%201/presentation");
-    expect(presentation.occurrences[0]?.media.mediaId).toBe("media-signal-sea");
+    expect(presentation.occurrences[0]?.media).toMatchObject({ kind: "video", mediaId: "media-signal-sea" });
   });
 
   it("reports a deleted deployment as a broken link and other failures as retryable", async () => {

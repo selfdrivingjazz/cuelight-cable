@@ -55,13 +55,26 @@ media item).
 
 ## Authoring
 
-- **Deployments**: name, timezone, theme (nebula, gallery, noir), guide slot size and horizon.
-- **Channels**: number (unique per deployment), name, callsign, accent colour, enabled/standby.
-- **Blocks**: a time window on a channel showing exactly one Cuelight **playlist** (its items
-  rotate in position order, each for its Cuelight `durationSeconds`) or one Cuelight **media**
-  item for the whole block. Blocks on a channel cannot overlap; there is no maximum length (a
-  block may span a year). `video/mp4`, JPEG, PNG and WebP files and **web** pages (http/https)
-  play in the guide; anything else is left off the schedule (in a playlist it keeps its slot).
+- **Deployments**: time zone, skin, display scale, guide slot size and horizon, default tune
+  behaviour, and bumper pools. Guide slot size controls the grid; it does not round the schedule.
+- **Channels**: number (unique per deployment), name, callsign, accent colour, enabled/standby,
+  and an optional default audio bed.
+- **Blocks**: order Cuelight playlist and media segments. Repeat a segment a set number of
+  times, or set the final segment to repeat until the block ends. Otherwise the whole sequence
+  repeats. Direct media in a composed block need a duration; omit it when one item should hold
+  for the whole block. Authored windows on one channel cannot overlap. An unsupported playlist
+  item keeps its slot. Cable plays MP4, JPEG, PNG, WebP, and web pages.
+- **Padding**: align the block end to the next slot in the deployment time zone, for example
+  `:00` / `:30`. An aligned end is not moved. During daylight saving changes, skipped times do
+  not air and repeated times can air twice. The next scheduled block takes precedence.
+  Padding fits complete runs (one pass of a playlist or one media segment), then plays whole
+  bumpers that fit, and loops or holds a slate for any remainder. Optional breaks between
+  programme items use the same pool. Bumpers and slates play on the channel, not in the listings.
+- **Audio bed**: choose ordered audio files, give their durations, and set a level. The bed
+  follows the block clock through visual cuts. Mix keeps the video soundtrack; Replace mutes
+  it. If the browser blocks sound, use **Enable audio** on the player. Cable cannot mute audio
+  inside a cross-origin web page; turn it off at the source (for WeatherStar, use
+  `mediaPlaying=false`).
 - **Programs**: standalone programme entries with metadata, kept for authoring (the guide plays
   blocks).
 
@@ -89,6 +102,13 @@ Opened without a token (e.g. the **Preview** link in the editor), the guide rend
 in preview mode with thumbnails proxied by the Cable server. The keyboard stands in for the
 remote: arrows, Enter, Escape/Backspace, PageUp/PageDown for channel up/down, digits for a
 channel number, `G` for the guide, `M` and `+`/`-` for audio.
+
+With **Join in progress**, both the tuned player and the guide's live video preview seek to the
+on-air offset. A looping video wraps at its source duration; a website runs on its own clock.
+Set **On tune** on a block to override its deployment. Gallery mode shows the current title
+and attribution through programme, bumper and slate cuts. The screen's Gallery setting wins
+over Cable's deployment default. Add the artist in Cuelight and put `Credit: …` on a separate
+line in the media description for any additional credit.
 
 Web programmes play in a full-bleed `<iframe>` at the media item's URL, in preview mode too.
 The frame may autoplay and go fullscreen; it is sandboxed to scripts, its own origin's storage,
@@ -119,13 +139,14 @@ DEP=$(curl -s -X POST $CABLE/api/deployments -H 'Content-Type: application/json'
 CH=$(curl -s -X POST $CABLE/api/deployments/$DEP/channels -H 'Content-Type: application/json' \
   -d '{"number":3,"name":"Turf","callsign":"TURF","accent":"#5eead4"}' | jq -r .id)
 
-# Block: exactly one of mediaId or playlistId, title, startsAt < endsAt; a year-long web block
+# Block: ordered segments, title, startsAt < endsAt. Play one clip twice,
+# then cycle through a playlist; join mid-programme and align to :00/:30.
 curl -s -X POST $CABLE/api/channels/$CH/blocks -H 'Content-Type: application/json' \
-  -d '{"mediaId":"<web media id>","title":"Turf · tide duel","startsAt":"2026-10-09T19:00:00Z","endsAt":"2027-10-09T19:00:00Z"}'
+  -d '{"segments":[{"mediaId":"<clip id>","durationSeconds":45,"repeat":2},{"playlistId":"<playlist id>","repeat":"fill"}],"title":"Turf mix","startsAt":"2026-10-09T19:00:00Z","endsAt":"2026-10-09T20:20:00Z","seekPolicy":"live","padding":{"intervalMinutes":30}}'
 
 # Change it later (If-Match from the block's ETag)
 curl -s -X PATCH $CABLE/api/blocks/<block id> -H 'Content-Type: application/json' -H 'If-Match: "v1"' \
-  -d '{"playlistId":"<playlist id>","title":"Turf mix","startsAt":"2026-10-09T19:00:00Z","endsAt":"2027-10-09T19:00:00Z"}'
+  -d '{"segments":[{"playlistId":"<playlist id>"}],"title":"Turf mix","startsAt":"2026-10-09T19:00:00Z","endsAt":"2026-10-09T20:00:00Z"}'
 
 # What screens will show, and the guide URL
 curl -s $CABLE/api/deployments/$DEP/presentation | jq '.occurrences[] | {title, startsAt, endsAt, media}'
@@ -135,6 +156,16 @@ curl -s $CABLE/api/deployments/$DEP | jq -r .guideUrl
 # the guideUrl to add by hand, e.g. with the cuelight CLI)
 curl -s -X POST $CABLE/api/deployments/$DEP/cuelight-media | jq '{media: .media.id, guideUrl: .deployment.guideUrl}'
 ```
+
+A deployment's `bumperPools` array takes objects with `id`, `name`, `order` (`ordered` or
+`shuffle`), `items` (`{mediaId, durationSeconds}`) and optional `slateMediaId`. Choose a pool in
+a block with `padding.poolId`; otherwise the first pool applies. Set `padding.breakSeconds`
+for breaks between items. Use `audioBed: {tracks: [{mediaId, durationSeconds}], level, policy}`
+on a channel or block, with level between 0 and 1 and policy `mix` or `replace`. A block can set
+`audioBed: null` to turn off its channel's bed.
+
+Existing SQLite blocks migrate to single segments on startup. Older create/update requests
+with a top-level `mediaId` or `playlistId` still work when they omit `segments`.
 
 Lists: `GET /api/deployments`, `/api/deployments/{id}/channels`, `/api/channels/{id}/blocks`;
 single items at `/api/deployments/{id}`, `/api/channels/{id}`, `/api/blocks/{id}` (`GET`,

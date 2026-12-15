@@ -75,13 +75,18 @@ export function importExport(store: Store, dir: string): ImportCounts {
       channel.run(String(row.id), String(row.deployment_id), Number(row.number), String(row.name), String(row.callsign ?? ""), String(row.description ?? ""), String(row.accent ?? ""), mediaFor(row.artwork_asset_id), flag(row.enabled), flag(row.standby), Number(row.version ?? 1), ts(row.created_at), ts(row.updated_at));
     }
 
-    const block = db.prepare(`INSERT INTO blocks (id, channel_id, playlist_id, media_id, title, starts_at, ends_at, version, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT (id) DO UPDATE SET channel_id = excluded.channel_id, playlist_id = excluded.playlist_id, media_id = excluded.media_id, title = excluded.title,
+    const block = db.prepare(`INSERT INTO blocks (id, channel_id, title, starts_at, ends_at, version, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (id) DO UPDATE SET channel_id = excluded.channel_id, title = excluded.title, padding = NULL, seek_policy = NULL, audio_bed = NULL,
         starts_at = excluded.starts_at, ends_at = excluded.ends_at, version = excluded.version, created_at = excluded.created_at, updated_at = excluded.updated_at`);
+    const clearSegments = db.prepare("DELETE FROM block_segments WHERE block_id = ?");
+    const segment = db.prepare("INSERT INTO block_segments (block_id, position, playlist_id, media_id, repeat_count) VALUES (?, 0, ?, ?, 1)");
     for (const row of blocks) {
+      const id = String(row.id);
       const createdAt = ts(row.created_at);
-      block.run(String(row.id), String(row.channel_id), str(row.playlist_id), mediaFor(row.asset_id), String(row.title ?? ""), ts(row.starts_at), ts(row.ends_at), Number(row.version ?? 1), createdAt, row.updated_at ? ts(row.updated_at) : createdAt);
+      block.run(id, String(row.channel_id), String(row.title ?? ""), ts(row.starts_at), ts(row.ends_at), Number(row.version ?? 1), createdAt, row.updated_at ? ts(row.updated_at) : createdAt);
+      clearSegments.run(id);
+      segment.run(id, str(row.playlist_id), mediaFor(row.asset_id));
     }
 
     const program = db.prepare(`INSERT INTO program_entries (id, channel_id, media_id, starts_at, ends_at, title, subtitle, tag, artist, description, artwork_media_id, fit, loop, mute, volume, placard_policy, availability_policy, version, created_at, updated_at)
