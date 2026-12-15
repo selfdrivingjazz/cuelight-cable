@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { ScrollSettings } from "../scroll.ts";
 import type { CuelightCatalog, CuelightMedia, CuelightPlaylist } from "./cuelight.ts";
 import { type AudioBed, type Block, type BumperPool, type GuideDensity, type SeekPolicy, type Theme, type UiScale } from "./domain.ts";
 import type { Store } from "./store.ts";
@@ -63,7 +64,7 @@ export interface PresentationProgram {
 }
 
 /** The document parsed by the guide. */
-export interface Presentation {
+export interface Presentation extends ScrollSettings {
   revision: { id: string; digest: string; generatedAt: string; timezone: string; stale: boolean; guideDensity: GuideDensity };
   channels: PresentationChannel[];
   blocks: PresentationBlock[];
@@ -156,7 +157,7 @@ async function resolveFill(resolve: Resolve, pool: BumperPool | undefined, seed:
 /** Compile stable slots in a moving window without replaying old rotations. */
 export async function buildPresentation(store: Store, catalog: CuelightCatalog, deploymentId: string, now = new Date()): Promise<Presentation> {
   const deployment = store.deployment(deploymentId);
-  const { theme, timezone, guideDensity, skin, uiScale, gallery, seekPolicy } = deployment;
+  const { theme, timezone, guideDensity, skin, uiScale, gallery, seekPolicy, autoScroll, rowsPerMinute, topHoldSeconds, bottomHoldSeconds } = deployment;
   const windowStart = now.getTime() - guideLookbackMs;
   const windowEnd = now.getTime() + deployment.guideHorizonSeconds * 1000;
   const clock = new Intl.DateTimeFormat("en", { timeZone: timezone, hourCycle: "h23", hour: "numeric", minute: "numeric" });
@@ -202,7 +203,7 @@ export async function buildPresentation(store: Store, catalog: CuelightCatalog, 
       blocks.push({ id: block.id, channelId: channel.id, startsAt: block.startsAt, endsAt: new Date(blockEnd).toISOString(), title: block.title, source: block.segments.length !== 1 ? "segments" : block.segments[0]!.mediaId ? "media" : "playlist" });
     }
   }
-  const content = { theme, timezone, guideDensity, skin, uiScale, gallery, seekPolicy, channels, blocks, occurrences };
+  const content = { theme, timezone, guideDensity, skin, uiScale, gallery, seekPolicy, autoScroll, rowsPerMinute, topHoldSeconds, bottomHoldSeconds, channels, blocks, occurrences };
   const digest = createHash("sha256").update(JSON.stringify({ deploymentId, version: deployment.version, ...content })).digest("hex");
   return { ...content, revision: { id: digest, digest: `sha256:${digest}`, generatedAt: now.toISOString(), timezone, stale: false, guideDensity }, bridge: { protocolVersion: guideBridgeProtocol, state: "online" } };
 }

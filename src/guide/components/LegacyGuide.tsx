@@ -2,11 +2,12 @@ import * as React from "react";
 import type { Channel, Occurrence, OccurrenceMedia, Presentation } from "../presentation";
 import type { MediaSources } from "../cuelightApp";
 import { GuideStyle } from "../skins/SkinRoot";
+import { layoutFor } from "../skins/layouts";
 import { clockFor, indexListings, isProgram, onAir } from "./listings";
 import { RemoteQRCode } from "./RemoteInput";
 import { StationMark } from "./StationMark";
 
-interface LegacyGuideProps {
+export interface LegacyGuideProps {
   presentation: Presentation;
   selectedChannelId: string | null;
   offline: boolean;
@@ -31,7 +32,13 @@ function Poster({ current, mediaSources, renderPreview, channel }: Pick<LegacyGu
   </div>;
 }
 
-export function LegacyGuide({ presentation, selectedChannelId, offline, preview, mediaSources, renderPreview, remoteURL, showQR, onSelectChannel, onTune }: LegacyGuideProps) {
+export function LegacyGuide(props: LegacyGuideProps) {
+  const { skin } = React.useContext(GuideStyle)!;
+  const Guide = layoutFor(skin)?.Guide ?? ListingsGuide;
+  return <Guide {...props} />;
+}
+
+function ListingsGuide({ presentation, selectedChannelId, offline, mediaSources, renderPreview, remoteURL, showQR, onSelectChannel, onTune }: LegacyGuideProps) {
   const { skin, scale, view, setView } = React.useContext(GuideStyle)!;
   const horizon = skin.layout === "horizon", digibox = skin.layout === "digibox", classic = skin.layout === "classic";
   const grid = view === "grid";
@@ -44,10 +51,6 @@ export function LegacyGuide({ presentation, selectedChannelId, offline, preview,
   const { time, date, slotStart } = React.useMemo(() => clockFor(timezone), [timezone]);
   const rows = React.useMemo(() => indexListings(presentation), [presentation]);
   const selected = rows.find((row) => row.channel.id === selectedChannelId) ?? rows[0];
-  const focus = React.useRef<HTMLDivElement>(null);
-  React.useLayoutEffect(() => {
-    focus.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [selected?.channel.id, scale.rows]);
   const { current, next, progress } = onAir(selected?.shows ?? [], now);
   const minutes = guideDensity === "quarter-hour" ? 15 : guideDensity === "hour" ? 60 : 30;
   const classicSlots = scale.narrow ? 3 : scale.preset === "large" ? 5 : 6;
@@ -57,7 +60,7 @@ export function LegacyGuide({ presentation, selectedChannelId, offline, preview,
   const end = start + span;
   const qr = showQR && remoteURL && <RemoteQRCode url={remoteURL} />;
   const clock = <div className="header-clock"><span className="clock-time">{time(now)}</span><span className="clock-date">{date(now)}</span></div>;
-  const status = <>{offline && <span className="offline-label">Schedule may be out of date</span>}{preview && <span className="offline-label">Preview</span>}</>;
+  const status = offline && <span className="offline-label">Offline</span>;
   const poster = <Poster channel={selected?.channel} current={current} mediaSources={mediaSources} renderPreview={renderPreview} />;
   const title = <h1 className="header-title">{current?.title ?? selected?.channel.standbyMessage ?? "Off air"}</h1>;
   const meter = <div className="header-progress"><div className="header-progress-bar" style={{ width: `${progress}%` }} /></div>;
@@ -123,7 +126,7 @@ export function LegacyGuide({ presentation, selectedChannelId, offline, preview,
           {grid && horizon && <i className="time-marker" style={{ left: `${100 * (now - start) / span}%` }} />}
         </div>
       </div>
-      <div className="channel-viewport"><div className="channel-rows">{rows.map((row) => {
+      <div className="channel-viewport" data-guide-scroll><div className="channel-rows">{rows.map((row) => {
         const { channel, blocks } = row;
         const active = selected === row;
         const air = onAir(row.shows, now);
@@ -132,7 +135,7 @@ export function LegacyGuide({ presentation, selectedChannelId, offline, preview,
         const scheduled = blocks.filter((block) => block.end > start && block.start < end);
         const select = () => onSelectChannel(channel);
         const tune = () => { if (live) onTune(live); };
-        return <div key={channel.id} ref={active ? focus : null} className={`channel-row ${active ? "is-active" : ""}`}>
+        return <div key={channel.id} data-guide-selected={active || undefined} className={`channel-row ${active ? "is-active" : ""}`}>
           <button className="channel-cell" type="button" aria-pressed={active} style={classic ? { borderColor: channel.accent } : undefined} onClick={select} onDoubleClick={tune}>
             <span className="channel-number">{String(channel.number).padStart(2, "0")}</span><span className="channel-name">{channel.name}</span>{classic && <span className="channel-call">{channel.callsign}</span>}
           </button>
@@ -166,17 +169,5 @@ export function LegacyGuide({ presentation, selectedChannelId, offline, preview,
         </div>;
       })}</div></div>
     </section>
-    {horizon && <footer className="guide-footer">
-      <span><kbd>↑ ↓</kbd> Channel</span><span><kbd>← →</kbd> View</span><span><kbd>OK</kbd> Watch</span>
-      {skin.id === "mars-cable" && <strong>Mars College <i /> Salton Sea, CA</strong>}
-    </footer>}
-    {digibox && <footer className="digibox-footer">
-      <div className="digibox-keys">
-        <button type="button" onClick={() => setView(grid ? "now-next" : "grid")}><kbd data-key="red"><i data-arrow="left" /><i data-arrow="right" /></kbd>View</button>
-        <span><kbd data-key="green"><i data-arrow="up" /><i data-arrow="down" /></kbd>Channel</span>
-        <span><kbd data-key="yellow">0–9</kbd>Number</span><span><kbd data-key="blue">CH ±</kbd>Surf</span>
-      </div>
-      <p>Press <kbd>OK</kbd> to watch</p>
-    </footer>}
   </main>;
 }

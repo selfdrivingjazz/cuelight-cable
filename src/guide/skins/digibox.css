@@ -1,5 +1,5 @@
 /* Digibox: indigo bands around a cloudy sky, royal-blue listings with cyan
-   rules, yellow selection and a four-colour key legend. Fewer, taller rows than
+   rules and a yellow selection. Fewer, taller rows than
    the receivers it recalls. A package's variable font sets width and weight
    through font-variation-settings; synthesis stays off so it never double-bolds. */
 .digibox {
@@ -16,7 +16,7 @@
 }
 .digibox .station-art { inset: 0; }
 
-.digibox-header, .digibox-footer { position: relative; flex: none; background: var(--skin-bg); padding-inline: var(--gutter); }
+.digibox-header { position: relative; flex: none; background: var(--skin-bg); padding-inline: var(--gutter); }
 .digibox-header { display: flex; align-items: stretch; gap: 2.4vw; height: 19vh; }
 .digibox-logo {
   display: flex; align-items: center; justify-content: center; flex: none; width: 12vw; min-width: 17vh; padding: 2.2vh 1.4vw;
@@ -70,44 +70,19 @@
 .digibox .guide-grid[data-paged]::before { top: 3.4vh; clip-path: polygon(0 100%, 50% 0, 100% 100%, 78% 100%, 50% 45%, 22% 100%); }
 .digibox .guide-grid[data-paged]::after { bottom: 1.2vh; clip-path: polygon(0 0, 50% 100%, 100% 0, 78% 0, 50% 55%, 22% 0); }
 
-.digibox-footer { display: flex; flex-direction: column; justify-content: center; gap: 1.1vh; height: 14vh; }
-.digibox-footer p { margin: 0; font-size: 1.3em; }
-.digibox kbd {
-  display: inline-flex; align-items: center; justify-content: center; gap: .3em; min-width: 1.6em; height: 1.35em; padding: 0 .3em;
-  font: inherit; background: var(--skin-focus); color: var(--skin-on-focus); text-transform: uppercase;
-}
-.digibox-footer p kbd { margin: 0 .3em; padding: 0 .45em; }
-.digibox-keys { display: flex; gap: 3.2vw; font-size: 1.08em; color: var(--skin-muted); white-space: nowrap; }
-.digibox-keys :is(span, button) { display: flex; align-items: center; gap: .5em; padding: 0; border: 0; background: none; color: inherit; }
-.digibox-keys kbd { min-width: 2.6em; font-size: .9em; }
-.digibox-keys [data-key="red"] { background: #e42320; color: #fff; }
-.digibox-keys [data-key="green"] { background: #3fc85a; color: #06240d; }
-.digibox-keys [data-key="yellow"] { background: #f6df3c; color: #221c00; }
-.digibox-keys [data-key="blue"] { background: #1c3fd8; color: #fff; box-shadow: inset 0 0 0 max(1px, .2vh) #9cb4ff; }
-.digibox-keys [data-arrow] { width: .55em; height: .62em; background: currentColor; }
-.digibox-keys [data-arrow="left"] { clip-path: polygon(100% 0, 0 50%, 100% 100%); }
-.digibox-keys [data-arrow="right"] { clip-path: polygon(0 0, 100% 50%, 0 100%); }
-.digibox-keys [data-arrow="up"] { width: .62em; height: .55em; clip-path: polygon(0 100%, 50% 0, 100% 100%); }
-.digibox-keys [data-arrow="down"] { width: .62em; height: .55em; clip-path: polygon(0 0, 50% 100%, 100% 0); }
-
 [data-narrow="true"] .digibox { --rail: 31%; }
-[data-narrow="true"] .digibox-keys { gap: 2vw; font-size: 1em; }
 
-/* Now & next over the programme: pale channel and clock strip, cobalt
-   listing, pale key strip. Inset from every edge like the period overlay. */
+/* Now & next over the programme, inset like the period overlay. */
 .tune-banner.digibox-banner {
   inset: auto auto 7vh 50%; transform: translateX(-50%); width: min(90vw, 124vh); flex-direction: column;
   border-radius: 0; box-shadow: 0 .6vh 3vh #0007; background: var(--skin-panel);
   font-weight: 700; font-synthesis: none; font-variation-settings: "wdth" 94, "wght" 720; letter-spacing: -.01em;
   --pale: color-mix(in srgb, var(--skin-ink) 92%, var(--skin-accent));
 }
-.digibox-banner-strip, .digibox-banner-keys { display: flex; align-items: center; gap: 2.4vw; padding: .5vh 1.6vw; background: var(--pale); color: var(--skin-panel); }
+.digibox-banner-strip { display: flex; align-items: center; gap: 2.4vw; padding: .5vh 1.6vw; background: var(--pale); color: var(--skin-panel); }
 .digibox-banner-strip { justify-content: space-between; font-size: 1.3em; }
 .digibox-banner-strip span { color: color-mix(in srgb, var(--skin-panel) 72%, var(--skin-accent)); }
 .digibox-banner-body { display: flex; flex-direction: column; gap: .4vh; padding: 1.2vh 1.6vw; color: var(--skin-ink); border-top: var(--rule, 2px) solid color-mix(in srgb, var(--skin-accent) 60%, var(--skin-panel)); }
 .digibox-banner-body > div { display: flex; align-items: baseline; gap: 2vw; font-size: 1.6em; min-width: 0; }
 .digibox-banner-body b { flex: none; width: 17%; text-align: center; text-transform: uppercase; font-variation-settings: "wdth" 112, "wght" 760; }
 .digibox-banner-body .is-next { color: var(--skin-muted); font-size: 1.4em; }
-.digibox-banner-keys { font-size: 1.12em; }
-.digibox-banner-keys span { display: flex; align-items: center; gap: .45em; }
-.digibox-banner kbd { font: inherit; padding: 0 .4em; background: var(--skin-focus); color: var(--skin-on-focus); text-transform: uppercase; }

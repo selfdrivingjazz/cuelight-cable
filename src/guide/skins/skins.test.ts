@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import example from "../../../skins/desert-radio.json";
+import example from "../../../public/skins/desert-radio.json";
 import digibox from "../../../public/skins/digibox.json?raw";
 import { parsePackage } from "./manifest";
 import { guideScale, initialScreen } from "./screen";

@@ -1,4 +1,6 @@
 import * as React from "react";
+import { defaultScroll, type ScrollSettings } from "../scroll";
+import type { SkinOption } from "../guide/skins/manifest";
 import { api, ApiError, thumbnailUrl, type Block, type Channel, type CuelightMedia, type CuelightPlaylist, type CuelightStatus, type DeploymentView, type ProgramEntry } from "./api";
 import type { AudioBed, BlockSegment, BumperPool, DeploymentInput, SeekPolicy, TimedMedia, UiScale } from "../server/domain.ts";
 
@@ -93,7 +95,7 @@ function CuelightBadge({ status }: { status?: CuelightStatus }) {
 // Deployments
 
 const localTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-const emptyDeployment: DeploymentFields = { name: "", timezone: localTimezone, theme: "nebula", guideDensity: "half-hour", guideHorizonSeconds: 86400, seekPolicy: "restart", skin: "classic", uiScale: "auto", gallery: false, bumperPools: [] };
+const emptyDeployment: DeploymentFields = { ...defaultScroll, name: "", timezone: localTimezone, theme: "nebula", guideDensity: "half-hour", guideHorizonSeconds: 86400, seekPolicy: "restart", skin: "classic", uiScale: "auto", gallery: false, bumperPools: [] };
 
 function DeploymentsPage() {
   const list = useLoad(() => api<{ items: DeploymentView[] }>("GET", "/api/deployments"), []);
@@ -113,7 +115,18 @@ function DeploymentsPage() {
   </section>;
 }
 
-type DeploymentFields = Required<Pick<DeploymentInput, "name" | "timezone" | "theme" | "guideDensity" | "guideHorizonSeconds" | "seekPolicy" | "skin" | "uiScale" | "gallery" | "bumperPools">>;
+type DeploymentFields = ScrollSettings & Required<Pick<DeploymentInput, "name" | "timezone" | "theme" | "guideDensity" | "guideHorizonSeconds" | "seekPolicy" | "skin" | "uiScale" | "gallery" | "bumperPools">>;
+
+function SkinPicker({ value, onChange }: { value: string; onChange: (skin: string) => void }) {
+  const skins = useLoad(() => api<{ items: SkinOption[] }>("GET", "/api/skins"), []);
+  return <fieldset className="wide skin-picker"><legend>Skin</legend>
+    {!skins.data ? <Loading error={skins.error} /> : skins.data.items.map(({ id, name }) => <label key={id}>
+      <span><iframe title={name} loading="lazy" tabIndex={-1} aria-hidden="true" src={`/guide/?thumbnail=1&skin=${id}`} /></span>
+      <input type="radio" name="skin" checked={value === id} onChange={() => onChange(id)} />{name}
+    </label>)}
+    {skins.data && !skins.data.items.some(item => item.id === value) && <div>{value}</div>}
+  </fieldset>;
+}
 
 function DeploymentForm({ initial, submitLabel, pending, error, onSubmit }: { initial: DeploymentFields; submitLabel: string; pending: boolean; error?: string; onSubmit: (input: DeploymentFields) => void }) {
   const [fields, setFields] = React.useState(initial);
@@ -121,12 +134,16 @@ function DeploymentForm({ initial, submitLabel, pending, error, onSubmit }: { in
   return <form className="form grid" onSubmit={(event) => { event.preventDefault(); onSubmit(fields); }}>
     <label>Name<input required value={fields.name} onChange={(event) => set({ name: event.currentTarget.value })} /></label>
     <label>Timezone<input required value={fields.timezone} onChange={(event) => set({ timezone: event.currentTarget.value })} /></label>
-    <label>Skin<input required pattern={"[a-z][a-z0-9\\-]{0,47}"} list="cable-skins" value={fields.skin} onChange={(event) => set({ skin: event.currentTarget.value })} /><datalist id="cable-skins"><option value="classic" /><option value="mars-cable" /><option value="digibox" /></datalist></label>
     <label>Display scale<select value={fields.uiScale} onChange={(event) => set({ uiScale: event.currentTarget.value as UiScale })}><option value="auto">Auto</option><option value="compact">Compact</option><option value="normal">Normal</option><option value="large">Large</option><option value="extra-large">Extra large</option></select></label>
     <SeekField value={fields.seekPolicy} onChange={(seekPolicy) => { if (seekPolicy) set({ seekPolicy }); }} />
     <label className="check"><input type="checkbox" checked={fields.gallery} onChange={(event) => set({ gallery: event.currentTarget.checked })} />Gallery mode by default</label>
     <label>Guide time slots<select value={fields.guideDensity} onChange={(event) => set({ guideDensity: event.currentTarget.value as DeploymentFields["guideDensity"] })}><option value="quarter-hour">15 minutes</option><option value="half-hour">30 minutes</option><option value="hour">60 minutes</option></select></label>
     <label>Guide horizon (hours)<input type="number" min={1} max={744} value={fields.guideHorizonSeconds / 3600} onChange={(event) => set({ guideHorizonSeconds: Math.round(Number(event.currentTarget.value) * 3600) })} /></label>
+    <SkinPicker value={fields.skin} onChange={skin => set({ skin })} />
+    <label className="check"><input type="checkbox" checked={fields.autoScroll} onChange={event => set({ autoScroll: event.currentTarget.checked })} />Auto-scroll</label>
+    <label>Rows per minute<input type="number" required min={1} max={120} step="any" value={fields.rowsPerMinute} onChange={event => set({ rowsPerMinute: Number(event.currentTarget.value) })} /></label>
+    <label>Top hold (seconds)<input type="number" required min={0} max={120} step="any" value={fields.topHoldSeconds} onChange={event => set({ topHoldSeconds: Number(event.currentTarget.value) })} /></label>
+    <label>Bottom hold (seconds)<input type="number" required min={0} max={120} step="any" value={fields.bottomHoldSeconds} onChange={event => set({ bottomHoldSeconds: Number(event.currentTarget.value) })} /></label>
     <details className="wide"><summary>Bumper pools</summary><PoolsEditor pools={fields.bumperPools} onChange={(bumperPools) => set({ bumperPools })} /></details>
     <div className="actions"><button type="submit" disabled={pending}>{pending ? "Saving…" : submitLabel}</button><ErrorText message={error} /></div>
   </form>;

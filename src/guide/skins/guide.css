@@ -103,10 +103,7 @@ strong.station-mark { font-size: 1.65em; line-height: 7vh; letter-spacing: -.04e
 .horizon .channel-name, .horizon .program-title { font-size: 1.31em; font-weight: 700; letter-spacing: -.018em; }
 .horizon .channel-row.is-active .channel-cell { border-left: .45vw solid currentColor; padding-left: .6vw; border-color: var(--skin-ink); }
 .horizon .program-card { line-height: 1.12; }
-.guide-footer { display: flex; align-items: center; margin: 0 var(--gutter); gap: 2vw; height: 7.8vh; padding-bottom: .65vh; color: var(--skin-muted); font-weight: 600; }
-.guide-footer kbd { font: inherit; font-weight: 700; padding: .04em .32em; border: var(--rule) solid #ffffff55; border-radius: .2em; color: var(--skin-ink); margin-right: .2em; }
-.guide-footer strong { margin-left: auto; font-weight: 600; }
-.guide-footer i { display: inline-block; width: .36em; height: .36em; margin: 0 .45em .13em; border-radius: 50%; background: var(--skin-focus); }
+.horizon .guide-grid { margin-bottom: 2.5vh; }
 
 /* Chiba: luminous edges, scanned background, compact type and a wider time window. */
 .guide-shell { --rail: 19%; --gutter: 1.3vw; --radius: 1.35vh; --gap: 1vh; --border: var(--rule) solid #7ed7ff42; padding: 1.7vh 0; gap: 1.8vh; }
@@ -166,9 +163,8 @@ strong.station-mark { font-size: 1.65em; line-height: 7vh; letter-spacing: -.04e
 [data-narrow="true"] .tune-channel span { font-size: 1.12em; }
 [data-narrow="true"] .tune-meta .station-mark { width: 23vw; }
 @media (max-aspect-ratio: 6/5) {
-  .spotlight .poster, .guide-footer strong, .header-right, .guide-shell .channel-call { display: none; }
+  .spotlight .poster, .header-right, .guide-shell .channel-call { display: none; }
   .guide-shell .time-slots { font-size: .85em; }
-  .guide-footer { justify-content: space-between; }
   .horizon .channel-cell { flex-direction: column; justify-content: center; align-items: flex-start; }
   .horizon .channel-name { max-width: 100%; }
   .header-meta { flex-wrap: wrap; gap: .25em; }

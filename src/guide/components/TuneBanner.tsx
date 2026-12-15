@@ -2,6 +2,7 @@ import * as React from "react";
 import type { Occurrence, Presentation } from "../presentation";
 import type { Skin } from "../skins/manifest";
 import { StationMark } from "./StationMark";
+import { layoutFor } from "../skins/layouts";
 import { clockFor, isProgram } from "./listings";
 
 export function TuneBanner({ occurrence, presentation, skin }: { occurrence: Occurrence; presentation: Presentation; skin: Skin }) {
@@ -11,6 +12,8 @@ export function TuneBanner({ occurrence, presentation, skin }: { occurrence: Occ
     return () => window.clearTimeout(timer);
   }, []);
   if (!visible) return null;
+  const Banner = layoutFor(skin)?.Banner;
+  if (Banner) return <Banner occurrence={occurrence} presentation={presentation} skin={skin} />;
   const channel = presentation.channels.find((c) => c.id === occurrence.channelId);
   const next = presentation.occurrences.find((item) => item.channelId === occurrence.channelId && item.startsAt >= occurrence.endsAt && isProgram(item));
   const { time, date } = clockFor(presentation.revision.timezone);
@@ -23,7 +26,6 @@ export function TuneBanner({ occurrence, presentation, skin }: { occurrence: Occ
         <div><b>Now</b><span>{occurrence.title}</span></div>
         {next && <div className="is-next"><b>{time(next.startsAt)}</b><span>{next.title}</span></div>}
       </div>
-      <div className="digibox-banner-keys"><span><kbd>CH ±</kbd>Channel</span><span><kbd>0–9</kbd>Number</span><span><kbd>Back</kbd>Guide</span></div>
     </aside>;
   }
   const start = Date.parse(occurrence.startsAt), end = Date.parse(occurrence.endsAt);

@@ -1,3 +1,5 @@
+import { defaultScroll, scrollSchema, type ScrollSettings } from "../scroll.ts";
+
 // Authored Cable schedule: deployments → channels → blocks (and program
 // entries). Blocks reference Cuelight playlists or media by id; Cable stores
 // only the references.
@@ -60,7 +62,7 @@ export interface BumperPool {
 export interface Padding { intervalMinutes: number; poolId?: string; breakSeconds?: number }
 export type BlockSegment = ({ mediaId: string; durationSeconds?: number; playlistId?: never } | { playlistId: string; mediaId?: never; durationSeconds?: never }) & { repeat?: number | "fill" };
 
-export interface Deployment {
+export interface Deployment extends ScrollSettings {
   id: string;
   name: string;
   timezone: string;
@@ -133,7 +135,7 @@ export interface ProgramEntry {
   updatedAt: string;
 }
 
-export interface DeploymentInput {
+export interface DeploymentInput extends Partial<ScrollSettings> {
   name: string;
   timezone: string;
   theme: Theme;
@@ -345,6 +347,11 @@ export function parseDeploymentInput(value: unknown): DeploymentInput {
   if (!name) throw new ValidationError("name", "is required");
   const guideHorizonSeconds = integer(body, "guideHorizonSeconds", 24 * hour);
   if (guideHorizonSeconds < hour || guideHorizonSeconds > 31 * 24 * hour) throw new ValidationError("guideHorizonSeconds", "must be between one hour and 31 days");
+  const scroll = scrollSchema.safeParse({ ...defaultScroll, ...body });
+  if (!scroll.success) {
+    const issue = scroll.error.issues[0]!;
+    throw new ValidationError(String(issue.path[0]), issue.message);
+  }
   const skin = text(body, "skin", "classic");
   if (!/^[a-z][a-z0-9-]{0,47}$/.test(skin)) throw new ValidationError("skin", "use a lowercase skin ID (letters, numbers or hyphens)");
   return {
@@ -353,6 +360,7 @@ export function parseDeploymentInput(value: unknown): DeploymentInput {
     theme: normalizeTheme(text(body, "theme", "nebula")),
     skin,
     uiScale: oneOf(body, "uiScale", ["auto", "compact", "normal", "large", "extra-large"], "auto"),
+    ...scroll.data,
     seekPolicy: oneOf(body, "seekPolicy", ["restart", "live"], "restart"),
     gallery: bool(body, "gallery", false),
     bumperPools: body.bumperPools == null ? [] : bumperPools(body.bumperPools),

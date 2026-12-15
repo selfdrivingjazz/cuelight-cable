@@ -15,7 +15,7 @@ export function RemoteQRCode({ url }: { url: string }) {
     void QRCode.toDataURL(url, { width: 220, margin: 1, color: { dark: "#07152e", light: "#f4fbff" } }).then((value) => { if (active) setSource(value); });
     return () => { active = false; };
   }, [url]);
-  return source ? <aside className="qr-card"><span>Remote</span><img src={source} alt="Scan to open this screen's remote" /></aside> : null;
+  return source ? <aside className="qr-card"><img src={source} alt="Phone remote" /></aside> : null;
 }
 
 /**
@@ -77,6 +77,9 @@ const keyboardKeys: Partial<Record<string, RemoteKey>> = {
   PageDown: "ChannelDown",
   g: "Guide",
   G: "Guide",
+  i: "Info",
+  I: "Info",
+  Info: "Info",
   m: "Mute",
   M: "Mute",
   "+": "VolumeUp",
@@ -97,21 +100,25 @@ export function useKeyboardRemote(onEvent: (event: RemoteEvent) => void) {
     let timer: number | undefined;
     let sequence = 0;
     const emit = (key: RemoteKey) => handler.current({ sequence: --sequence, type: "key", key });
+    const tuneNumber = () => {
+      emit(`ChannelNumber:${Number(digits)}`);
+      digits = "";
+    };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.altKey || event.ctrlKey || event.metaKey) return;
       if (/^[0-9]$/.test(event.key)) {
         event.preventDefault();
         digits = `${digits}${event.key}`.slice(-3);
         window.clearTimeout(timer);
-        timer = window.setTimeout(() => {
-          emit(`ChannelNumber:${Number(digits)}`);
-          digits = "";
-        }, 900);
+        timer = window.setTimeout(tuneNumber, 900);
         return;
       }
       const key = keyboardKeys[event.key];
       if (!key) return;
       event.preventDefault();
+      window.clearTimeout(timer);
+      if (digits && key === "Enter") return tuneNumber();
+      digits = "";
       emit(key);
     };
     window.addEventListener("keydown", onKeyDown);

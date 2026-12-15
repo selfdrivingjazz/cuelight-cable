@@ -78,6 +78,16 @@ export class CuelightClient implements CuelightCatalog {
     }
   }
 
+  async screenId(authorization: string): Promise<string | undefined> {
+    const response = await this.send(new Request(`${this.apiBase}/app/context`, {
+      headers: { Authorization: authorization }, redirect: "error",
+    }));
+    if (response.status === 401 || response.status === 403) return undefined;
+    if (!response.ok) throw new CuelightError(response.status, "Screen context unavailable");
+    const context = await response.json() as components["schemas"]["AppContext"];
+    return context.nodeId;
+  }
+
   /** Relay only the guide's app calls. Never use the editor client or its operator token. */
   async guideRequest(request: Request): Promise<Response> {
     const url = new URL(request.url);

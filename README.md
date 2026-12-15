@@ -56,7 +56,7 @@ media item).
 
 ## Authoring
 
-- **Deployments**: time zone, skin, display scale, guide slot size and horizon, default tune
+- **Deployments**: time zone, [skin and auto-scroll](skins/README.md), display scale, guide slot size and horizon, default tune
   behaviour, and bumper pools. Guide slot size controls the grid; it does not round the schedule.
 - **Channels**: number (unique per deployment), name, callsign, accent colour, enabled/standby,
   and an optional default audio bed.
@@ -105,7 +105,7 @@ watching. If a phone remote session is active, its QR code appears on the guide.
 Opened without a token (e.g. the **Preview** link in the editor), the guide renders the schedule
 in preview mode with thumbnails proxied by the Cable server. The keyboard stands in for the
 remote: arrows, Enter, Escape/Backspace, PageUp/PageDown for channel up/down, digits for a
-channel number, `G` for the guide, `M` and `+`/`-` for audio.
+channel number, `G` for the guide, `I` (Info) to cycle skins, `M` and `+`/`-` for audio.
 
 With **Join in progress**, both the tuned player and the guide's live video preview seek to the
 on-air offset. A looping video wraps at its source duration; a website runs on its own clock.
