@@ -1,6 +1,6 @@
 # Cable skins
 
-Choose `classic` for Chiba or `mars-cable` for Mars College. The deployment sets `skin` and `uiScale`. For one screen, assign a separate Cable guide link, for example `/guide/?deployment=…&skin=mars-cable&uiScale=large`. Put the query before the Cuelight token fragment. Use Left for the time grid, Right for Now & next, Up/Down for channels and OK to watch. A six-second tune banner gives way to the programme. Turning on gallery mode uses the persistent attribution instead.
+Choose `classic` for Chiba, `mars-cable` for Mars College or `digibox` for a late-90s satellite guide: indigo bands, a cloudy sky, royal-blue listings and a yellow selection. Digibox is an ordinary package in [public/skins/digibox.json](../public/skins/digibox.json), so every build serves it; its embedded font is Archivo ([SIL Open Font License](../public/skins/digibox-font-OFL.txt)). The deployment sets `skin` and `uiScale`. For one screen, assign a separate Cable guide link, for example `/guide/?deployment=…&skin=mars-cable&uiScale=large`. Put the query before the Cuelight token fragment. Use Left for the time grid, Right for Now & next, Up/Down for channels and OK to watch. A six-second tune banner gives way to the programme. Turning on gallery mode uses the persistent attribution instead.
 
 ## Install a skin
 
@@ -15,10 +15,10 @@ The installer writes `public/skins/<id>.json` for Vite and future builds, and `d
 Each skin is one UTF-8 JSON document up to 2 MiB. Version 1 supports:
 
 - `id`: lowercase letter followed by up to 47 lowercase letters, digits or hyphens. Built-in IDs are reserved. `name`: 1–48 characters.
-- `layout`: `classic` (compact Chiba guide) or `horizon` (wide preview, tall rows, station masthead). Both support the time grid and Now & next.
+- `layout`: `classic` (compact Chiba guide), `horizon` (wide preview, tall rows, station masthead) or `digibox` (indigo header and key bands, 90-minute grid, inset Now & next banner over the programme). All support the time grid and Now & next.
 - `tokens`: the seven `#RRGGBB` colors in the example. Keep `ink`, `muted` and `accent` at least 4.5:1 against both `bg` and `panel`, and `onFocus` at least 4.5:1 against `focus`.
 - `readability`: `rows` is an integer ceiling from 3 to 6; `minTextVh` sets the normal-size text floor to 2–3.2 percent of the short viewport edge. Use 2.5 or more for TV viewing.
-- Optional `assets`: `logo` and `art` accept embedded PNG or WebP images, e.g. `data:image/png;base64,` followed by the Base64 file. `font` accepts `data:font/woff2;base64,` followed by a WOFF2 font. Use a wide logo and keep the outer quarters of a Horizon panorama quiet for the name and clock.
+- Optional `assets`: `logo` and `art` accept embedded PNG or WebP images, e.g. `data:image/png;base64,` followed by the Base64 file. `font` accepts `data:font/woff2;base64,` followed by a WOFF2 font. Use a wide logo and keep the outer quarters of a Horizon panorama quiet for the name and clock. Digibox shows `art` behind the listings and sets the time headings in the `bg` color across its upper fifth, so keep that band pale. It sets a variable font's width and weight axes directly.
 
 Only the guide's own layout code runs. Packages cannot supply scripts, markup, paths, remote URLs, selectors or stylesheets. The guide validates the same schema as the installer and sets only scoped colors and type metrics. It falls back to Classic for a missing or invalid package.
 

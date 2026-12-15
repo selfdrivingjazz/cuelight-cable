@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import example from "../../../skins/desert-radio.json";
+import digibox from "../../../public/skins/digibox.json?raw";
 import { parsePackage } from "./manifest";
 import { guideScale, initialScreen } from "./screen";
 
@@ -16,6 +17,12 @@ describe("operator packages", () => {
       { id: "../outside" }, { id: "classic" }, { version: 2 },
     ]) expect(() => parsePackage(JSON.stringify({ ...example, ...extra }))).toThrow();
     expect(() => parsePackage(JSON.stringify(example), "another-skin")).toThrow();
+  });
+
+  it("ships Digibox as a package the guide accepts, with its font and artwork", () => {
+    const skin = parsePackage(digibox, "digibox");
+    expect(skin.layout).toBe("digibox");
+    expect(Object.keys(skin.assets ?? {}).sort()).toEqual(["art", "font", "logo"]);
   });
 
   it("rejects illegible focus text even when unselected text passes", () => {
