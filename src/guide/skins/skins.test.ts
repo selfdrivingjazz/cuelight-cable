@@ -1,0 +1,51 @@
+import { describe, expect, it } from "vitest";
+import example from "../../../skins/desert-radio.json";
+import { parsePackage } from "./manifest";
+import { guideScale, initialScreen } from "./screen";
+
+const viewport = { width: 1920, height: 1080, userAgent: "Chromium", dpr: 1 };
+
+describe("operator packages", () => {
+  it("keeps assets local and rejects raw CSS, arbitrary paths and built-in replacement", () => {
+    const logo = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    expect(parsePackage(JSON.stringify({ ...example, assets: { logo } }), example.id).assets?.logo).toBe(logo);
+    for (const extra of [
+      { assets: { logo: "https://example.org/pixel.png" } }, { assets: { font: "url(https://example.org)" } },
+      { assets: { logo: "data:image/svg+xml;base64,PHN2Zz4=" } }, { css: "*{display:none}" },
+      { tokens: { ...example.tokens, ink: "#eeeeee;display:none" } },
+      { id: "../outside" }, { id: "classic" }, { version: 2 },
+    ]) expect(() => parsePackage(JSON.stringify({ ...example, ...extra }))).toThrow();
+    expect(() => parsePackage(JSON.stringify(example), "another-skin")).toThrow();
+  });
+
+  it("rejects illegible focus text even when unselected text passes", () => {
+    const tokens = { ...example.tokens, onFocus: "#ffffff" };
+    expect(() => parsePackage(JSON.stringify({ ...example, tokens }))).toThrow(/4.5:1/);
+  });
+});
+
+describe("display-aware guide", () => {
+  it("keeps a 4K screen at DPR 2 proportional to a 4K CSS viewport without double scaling", () => {
+    const highDpi = guideScale({ ...viewport, dpr: 2 }, undefined, "auto", 5, 2.5);
+    const native = guideScale({ ...viewport, width: 3840, height: 2160 }, undefined, "auto", 5, 2.5);
+    expect(highDpi.text * 2).toBeCloseTo(native.text);
+    expect(native.text).toBeGreaterThanOrEqual(2160 * 0.025);
+  });
+
+  it("favors larger type on a TV, honors reported output and allows manual overrides", () => {
+    const tv = guideScale({ ...viewport, userAgent: "Mozilla/5.0 (Linux; Android 9; AFTSSS)" }, undefined, "auto", 5, 2.5);
+    const hd = { viewportWidth: 1920, viewportHeight: 1080, outputHeight: 720, deviceClass: "browser" as const, devicePixelRatio: 2 };
+    const compact = guideScale(viewport, hd, "compact", 5, 2.5);
+    const automatic = guideScale(viewport, hd, "auto", 5, 2.5);
+    expect(automatic.text).toBe(tv.text);
+    expect(automatic.text).toBeGreaterThan(compact.text);
+    expect(automatic.rows).toBeLessThan(compact.rows);
+  });
+
+  it("distinguishes gallery off from a missing preference and isolates bad metrics", () => {
+    const query = new URLSearchParams({ cuelightScreenContext: JSON.stringify({ version: 1, galleryMode: false, uiScale: "large", display: { devicePixelRatio: -1 } }) });
+    expect(initialScreen(query)).toEqual({ version: 1, galleryMode: false, uiScale: "large" });
+    query.set("cuelightScreenContext", "{");
+    expect(initialScreen(query).galleryMode).toBeUndefined();
+  });
+});
