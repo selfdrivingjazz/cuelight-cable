@@ -1,0 +1,210 @@
+/* Paste-up: a volunteer's 2am cable bulletin. Typed strips glued a little
+   crooked to a photocopied board, rub-down lettering, masking tape, rubber-stamp
+   channel numbers and marker loops. Marks frame the type and never cross it. */
+@font-face { font-family: "PA Typewriter"; src: url("./fonts/courier-prime-bold.woff2") format("woff2"); font-weight: 700; font-display: block; }
+@font-face { font-family: "PA Typewriter"; src: url("./fonts/courier-prime.woff2") format("woff2"); font-weight: 400; font-display: block; }
+@font-face { font-family: "PA Rubdown"; src: url("./fonts/anton.woff2") format("woff2"); font-display: block; }
+@font-face { font-family: "PA Marker"; src: url("./fonts/permanent-marker.woff2") format("woff2"); font-display: block; }
+
+:is(.pasteup, .pa-banner) {
+  --board: color-mix(in srgb, var(--skin-ink) 82%, #000);
+  --tape: color-mix(in srgb, color-mix(in srgb, var(--skin-bg) 52%, #c3a259) 93%, transparent);
+  --type: "PA Typewriter", "Courier New", monospace;
+  --rubdown: "PA Rubdown", Impact, "Arial Narrow", sans-serif;
+  --pen: calc(var(--skin-unit) * 3.1);
+  --grain: url("./grain.png") 0 0 / 22vh 22vh;
+  --torn-0: polygon(0.69% 3%, 0.87% 11.1%, 0.81% 22.2%, 0.03% 33.3%, 1.04% 44.4%, 0.99% 55.6%, 0.52% 66.7%, 0.60% 77.8%, 0.01% 88.9%, 0.31% 100%, 99.18% 98%, 98.96% 88.9%, 98.99% 77.8%, 99.49% 66.7%, 99.29% 55.6%, 99.88% 44.4%, 99.73% 33.3%, 99.37% 22.2%, 99.76% 11.1%, 98.99% 0%);
+  --torn-1: polygon(0.84% 0%, 0.88% 11.1%, 0.68% 22.2%, 0% 33.3%, 0.23% 44.4%, 1.08% 55.6%, 0.32% 66.7%, 0.59% 77.8%, 0.23% 88.9%, 0.76% 97%, 99.82% 100%, 99.85% 88.9%, 99.86% 77.8%, 99.04% 66.7%, 99.76% 55.6%, 99.04% 44.4%, 98.94% 33.3%, 99.25% 22.2%, 98.96% 11.1%, 98.94% 2%);
+  --torn-2: polygon(0.98% 1.5%, 0.40% 11.1%, 0.16% 22.2%, 0.33% 33.3%, 0% 44.4%, 0.37% 55.6%, 0.90% 66.7%, 0.35% 77.8%, 0.78% 88.9%, 1.07% 100%, 99.67% 100%, 99.82% 88.9%, 99.93% 77.8%, 99.34% 66.7%, 99.25% 55.6%, 99.66% 44.4%, 99.47% 33.3%, 99.47% 22.2%, 99.94% 11.1%, 99.97% 3.5%);
+  --torn-3: polygon(0.82% 0%, 0.02% 11.1%, 0.40% 22.2%, 0.01% 33.3%, 0.20% 44.4%, 0.22% 55.6%, 1.02% 66.7%, 0.38% 77.8%, 0.58% 88.9%, 0.12% 98.5%, 99.07% 100%, 99.13% 88.9%, 99.36% 77.8%, 99.95% 66.7%, 98.95% 55.6%, 99.17% 44.4%, 98.96% 33.3%, 99.61% 22.2%, 99.15% 11.1%, 99.18% 1%);
+  --tape-cut: polygon(1.5% 0, 98% 0, 100% 14%, 98.6% 29%, 100% 43%, 98.4% 58%, 100% 72%, 98.7% 86%, 99.2% 100%, 0.8% 100%, 0 85%, 1.6% 71%, 0 57%, 1.4% 43%, 0 28%, 1.7% 14%);
+  font-size: var(--skin-text); font-synthesis: none; font-variant-numeric: lining-nums tabular-nums; color: var(--skin-ink);
+}
+
+.pasteup {
+  position: relative; isolation: isolate; width: 100%; height: 100%; overflow: hidden;
+  display: flex; flex-direction: column; gap: 1.4vh; padding: 2.6vh 0 1.4vh;
+  --left: 6.2vw; --right: 3.2vw; --rail: 25%; --gap: 1.1vw; --row-gap: 1.5vh;
+  --rows: calc(var(--skin-rows) + 1);
+  --list: calc(100vh - 2.6vh - 1.4vh - 27vh - 6vh - 1.4vh + .4vh);
+  background: url("./board.webp") center / 100% 100%, var(--board);
+}
+
+/* Paper, tape and the shadows that lift them off the board. */
+.pa-paper { position: relative; isolation: isolate; filter: drop-shadow(0 .35vh .3vh #0009); }
+.pa-paper::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--grain), var(--paper, var(--skin-panel)); clip-path: var(--torn, var(--torn-0)); }
+/* Whatever was left in the copier tray. */
+.pa-row[data-paper="gold"] { --paper: color-mix(in srgb, var(--skin-panel) 82%, #f2c25a); }
+.pa-row[data-paper="blue"] { --paper: color-mix(in srgb, var(--skin-panel) 86%, #8fc3e8); }
+.pa-tape { position: relative; isolation: isolate; }
+.pa-tape::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--grain), var(--tape); clip-path: var(--tape-cut); }
+
+/* Rubber stamp: uneven ink pressed slightly askew. */
+.pa-stamp {
+  flex: none; display: inline-block; padding: .1em .2em .04em; line-height: 1;
+  font: 1.32em var(--rubdown); letter-spacing: .03em; color: var(--skin-accent);
+  border: .1em solid currentColor; border-radius: .16em; box-shadow: inset 0 0 0 .05em var(--skin-panel), inset 0 0 0 .1em currentColor;
+  mask: url("./stamp.png") 0 0 / 11vh 11vh; transform: rotate(var(--stamp-tilt));
+}
+
+/* Marker lines take three hand-drawn passes and step through them. */
+.pa-mark { position: absolute; overflow: visible; pointer-events: none; }
+.pa-mark path { fill: none; stroke: currentColor; stroke-width: var(--pen); stroke-linecap: round; stroke-linejoin: round; opacity: 0; animation: pa-take-0 .5s linear infinite; }
+.pa-mark path:nth-child(2) { animation-name: pa-take-1; }
+.pa-mark path:nth-child(3) { animation-name: pa-take-2; }
+@keyframes pa-take-0 { 0%, 33.32% { opacity: 1; } 33.33%, 100% { opacity: 0; } }
+@keyframes pa-take-1 { 0%, 33.32% { opacity: 0; } 33.33%, 66.65% { opacity: 1; } 66.66%, 100% { opacity: 0; } }
+@keyframes pa-take-2 { 0%, 66.65% { opacity: 0; } 66.66%, 100% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .pa-mark path { animation: none; }
+  .pa-mark path:first-child { opacity: 1; }
+}
+
+/* Header: photo, the selected channel's scrap, rub-down wordmark and taped clock. */
+.pa-header { flex: none; display: flex; align-items: stretch; gap: 2.2vw; height: 27vh; padding: 0 var(--right) 0 var(--left); }
+.pa-photo {
+  position: relative; flex: none; height: 22.5vh; aspect-ratio: 16 / 9; margin: 1.2vh 0 0;
+  border: .9vh solid var(--skin-panel); background: var(--board); transform: rotate(-1.4deg);
+  box-shadow: 0 .5vh 1vh #000a;
+}
+.pa-photo .poster-preview { filter: grayscale(.8) sepia(.18) contrast(1.4) brightness(1.06); }
+.pa-photo .poster-preview::after { content: ""; position: absolute; inset: 0; background: radial-gradient(circle, #000 32%, transparent 36%) 0 0 / .5vh .5vh; opacity: .22; mix-blend-mode: multiply; }
+.pa-photo::before, .pa-photo::after, .pa-now::after, .pa-banner::after {
+  content: ""; position: absolute; z-index: 3; width: 6.5vh; height: 2.6vh; background: var(--grain), var(--tape); clip-path: var(--tape-cut);
+}
+.pa-photo::before { top: -1.9vh; left: -2.4vh; transform: rotate(-38deg); }
+.pa-photo::after { bottom: -1.7vh; right: -2.6vh; transform: rotate(-32deg); }
+.pa-now::after { top: -1.3vh; left: 46%; width: 9vh; transform: rotate(2.5deg); }
+
+.pa-now {
+  --torn: var(--torn-2);
+  flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: .9vh;
+  padding: 1.8vh 2vw 1.8vh 1.8vw; margin-block: .4vh 1vh; transform: rotate(.45deg);
+}
+.pa-now-channel { display: flex; align-items: center; gap: .75vw; min-width: 0; font: 1.12em var(--rubdown); text-transform: uppercase; letter-spacing: .03em; white-space: nowrap; }
+.pa-now-channel > span:not(.pa-stamp) { margin-right: auto; overflow: hidden; text-overflow: ellipsis; }
+.pa-now-channel .pa-stamp { font-size: 1.1em; }
+.pa-now-span { flex: none; font: 700 .98em var(--type); text-transform: none; letter-spacing: 0; }
+.pa-flag {
+  flex: none; padding: .05em .35em; font: 700 .78em var(--type); font-style: normal; text-transform: none; letter-spacing: 0;
+  color: var(--skin-accent); border: .12em solid currentColor; transform: rotate(-2deg); mask: url("./stamp.png") 0 0 / 11vh 11vh;
+}
+.pa-now-title { margin: 0; font: 2.2em/1.22 var(--rubdown); letter-spacing: .005em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pa-now-lines { display: flex; flex-direction: column; gap: .35vh; min-width: 0; }
+.pa-now-lines p { display: flex; align-items: baseline; gap: .6em; margin: 0; min-width: 0; font: 700 1.08em/1.15 var(--type); white-space: nowrap; }
+.pa-now-lines b { flex: none; width: 3.2em; font: .9em var(--rubdown); text-transform: uppercase; letter-spacing: .08em; color: var(--skin-accent); }
+.pa-now-lines time { flex: none; }
+.pa-now-lines span { overflow: hidden; text-overflow: ellipsis; color: var(--skin-muted); }
+.pa-progress { height: .9vh; margin-top: .3vh; background: color-mix(in srgb, var(--skin-ink) 14%, transparent); clip-path: polygon(0 30%, 100% 0, 99.6% 100%, .2% 85%); }
+.pa-progress i { display: block; height: 100%; background: var(--skin-accent); clip-path: polygon(0 10%, 100% 0, 98% 100%, 0 90%); }
+
+.pa-qr { flex: none; align-self: center; padding: 1vh; background: var(--grain), var(--skin-panel); transform: rotate(2deg); box-shadow: 0 .4vh .8vh #000a; }
+.pa-qr .qr-card { color: var(--skin-ink); font: 700 .8em var(--type); }
+.pa-qr .qr-card img { border-radius: 0; width: 13vh; height: 13vh; }
+
+.pa-mast { flex: none; display: flex; flex-direction: column; align-items: flex-end; justify-content: space-between; width: 23vw; padding-block: .6vh 1.4vh; }
+.pa-wordmark {
+  display: block; max-width: 100%; white-space: nowrap; overflow: hidden;
+  font: 3.25vw/1.05 var(--rubdown); text-transform: uppercase; letter-spacing: .035em; color: var(--skin-bg);
+  padding: .08em .04em; transform: rotate(-1.2deg);
+}
+img.pa-wordmark { height: 8vh; object-fit: contain; object-position: right; }
+.pa-wordmark span { display: inline-block; white-space: pre; }
+.pa-wordmark [data-worn] { mask: url("./stamp.png") 0 0 / 7vh 7vh; opacity: .82; }
+.pa-clock { display: flex; flex-direction: column; align-items: center; padding: .7vh 1.6vw .9vh; transform: rotate(1.6deg); white-space: nowrap; }
+.pa-clock-time { font: 1.95em/1.05 "PA Marker", var(--type); }
+.pa-clock-date { font: 700 .95em var(--type); }
+
+/* Ruler: view tabs typed on the board, times on a strip of tape. */
+.pa-guide { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+/* The tape overlaps the list so strips scroll away beneath it. */
+.pa-ruler { position: relative; z-index: 3; margin-bottom: -.4vh; flex: none; display: grid; grid-template-columns: var(--rail) minmax(0, 1fr); gap: var(--gap); height: 6vh; padding: 0 var(--right) 0 var(--left); }
+.pa-views { display: flex; align-items: center; gap: 1.6vw; white-space: nowrap; }
+.pa-views button {
+  position: relative; padding: .2em .35em; border: 0; background: none;
+  font: 700 1.02em var(--type); color: color-mix(in srgb, var(--skin-bg) 62%, var(--board));
+}
+.pa-views [aria-pressed="true"] { color: var(--skin-bg); }
+.pa-views .pa-ring { inset: -.35em -.45em -.3em -.5em; width: calc(100% + .95em); height: calc(100% + .65em); color: var(--skin-focus); }
+.pa-times {
+  display: grid; grid-template-columns: repeat(var(--slots), minmax(0, 1fr)); align-items: center;
+  margin-inline: -.4vw; padding-inline: .4vw; transform: rotate(-.35deg); font: 700 1.12em var(--type);
+}
+.pa-times span { padding-left: 1.2vw; }
+.pa-now-at { --pen: calc(var(--skin-unit) * 3.6); position: absolute; bottom: 74%; width: 2.8vh; height: 3.8vh; transform: translateX(-50%); color: var(--skin-focus); }
+.pa-drop { inset: 0; width: 100%; height: 100%; }
+
+/* Listings: one strip per channel, glued a hair out of line. */
+.pa-viewport {
+  flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: none; scroll-behavior: auto;
+  padding: 0 var(--right) 0 var(--left);
+}
+.pa-viewport::-webkit-scrollbar { display: none; }
+.pa-track {
+  display: grid; gap: var(--row-gap); padding-block: 1vh;
+  grid-auto-rows: calc((var(--list) - 2vh + var(--row-gap)) / var(--rows) - var(--row-gap));
+}
+.pa-row {
+  position: relative; display: grid; grid-template-columns: var(--rail) minmax(0, 1fr); gap: var(--gap);
+  transform: translateX(var(--nudge)) rotate(var(--tilt));
+}
+.pa-row[data-active] { z-index: 2; }
+.pa-pointer { --pen: calc(var(--skin-unit) * 4); top: 50%; right: calc(100% + .6vw); width: 5vw; height: 3vw; transform: translateY(-40%) rotate(-4deg); color: var(--skin-focus); }
+.pa-row :is(button, .pa-show) { font: inherit; color: inherit; text-align: left; border: 0; background: none; }
+.pa-channel { display: flex; align-items: center; gap: .9vw; min-width: 0; padding: 0 1vw 0 .9vw; }
+.pa-channel-name {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; min-width: 0; overflow: hidden;
+  font: 1.4em/1.12 var(--rubdown); text-transform: uppercase; letter-spacing: .025em; overflow-wrap: anywhere;
+}
+.pa-strip { min-width: 0; }
+.pa-show { position: absolute; inset-block: 0; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; min-width: 0; padding: 0 1.2vw; }
+.pa-copy { position: relative; display: flex; flex-direction: column; gap: .3vh; max-width: 100%; min-width: 0; }
+.pa-show[data-cut]::before {
+  content: ""; position: absolute; left: -.6vh; top: 10%; bottom: 12%; width: 1.2vh;
+  background: var(--skin-ink); mask: url("./rule-0.svg") center / 100% 100% no-repeat; opacity: .8;
+}
+.pa-show[data-cut]:nth-child(3n + 1)::before { mask-image: url("./rule-1.svg"); }
+.pa-show[data-cut]:nth-child(3n + 2)::before { mask-image: url("./rule-2.svg"); top: 14%; bottom: 8%; }
+.pa-subtitle { display: block; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pa-title {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere;
+  font: 700 1.24em/1.15 var(--type); letter-spacing: -.015em; text-shadow: .025em .012em 0 color-mix(in srgb, var(--skin-ink) 30%, transparent); }
+.pa-subtitle { font: 400 1em/1.15 var(--type); color: var(--skin-muted); }
+.pa-standby { inset-inline: 0; }
+.pa-standby .pa-title { color: var(--skin-muted); font-weight: 400; }
+.pa-title:has(+ .pa-subtitle) { -webkit-line-clamp: 1; }
+.pa-show[data-active] .pa-title {
+  border-radius: .12em .4em .2em .35em;
+  margin-left: -.3em; padding: 0 .3em; color: var(--skin-on-focus);
+  background: linear-gradient(178deg, transparent 4%, var(--skin-focus) 6% 92%, transparent 95%);
+}
+.pa-copy .pa-ring { top: -30%; left: -1em; width: calc(100% + 1.8em); height: 160%; color: var(--skin-accent); }
+.pasteup[data-view="now-next"] .pa-show:first-child { left: 0; right: 50%; }
+.pasteup[data-view="now-next"] .pa-show:nth-child(2) { left: 50%; right: 0; }
+.pasteup[data-view="now-next"] .pa-show:nth-child(2) .pa-title { color: var(--skin-muted); }
+.pasteup button:focus-visible { outline: .35vh dashed var(--skin-accent); outline-offset: .3vh; }
+
+/* Tune banner: two scraps taped together over the picture. */
+.tune-banner.pa-banner {
+  inset: auto auto 6vh 5vw; width: min(88vw, 150vh); display: flex; align-items: stretch; overflow: visible;
+  background: none; border-radius: 0; box-shadow: none; transform: rotate(-.7deg);
+}
+.pa-banner::after { top: -1.2vh; left: calc(24% - 4vh); width: 9vh; transform: rotate(-6deg); }
+.pa-banner-channel {
+  flex: none; width: 24%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1vh;
+  padding: 2vh 1vw; background: var(--grain), var(--skin-bg); box-shadow: 0 .5vh 1.2vh #000b; transform: rotate(-1.8deg) translateY(.6vh);
+}
+.pa-banner-stamp { font-size: 3.4em; }
+.pa-banner-channel > span:not(.pa-stamp) { max-width: 100%; font: 1.32em var(--rubdown); text-transform: uppercase; letter-spacing: .03em; }
+.pa-banner-body { --torn: var(--torn-1); flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1vh; padding: 2.4vh 2.2vw 2.4vh 2.4vw; filter: drop-shadow(0 .5vh .8vh #000b); }
+.pa-banner .pa-now-title { font-size: 2.3em; }
+
+[data-narrow="true"] .pasteup { --rail: 30%; --left: 6.8vw; }
+[data-narrow="true"] .pa-mast { width: 26vw; }
+[data-narrow="true"] .pa-wordmark { font-size: 3.6vw; }
+[data-narrow="true"] .pa-channel-name { font-size: 1.22em; }
+[data-narrow="true"] .pa-banner-channel { width: 30%; }
+@media (max-aspect-ratio: 6/5) {
+  .pa-photo { display: none; }
+  .pa-pointer { width: 5vw; }
+}

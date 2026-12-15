@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "id": "public-access",
+  "name": "Public Access",
+  "layout": "pasteup",
+  "tokens": { "bg": "#E2D9C3", "panel": "#EEE7D5", "ink": "#1C1916", "muted": "#4F4940", "focus": "#F2E640", "onFocus": "#1C1916", "accent": "#A5241C" },
+  "readability": { "minTextVh": 2.6, "rows": 6 }
+}
