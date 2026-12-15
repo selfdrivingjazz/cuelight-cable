@@ -121,7 +121,7 @@ function DeploymentForm({ initial, submitLabel, pending, error, onSubmit }: { in
   return <form className="form grid" onSubmit={(event) => { event.preventDefault(); onSubmit(fields); }}>
     <label>Name<input required value={fields.name} onChange={(event) => set({ name: event.currentTarget.value })} /></label>
     <label>Timezone<input required value={fields.timezone} onChange={(event) => set({ timezone: event.currentTarget.value })} /></label>
-    <label>Skin<input required pattern={"[a-z][a-z0-9\\-]{0,47}"} list="cable-skins" value={fields.skin} onChange={(event) => set({ skin: event.currentTarget.value })} /><datalist id="cable-skins"><option value="classic" /><option value="mars-cable" /><option value="sky" /></datalist></label>
+    <label>Skin<input required pattern={"[a-z][a-z0-9\\-]{0,47}"} list="cable-skins" value={fields.skin} onChange={(event) => set({ skin: event.currentTarget.value })} /><datalist id="cable-skins"><option value="classic" /><option value="mars-cable" /><option value="digibox" /></datalist></label>
     <label>Display scale<select value={fields.uiScale} onChange={(event) => set({ uiScale: event.currentTarget.value as UiScale })}><option value="auto">Auto</option><option value="compact">Compact</option><option value="normal">Normal</option><option value="large">Large</option><option value="extra-large">Extra large</option></select></label>
     <SeekField value={fields.seekPolicy} onChange={(seekPolicy) => { if (seekPolicy) set({ seekPolicy }); }} />
     <label className="check"><input type="checkbox" checked={fields.gallery} onChange={(event) => set({ gallery: event.currentTarget.checked })} />Gallery mode by default</label>
