@@ -1,3 +1,4 @@
+@import "./digibox.css";
 .skin-root {
   width: 100%; height: 100%;
   color: var(--skin-ink); font-family: var(--skin-font); font-variant-numeric: tabular-nums;

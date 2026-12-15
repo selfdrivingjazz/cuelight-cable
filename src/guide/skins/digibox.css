@@ -1,0 +1,113 @@
+/* Digibox: indigo bands around a cloudy sky, royal-blue listings with cyan
+   rules, yellow selection and a four-colour key legend. Fewer, taller rows than
+   the receivers it recalls. A package's variable font sets width and weight
+   through font-variation-settings; synthesis stays off so it never double-bolds. */
+.digibox {
+  position: relative; isolation: isolate; width: 100%; height: 100%; overflow: hidden;
+  display: flex; flex-direction: column; font-size: var(--skin-text);
+  --gutter: max(3vw, calc(50vw - 76vh)); --rail: 27%; --arrow: 2.3vh; --gap: .6vh;
+  --rule: max(1px, .3vh);
+  --sky: color-mix(in srgb, var(--skin-ink) 80%, var(--skin-accent));
+  --divider: color-mix(in srgb, var(--skin-accent) 75%, var(--skin-ink));
+  --tight: "wdth" 94, "wght" 720;
+  --wide: "wdth" 125, "wght" 800;
+  background: linear-gradient(100deg, var(--sky) 10%, var(--skin-accent) 35%, var(--skin-panel) 70%);
+  font-weight: 700; font-synthesis: none; font-variation-settings: var(--tight); letter-spacing: -.01em;
+}
+.digibox .station-art { inset: 0; }
+
+.digibox-header, .digibox-footer { position: relative; flex: none; background: var(--skin-bg); padding-inline: var(--gutter); }
+.digibox-header { display: flex; align-items: stretch; gap: 2.4vw; height: 19vh; }
+.digibox-logo {
+  display: flex; align-items: center; justify-content: center; flex: none; width: 12vw; min-width: 17vh; padding: 2.2vh 1.4vw;
+  background: color-mix(in srgb, var(--skin-bg) 82%, #000);
+}
+.digibox-logo .station-mark { width: 100%; height: 100%; object-position: center; }
+.digibox-logo strong.station-mark { font-size: 1.3em; line-height: 1.1; white-space: normal; text-align: center; }
+.digibox-heading { display: flex; flex-direction: column; justify-content: flex-end; gap: .6vh; min-width: 0; padding-bottom: 2.4vh; }
+.digibox-clock { display: flex; gap: .4em; font-size: 1.3em; white-space: nowrap; }
+.digibox-clock .offline-label { margin-left: .6em; color: var(--skin-focus); }
+.digibox-heading h1 {
+  margin: 0; font-size: min(2.5em, 7vh); line-height: 1; text-transform: uppercase; white-space: nowrap;
+  font-weight: 800; font-variation-settings: var(--wide); letter-spacing: .005em;
+}
+.digibox-header .poster { align-self: center; flex: none; height: 14vh; aspect-ratio: 16 / 9; margin-left: auto; border: var(--rule) solid var(--divider); border-radius: 0; }
+.digibox-header .poster-label { font-variation-settings: var(--wide); }
+
+.digibox .guide-grid { position: relative; gap: var(--gap); padding: 2.2vh 0 3.6vh; }
+.digibox .time-row { height: 5vh; align-items: end; font-size: 1.22em; color: var(--skin-bg); text-shadow: 0 0 .8vh var(--sky), 0 0 .3vh var(--sky); }
+.digibox .time-label { text-align: right; padding-right: .7vw; }
+.digibox .time-slots { margin-inline: var(--arrow); }
+.digibox .time-slot { color: inherit; padding-inline: .35vw; }
+.digibox .time-slot.is-active { color: inherit; }
+.digibox :is(.channel-cell, .program-card) { border-radius: 0; background: var(--skin-panel); color: var(--skin-ink); }
+.digibox .channel-cell { align-items: center; gap: .4em; padding: 0 .9vw; }
+.digibox .channel-number { flex: none; color: inherit; }
+.digibox :is(.channel-number, .channel-name, .program-title) { font-size: 1.38em; line-height: 1.12; }
+/* The pointer strips are borders: absolutely placed cards stay in the padding box. */
+.digibox .program-grid { border-inline: var(--arrow) solid var(--skin-panel); }
+.digibox .program-card { margin-right: 0; border-right: var(--rule) solid var(--divider); gap: .2vh; }
+.digibox .program-card:last-child, .digibox .program-card.standby { border-right: 0; }
+.digibox .program-card > span { padding-inline: .7vw; }
+.digibox :is(.program-subtitle, .program-card.standby) { color: var(--skin-muted); }
+.digibox .program-subtitle { font-size: 1.05em; }
+.digibox .program-card.is-active .program-subtitle { color: inherit; }
+.digibox[data-view="now-next"] .program-card { flex-direction: column-reverse; }
+.digibox[data-view="now-next"] .program-card + .program-card { border-left: var(--rule) solid var(--divider); }
+.digibox[data-view="now-next"] .program-card:not(.is-active) + .program-card .program-title { color: var(--skin-muted); }
+.digibox .guide-grid button:focus-visible { outline-color: var(--skin-focus); }
+
+/* Yellow pointers: a row continues past the window, the list pages. */
+.digibox .program-grid::before, .digibox .program-grid::after {
+  position: absolute; top: 50%; width: calc(var(--arrow) * .78); height: calc(var(--arrow) * 1.35);
+  background: var(--skin-focus); transform: translateY(-50%);
+}
+.digibox .program-grid[data-earlier]::before { content: ""; left: calc(var(--arrow) * -.9); clip-path: polygon(100% 0, 0 50%, 100% 100%); }
+.digibox .program-grid[data-later]::after { content: ""; right: calc(var(--arrow) * -.88); clip-path: polygon(0 0, 100% 50%, 0 100%); }
+.digibox .guide-grid[data-paged]::before, .digibox .guide-grid[data-paged]::after {
+  content: ""; position: absolute; right: calc(var(--arrow) * -.6); width: 3.4vh; height: 1.6vh; background: var(--skin-focus);
+}
+.digibox .guide-grid[data-paged]::before { top: 3.4vh; clip-path: polygon(0 100%, 50% 0, 100% 100%, 78% 100%, 50% 45%, 22% 100%); }
+.digibox .guide-grid[data-paged]::after { bottom: 1.2vh; clip-path: polygon(0 0, 50% 100%, 100% 0, 78% 0, 50% 55%, 22% 0); }
+
+.digibox-footer { display: flex; flex-direction: column; justify-content: center; gap: 1.1vh; height: 14vh; }
+.digibox-footer p { margin: 0; font-size: 1.3em; }
+.digibox kbd {
+  display: inline-flex; align-items: center; justify-content: center; gap: .3em; min-width: 1.6em; height: 1.35em; padding: 0 .3em;
+  font: inherit; background: var(--skin-focus); color: var(--skin-on-focus); text-transform: uppercase;
+}
+.digibox-footer p kbd { margin: 0 .3em; padding: 0 .45em; }
+.digibox-keys { display: flex; gap: 3.2vw; font-size: 1.08em; color: var(--skin-muted); white-space: nowrap; }
+.digibox-keys :is(span, button) { display: flex; align-items: center; gap: .5em; padding: 0; border: 0; background: none; color: inherit; }
+.digibox-keys kbd { min-width: 2.6em; font-size: .9em; }
+.digibox-keys [data-key="red"] { background: #e42320; color: #fff; }
+.digibox-keys [data-key="green"] { background: #3fc85a; color: #06240d; }
+.digibox-keys [data-key="yellow"] { background: #f6df3c; color: #221c00; }
+.digibox-keys [data-key="blue"] { background: #1c3fd8; color: #fff; box-shadow: inset 0 0 0 max(1px, .2vh) #9cb4ff; }
+.digibox-keys [data-arrow] { width: .55em; height: .62em; background: currentColor; }
+.digibox-keys [data-arrow="left"] { clip-path: polygon(100% 0, 0 50%, 100% 100%); }
+.digibox-keys [data-arrow="right"] { clip-path: polygon(0 0, 100% 50%, 0 100%); }
+.digibox-keys [data-arrow="up"] { width: .62em; height: .55em; clip-path: polygon(0 100%, 50% 0, 100% 100%); }
+.digibox-keys [data-arrow="down"] { width: .62em; height: .55em; clip-path: polygon(0 0, 50% 100%, 100% 0); }
+
+[data-narrow="true"] .digibox { --rail: 31%; }
+[data-narrow="true"] .digibox-keys { gap: 2vw; font-size: 1em; }
+
+/* Now & next over the programme: pale channel and clock strip, cobalt
+   listing, pale key strip. Inset from every edge like the period overlay. */
+.tune-banner.digibox-banner {
+  inset: auto auto 7vh 50%; transform: translateX(-50%); width: min(90vw, 124vh); flex-direction: column;
+  border-radius: 0; box-shadow: 0 .6vh 3vh #0007; background: var(--skin-panel);
+  font-weight: 700; font-synthesis: none; font-variation-settings: "wdth" 94, "wght" 720; letter-spacing: -.01em;
+  --pale: color-mix(in srgb, var(--skin-ink) 92%, var(--skin-accent));
+}
+.digibox-banner-strip, .digibox-banner-keys { display: flex; align-items: center; gap: 2.4vw; padding: .5vh 1.6vw; background: var(--pale); color: var(--skin-panel); }
+.digibox-banner-strip { justify-content: space-between; font-size: 1.3em; }
+.digibox-banner-strip span { color: color-mix(in srgb, var(--skin-panel) 72%, var(--skin-accent)); }
+.digibox-banner-body { display: flex; flex-direction: column; gap: .4vh; padding: 1.2vh 1.6vw; color: var(--skin-ink); border-top: var(--rule, 2px) solid color-mix(in srgb, var(--skin-accent) 60%, var(--skin-panel)); }
+.digibox-banner-body > div { display: flex; align-items: baseline; gap: 2vw; font-size: 1.6em; min-width: 0; }
+.digibox-banner-body b { flex: none; width: 17%; text-align: center; text-transform: uppercase; font-variation-settings: "wdth" 112, "wght" 760; }
+.digibox-banner-body .is-next { color: var(--skin-muted); font-size: 1.4em; }
+.digibox-banner-keys { font-size: 1.12em; }
+.digibox-banner-keys span { display: flex; align-items: center; gap: .45em; }
+.digibox-banner kbd { font: inherit; padding: 0 .4em; background: var(--skin-focus); color: var(--skin-on-focus); text-transform: uppercase; }

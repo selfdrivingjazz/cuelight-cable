@@ -33,7 +33,7 @@ function Poster({ current, mediaSources, renderPreview, channel }: Pick<LegacyGu
 
 export function LegacyGuide({ presentation, selectedChannelId, offline, preview, mediaSources, renderPreview, remoteURL, showQR, onSelectChannel, onTune }: LegacyGuideProps) {
   const { skin, scale, view, setView } = React.useContext(GuideStyle)!;
-  const horizon = skin.layout === "horizon";
+  const horizon = skin.layout === "horizon", digibox = skin.layout === "digibox", classic = skin.layout === "classic";
   const grid = view === "grid";
   const [now, setNow] = React.useState(Date.now);
   React.useEffect(() => {
@@ -51,7 +51,7 @@ export function LegacyGuide({ presentation, selectedChannelId, offline, preview,
   const { current, next, progress } = onAir(selected?.shows ?? [], now);
   const minutes = guideDensity === "quarter-hour" ? 15 : guideDensity === "hour" ? 60 : 30;
   const classicSlots = scale.narrow ? 3 : scale.preset === "large" ? 5 : 6;
-  const slots = grid ? (horizon ? (scale.narrow ? 2 : 3) : Math.min(classicSlots, 180 / minutes)) : 2;
+  const slots = grid ? (classic ? Math.min(classicSlots, 180 / minutes) : scale.narrow && !digibox ? 2 : 3) : 2;
   const start = slotStart(now, minutes);
   const span = slots * minutes * 60_000;
   const end = start + span;
@@ -65,8 +65,18 @@ export function LegacyGuide({ presentation, selectedChannelId, offline, preview,
     <button type="button" aria-pressed={grid} onClick={() => setView("grid")}>Grid</button>
     <button type="button" aria-pressed={!grid} onClick={() => setView("now-next")}>Now &amp; next</button>
   </nav>;
-  return <main className={horizon ? "horizon" : "guide-shell"} data-view={view} style={{ "--slots": slots } as React.CSSProperties}>
-    {horizon ? <>
+  return <main className={classic ? "guide-shell" : skin.layout} data-view={view} style={{ "--slots": slots } as React.CSSProperties}>
+    {digibox ? <>
+      <header className="digibox-header">
+        <div className="digibox-logo"><StationMark skin={skin} /></div>
+        <div className="digibox-heading">
+          <div className="digibox-clock"><span>{time(now)}</span> <span>{date(now)}</span>{status}</div>
+          <h1>{grid ? "All channels" : "Now & next"}</h1>
+        </div>
+        {poster}
+      </header>
+      {skin.assets?.art && <img className="station-art" src={skin.assets.art} alt="" />}
+    </> : horizon ? <>
       <header className="masthead">
         {skin.assets?.art && <img className="station-art" src={skin.assets.art} alt="" />}
         <StationMark skin={skin} />{clock}
@@ -102,9 +112,9 @@ export function LegacyGuide({ presentation, selectedChannelId, offline, preview,
       </header>
       {skin.assets?.art && <img className="station-art" src={skin.assets.art} alt="" />}
     </>}
-    <section className="guide-grid" aria-label="Cable programme guide">
+    <section className="guide-grid" aria-label="Cable programme guide" data-paged={digibox && rows.length > scale.rows ? true : undefined}>
       <div className="time-row">
-        <div className="time-label">{selector}</div>
+        <div className="time-label">{digibox ? grid && "Today" : selector}</div>
         <div className="time-slots">
           {grid ? Array.from({ length: slots }, (_, i) => {
             const at = start + i * minutes * 60_000;
@@ -123,10 +133,11 @@ export function LegacyGuide({ presentation, selectedChannelId, offline, preview,
         const select = () => onSelectChannel(channel);
         const tune = () => { if (live) onTune(live); };
         return <div key={channel.id} ref={active ? focus : null} className={`channel-row ${active ? "is-active" : ""}`}>
-          <button className="channel-cell" type="button" aria-pressed={active} style={horizon ? undefined : { borderColor: channel.accent }} onClick={select} onDoubleClick={tune}>
-            <span className="channel-number">{String(channel.number).padStart(2, "0")}</span><span className="channel-name">{channel.name}</span>{!horizon && <span className="channel-call">{channel.callsign}</span>}
+          <button className="channel-cell" type="button" aria-pressed={active} style={classic ? { borderColor: channel.accent } : undefined} onClick={select} onDoubleClick={tune}>
+            <span className="channel-number">{String(channel.number).padStart(2, "0")}</span><span className="channel-name">{channel.name}</span>{classic && <span className="channel-call">{channel.callsign}</span>}
           </button>
-          <div className="program-grid">
+          <div className="program-grid" data-earlier={digibox && grid && scheduled.some((block) => block.start < start) || undefined}
+            data-later={digibox && grid && blocks.some((block) => block.end > end) || undefined}>
             {grid ? scheduled.map(({ item: block, start: from, end: to }) => {
               const left = 100 * (Math.max(from, start) - start) / span;
               const right = 100 * (end - Math.min(to, end)) / span;
@@ -134,9 +145,9 @@ export function LegacyGuide({ presentation, selectedChannelId, offline, preview,
               const focused = active && playing;
               const subtitle = playing && program && program.title !== block.title ? program.title : undefined;
               return <button key={block.id} type="button" className={`program-card ${focused ? "is-active" : ""}`} aria-current={focused || undefined}
-                style={{ left: `${left}%`, right: `${right}%`, borderColor: focused && !horizon ? channel.accent : undefined }}
+                style={{ left: `${left}%`, right: `${right}%`, borderColor: focused && classic ? channel.accent : undefined }}
                 title={`${block.title} · ${time(from)}–${time(to)}`} onClick={select} onDoubleClick={playing ? tune : undefined}>
-                {!horizon && <span className="program-tag">{time(from)}{right + left < 75 && `–${time(to)}`}</span>}
+                {classic && <span className="program-tag">{time(from)}{right + left < 75 && `–${time(to)}`}</span>}
                 <span className="program-title">{block.title}</span>
                 {subtitle && <span className="program-subtitle">{subtitle}</span>}
               </button>;
@@ -158,6 +169,14 @@ export function LegacyGuide({ presentation, selectedChannelId, offline, preview,
     {horizon && <footer className="guide-footer">
       <span><kbd>↑ ↓</kbd> Channel</span><span><kbd>← →</kbd> View</span><span><kbd>OK</kbd> Watch</span>
       {skin.id === "mars-cable" && <strong>Mars College <i /> Salton Sea, CA</strong>}
+    </footer>}
+    {digibox && <footer className="digibox-footer">
+      <div className="digibox-keys">
+        <button type="button" onClick={() => setView(grid ? "now-next" : "grid")}><kbd data-key="red"><i data-arrow="left" /><i data-arrow="right" /></kbd>View</button>
+        <span><kbd data-key="green"><i data-arrow="up" /><i data-arrow="down" /></kbd>Channel</span>
+        <span><kbd data-key="yellow">0–9</kbd>Number</span><span><kbd data-key="blue">CH ±</kbd>Surf</span>
+      </div>
+      <p>Press <kbd>OK</kbd> to watch</p>
     </footer>}
   </main>;
 }
