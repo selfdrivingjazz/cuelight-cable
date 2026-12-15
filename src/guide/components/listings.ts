@@ -2,7 +2,7 @@ import type { Channel, Occurrence, Presentation } from "../presentation";
 
 interface Timed<T> { start: number; end: number; item: T }
 type Block = Presentation["blocks"][number];
-interface Row {
+export interface Row {
   channel: Channel;
   shows: Timed<Occurrence>[];
   blocks: Timed<Block>[];

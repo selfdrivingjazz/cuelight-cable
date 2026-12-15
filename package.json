@@ -1,6 +1,6 @@
 {
   "name": "cuelight-cable",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "Cuelight Cable: a cable-TV channel guide that plays Cuelight media and playlists.",
   "private": true,
   "type": "module",
@@ -15,6 +15,7 @@
     "build": "vite build",
     "typecheck": "tsc -p tsconfig.web.json && tsc -p tsconfig.server.json",
     "test": "vitest run",
+    "test:vhs": "node --test scripts/vhs-crawl.test.mjs",
     "generate:cuelight-api": "openapi-typescript vendor/cuelight-openapi.yaml -o src/cuelight-api.d.ts",
     "sync:cuelight-api": "node scripts/sync-cuelight-api.ts"
   },

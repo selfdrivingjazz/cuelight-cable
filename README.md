@@ -198,6 +198,7 @@ place.
 pnpm typecheck    # editor/guide (DOM) and server (Node) projects
 pnpm test         # vitest: presentation builder, store, importer, HTTP API against a fake Cuelight, guide state/session
 pnpm build
+pnpm test:vhs     # built guide in Chromium (pnpm exec playwright install chromium)
 pnpm dev          # vite on :5173, proxying /api to PORT (run `pnpm start` alongside)
 ```
 

@@ -11,6 +11,18 @@ type GuideProps = React.ComponentProps<typeof LegacyGuide>;
 // Promo and ad cards cut on the same beat, half a beat apart.
 const beat = 8_000;
 
+// Short cuts reshuffle the upcoming list between beats. Hold the displayed
+// card until its next cut so a clock tick or refresh cannot retrigger a wipe.
+function useCard<T>(turn: number, choices: () => T[]) {
+  function pick() {
+    const items = choices();
+    return { turn, item: items.length ? items[turn % items.length] : undefined };
+  }
+  const [card, setCard] = React.useState(pick);
+  if (card.turn !== turn) setCard(pick());
+  return card.item;
+}
+
 function Tab({ channel }: { channel?: Channel }) {
   return <span className="tr-tab"><b>{channel?.number}</b><span>{channel?.callsign}</span></span>;
 }
@@ -43,12 +55,11 @@ export function TelerollGuide({ presentation, selectedChannelId, offline, mediaS
   const span = slots * minutes * 60_000;
   const end = start + span;
 
-  const upcoming = rows.flatMap((row) => {
+  const promo = useCard(Math.floor(now / beat), () => rows.flatMap((row) => {
     const air = onAir(row.shows, now);
     return air.next ? [{ channel: row.channel, show: air.next }] : [];
-  }).sort((a, b) => a.show.startsAt.localeCompare(b.show.startsAt) || a.channel.number - b.channel.number);
-  const promo = upcoming[Math.floor(now / beat) % Math.max(1, upcoming.length)];
-  const ad = ads[Math.floor((now + beat / 2) / beat) % Math.max(1, ads.length)];
+  }).sort((a, b) => a.show.startsAt.localeCompare(b.show.startsAt) || a.channel.number - b.channel.number));
+  const ad = useCard(Math.floor((now + beat / 2) / beat), () => ads);
   const adSources = ad && mediaSources(ad.media);
   const clock = time(now);
 

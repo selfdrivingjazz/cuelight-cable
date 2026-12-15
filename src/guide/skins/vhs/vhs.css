@@ -205,10 +205,10 @@ strong.vhs-mark { height: auto; font-size: 2.3em; line-height: 1; white-space: n
 }
 .vhs-crawl-window { position: relative; flex: 1; min-width: 0; overflow: hidden; }
 .vhs-crawl-track {
-  position: absolute; inset-block: 0; left: 0; display: flex; width: max-content; will-change: transform;
+  position: absolute; inset-block: 0; left: 0; display: flex; width: max-content; min-width: 200%; will-change: transform;
   animation: vhs-crawl calc(var(--crawl-items) * 6.5s) linear infinite;
 }
-.vhs-crawl-track > div { display: flex; align-items: center; }
+.vhs-crawl-track > div { display: flex; align-items: center; flex: 1 0 50%; }
 .vhs-crawl-item { display: flex; align-items: baseline; gap: .5em; padding-left: 1.6vw; white-space: nowrap; text-shadow: var(--drop); }
 .vhs-crawl-item::before {
   content: ""; align-self: center; width: .62em; height: .62em; margin-right: .5vw; border-radius: 50%;

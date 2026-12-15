@@ -3,7 +3,7 @@ import type { Channel, Occurrence, Presentation } from "../../presentation";
 import type { LegacyGuide } from "../../components/LegacyGuide";
 import { GuideStyle } from "../SkinRoot";
 import type { Skin } from "../../../server/shared/manifest";
-import { clockFor, indexListings, isProgram, onAir } from "../../components/listings";
+import { clockFor, indexListings, isProgram, onAir, type Row } from "../../components/listings";
 import { RemoteQRCode } from "../../components/RemoteInput";
 
 type GuideProps = React.ComponentProps<typeof LegacyGuide>;
@@ -29,22 +29,45 @@ function Poster({ current, channel, mediaSources, renderPreview }: Pick<GuidePro
   </div>;
 }
 
-/** Each channel's next programme, crawled along the bottom like a character
- * generator's text page. The track is doubled so the loop has no seam. */
-function Crawl({ items }: { items: { key: string; at: string; number: string; name: string; title: string }[] }) {
+interface CrawlProps {
+  rows: Row[];
+  time: (at: string) => string;
+  stillAt?: number;
+}
+
+function crawlItems({ rows, time, stillAt }: CrawlProps) {
+  const now = stillAt ?? Date.now();
+  return rows.flatMap(({ channel, shows }) => {
+    const upcoming = onAir(shows, now).next;
+    return upcoming ? [<span key={channel.id} className="vhs-crawl-item">
+      <time>{time(upcoming.startsAt)}</time><b>{pad(channel.number)}</b><span>{channel.name}</span><em>{upcoming.title}</em>
+    </span>] : [];
+  });
+}
+
+// Percentage transforms use the track's *current* width. Freeze both copies
+// for one lap, then pick up the latest clock and schedule at the seam.
+const Crawl = React.memo(function Crawl(props: CrawlProps) {
+  const [lap, setLap] = React.useState(() => crawlItems(props));
+  const items = props.stillAt === undefined ? lap : crawlItems(props);
+  React.useEffect(() => {
+    // An empty crawl has no animation to deliver the first iteration.
+    if (!lap.length && props.stillAt === undefined) {
+      const next = crawlItems(props);
+      if (next.length) setLap(next);
+    }
+  }, [props, lap.length]);
   if (!items.length) return null;
-  const list = (copy: number) => items.map((item) => <span key={`${copy}-${item.key}`} className="vhs-crawl-item">
-    <time>{item.at}</time><b>{item.number}</b><span>{item.name}</span><em>{item.title}</em>
-  </span>);
   return <footer className="vhs-crawl">
     <b className="vhs-crawl-tab">Next</b>
     <div className="vhs-crawl-window">
-      <div className="vhs-crawl-track" style={{ "--crawl-items": items.length } as React.CSSProperties}>
-        <div>{list(0)}</div><div aria-hidden="true">{list(1)}</div>
+      <div key={items.length} className="vhs-crawl-track" style={{ "--crawl-items": items.length } as React.CSSProperties}
+        onAnimationIteration={() => setLap(crawlItems(props))}>
+        <div>{items}</div><div aria-hidden="true">{items}</div>
       </div>
     </div>
   </footer>;
-}
+});
 
 export function VhsGuide({ presentation, selectedChannelId, offline, mediaSources, renderPreview, remoteURL, showQR, onSelectChannel, onTune }: GuideProps) {
   const { skin, scale, view, setView } = React.useContext(GuideStyle)!;
@@ -64,10 +87,7 @@ export function VhsGuide({ presentation, selectedChannelId, offline, mediaSource
   const start = slotStart(now, minutes);
   const span = slots * minutes * 60_000;
   const end = start + span;
-  const crawl = rows.flatMap(({ channel, shows }) => {
-    const upcoming = onAir(shows, now).next;
-    return upcoming ? [{ key: channel.id, at: time(upcoming.startsAt), number: pad(channel.number), name: channel.name, title: upcoming.title }] : [];
-  });
+  const [motion] = React.useState(() => matchMedia("(prefers-reduced-motion: reduce)"));
 
   return <main className="vhs" data-view={view} style={{ "--slots": slots } as React.CSSProperties}>
     <div className="vhs-tape" aria-hidden="true">
@@ -152,7 +172,7 @@ export function VhsGuide({ presentation, selectedChannelId, offline, mediaSource
       </div>
     </section>
 
-    <Crawl items={crawl} />
+    <Crawl rows={rows} time={time} stillAt={motion.matches ? now : undefined} />
     <i className="vhs-headswitch" aria-hidden="true" />
     <i className="vhs-glass" aria-hidden="true" />
   </main>;
