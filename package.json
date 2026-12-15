@@ -1,6 +1,6 @@
 {
   "name": "cuelight-cable",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "description": "Cuelight Cable: a cable-TV channel guide that plays Cuelight media and playlists.",
   "private": true,
   "type": "module",
