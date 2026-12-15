@@ -1,3 +1,6 @@
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { serve, type ServerType } from "@hono/node-server";
 import { afterEach, describe, expect, it } from "vitest";
@@ -11,7 +14,7 @@ afterEach(() => {
   for (const server of servers.splice(0)) server.close();
 });
 
-async function harness(options: FakeCuelightOptions = {}) {
+async function harness(options: FakeCuelightOptions = {}, distDir?: string) {
   const fake = createFakeCuelight({
     media: [{ id: "clip", kind: "file", title: "Clip", mediaType: "video/mp4" }, { id: "page", kind: "web", title: "Page", url: "https://example.com/" }],
     playlists: [{ id: "pl", name: "Rotation", items: [{ id: "i1", mediaId: "clip", assetId: "clip", position: 1, durationSeconds: 600, title: "Clip", subtitle: "" }] }],
@@ -22,7 +25,7 @@ async function harness(options: FakeCuelightOptions = {}) {
   const address = await promise;
   const cuelight = new CuelightClient({ url: `http://127.0.0.1:${address.port}`, token: fake.operatorToken });
   const store = new Store(":memory:");
-  const app = createApp({ store, cuelight, catalog: new CachedCatalog(cuelight), publicUrl: "http://cable.lan:4190" });
+  const app = createApp({ store, cuelight, catalog: new CachedCatalog(cuelight), publicUrl: "http://cable.lan:4190", distDir });
   const call = async (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) => {
     const response = await app.request(path, { method, headers: { "Content-Type": "application/json", ...headers }, body: body === undefined ? undefined : JSON.stringify(body) });
     const text = await response.text();
@@ -32,6 +35,33 @@ async function harness(options: FakeCuelightOptions = {}) {
 }
 
 describe("Cable server", () => {
+  it("revalidates guide and editor HTML and caches only content-hashed assets across upgrades", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "cable-dist-"));
+    const { app, store } = await harness({}, dir);
+    try {
+      for (const folder of ["guide", "assets"]) await mkdir(join(dir, folder));
+      for (const file of ["index.html", "guide/index.html", "assets/guide-Ab_12-xy.js", "assets/theme.css"]) {
+        await writeFile(join(dir, file), "content");
+      }
+      for (const path of ["/", "/index.html", "/guide/?deployment=one", "/guide/index.html"]) {
+        const page = await app.request(path);
+        expect(page.headers.get("Cache-Control")).toBe("no-cache");
+        await page.text();
+      }
+      const asset = await app.request("/assets/guide-Ab_12-xy.js");
+      expect(asset.headers.get("Cache-Control")).toBe("public, max-age=31536000, immutable");
+      await asset.text();
+      for (const path of ["/assets/theme.css", "/assets/missing-Ab_12-xy.js"]) {
+        const other = await app.request(path);
+        expect(other.headers.get("Cache-Control")).toBeNull();
+        await other.text();
+      }
+    } finally {
+      store.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it("authors a deployment and serves its live presentation from Cuelight media", async () => {
     const { call } = await harness();
     const deployment = await call("POST", "/api/deployments", { name: "Lineup", timezone: "UTC" });

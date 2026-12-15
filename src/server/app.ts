@@ -242,6 +242,14 @@ export function createApp({ store, cuelight, catalog, publicUrl, distDir }: AppO
 
   if (distDir) {
     app.get("/guide", (c) => c.redirect(`/guide/${new URL(c.req.url).search}`));
+    // An old entry page points at the old guide even on a fresh assignment.
+    // Only files with Vite's content hash are safe to keep across upgrades.
+    app.use("/*", async (c, next) => {
+      await next();
+      if (!c.res.ok) return;
+      if (c.res.headers.get("Content-Type")?.startsWith("text/html")) c.header("Cache-Control", "no-cache");
+      else if (/^\/assets\/[^/]+-[\w-]{8}\.\w+$/.test(c.req.path)) c.header("Cache-Control", "public, max-age=31536000, immutable");
+    });
     app.use("/*", serveStatic({ root: distDir }));
   }
   return app;
