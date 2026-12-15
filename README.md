@@ -108,6 +108,11 @@ it at each cut, including ads, or **Off** to hide it. Set the default in deploym
 or change one screen from the phone's App tab while the guide is open. Gallery credits
 stay visible regardless of this setting; the channel label follows the info bar setting.
 
+**Picture background** fills unused space with a blurred, dimmed picture by default.
+Choose **Black** for plain bars. Video and images always keep their original proportions.
+Set `fit` to `blur-fill` or `black` on a deployment or channel. A screen’s choice in
+the phone’s App tab takes priority; **Use channel setting** restores inheritance.
+
 Opened without a token (e.g. the **Preview** link in the editor), the guide renders the schedule
 in preview mode with thumbnails proxied by the Cable server. The keyboard stands in for the
 remote: arrows, Enter, Escape/Backspace, PageUp/PageDown for channel up/down, digits for a
@@ -123,7 +128,9 @@ line in the media description for any additional credit.
 The guide uses Cuelight’s saved website thumbnails. When none is available, a paired screen
 shows the site in a non-interactive preview with autoplay disabled.
 
-Web programmes play in a full-bleed `<iframe>` at the media item's URL, in preview mode too.
+Web programmes play in an `<iframe>` at the media item's URL, in preview mode too.
+RetroCast and WeatherStar kiosk forecasts keep their broadcast aspect ratio; other
+sites get the full viewport.
 The frame may autoplay and go fullscreen; it is sandboxed to scripts, its own origin's storage,
 forms and pointer lock (no top-level navigation, popups or dialogs), and if the page takes
 keyboard focus the guide takes it back so the remote keeps working.

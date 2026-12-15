@@ -3,6 +3,7 @@ import type { CuelightApp, RemoteEvent } from "./cuelightApp";
 import type { Occurrence } from "./presentation";
 import { classic, type SkinOption } from "../server/shared/manifest";
 import { bannerChoices, bannerSchema, type BannerSettings } from "../server/shared/banner";
+import { fitChoices, fitSchema, type Fit } from "../server/shared/fit";
 import type { GuidePreferences } from "./skins/preferences";
 
 type Registration = { revision: string; controls: unknown };
@@ -50,7 +51,7 @@ const revision = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), n 
 
 const bankSize = 15;
 
-export function guideControls(installed: SkinOption[], skin: string, autoScroll: boolean, banner: BannerSettings["banner"], overridden: boolean, bank = 0) {
+export function guideControls(installed: SkinOption[], skin: string, autoScroll: boolean, banner: BannerSettings["banner"], fit: Fit | undefined, overridden: boolean, bank = 0) {
   // Keep the current choice in every bank. A controlset allows at most
   // sixteen options per select, sixteen widgets total and 16 KiB of JSON.
   const paged = installed.length > 16;
@@ -62,6 +63,7 @@ export function guideControls(installed: SkinOption[], skin: string, autoScroll:
   if (paged) widgets.push({ id: "more", type: "button", label: "More skins" });
   widgets.push({ id: "scroll", type: "toggle", label: "Auto-scroll", value: autoScroll });
   widgets.push({ id: "banner", type: "select", label: "Info bar", value: banner, options: bannerChoices });
+  widgets.push({ id: "fit", type: "select", label: "Picture background", value: fit ?? "auto", options: [{ id: "auto", label: "Use channel setting" }, ...fitChoices] });
   if (overridden) widgets.push({ id: "reset", type: "button", label: "Use guide defaults" });
   return { version: 1, title: "Cable", widgets };
 }
@@ -71,6 +73,11 @@ export function guideChange(event: RemoteEvent, active: string | undefined, inst
   const { controlId, value } = event;
   if (controlId === "reset" && value === true) return null;
   if (controlId === "scroll" && typeof value === "boolean") return { autoScroll: value };
+  if (controlId === "fit") {
+    if (value === "auto") return { fit: undefined };
+    const fit = fitSchema.safeParse(value);
+    if (fit.success) return { fit: fit.data };
+  }
   if (controlId === "banner") {
     const banner = bannerSchema.shape.banner.safeParse(value);
     if (banner.success) return { banner: banner.data };
@@ -78,17 +85,17 @@ export function guideChange(event: RemoteEvent, active: string | undefined, inst
   if (controlId === "skin" && typeof value === "string" && installed.some(skin => skin.id === value)) return { skin: value };
 }
 
-export function useGuideControls(app: CuelightApp | undefined, skin: string, { installed, scroll: { autoScroll }, banner, overridden, update }: GuidePreferences) {
+export function useGuideControls(app: CuelightApp | undefined, skin: string, { installed, scroll: { autoScroll }, banner, fit, overridden, update }: GuidePreferences) {
   const active = useRef<Registration | undefined>(undefined);
   const [bank, setBank] = useState(0);
   useLayoutEffect(() => {
     if (!app) return;
-    const next = { revision: revision(), controls: guideControls(installed, skin, autoScroll, banner, overridden, bank) };
+    const next = { revision: revision(), controls: guideControls(installed, skin, autoScroll, banner, fit, overridden, bank) };
     active.current = next;
     void publish(app, next);
     const timer = window.setInterval(() => void publish(app, next), 25000);
     return () => window.clearInterval(timer);
-  }, [app, installed, skin, autoScroll, banner, overridden, bank]);
+  }, [app, installed, skin, autoScroll, banner, fit, overridden, bank]);
   useLayoutEffect(() => () => {
     if (app && active.current) void publish(app, { revision: active.current.revision, controls: null });
     active.current = undefined;

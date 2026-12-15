@@ -6,6 +6,8 @@ import { CableServerSource, GuideLinkError, mediaSources, type CuelightApp, type
 import { globalRemoteAction } from "./remoteActions";
 import { FileSurface, LivePreview, useAudioBed, useBoundary } from "./playback";
 import { TuneBanner } from "./components/TuneBanner";
+import { WebStage } from "./components/WebStage";
+import { defaultFit } from "../server/shared/fit";
 import { useScreenContext } from "./skins/screen";
 import { bedSlot, joinOffset, liveOccurrence, playbackKey } from "./playout";
 import { useControlBridge, useGuideControls } from "./controlBridge";
@@ -357,15 +359,19 @@ function PlayerSurface({ occurrence, presentation, ready, onReady, onExpired, on
     else if (event.key === "Enter" && (bedBlocked || blockedVideo)) enableAudio();
   }, [bedBlocked, blockedVideo, enableAudio, forward, onBack]);
   useRemoteEvents(handleRemote);
+  const fit = preferences.fit ?? presentation.channels.find(c => c.id === occurrence.channelId)?.fit ?? presentation.fit ?? defaultFit;
+  const blur = fit === "blur-fill";
   const media = occurrence.media.kind === "web"
-    ? <WebProgram key={key} frame={frame} url={occurrence.media.url} title={occurrence.title} onReady={() => {
-        if (joinOffset(occurrence, Date.now(), Infinity) === undefined) onExpired();
-        else { connect(); onReady(); }
-      }} />
-    : <FileSurface key={`${key}:${Boolean(app)}`} app={app} occurrence={occurrence} video={video} muted={programMuted || blockedVideo} volume={volume / 100 * ((occurrence.volume ?? 100) / 100)} onReady={onReady} onExpired={onExpired} onFailure={onFailure} onBlocked={() => setBlockedVideoKey(key)} />;
+    ? <WebStage key={key} url={occurrence.media.url} blur={blur}>
+        <WebProgram frame={frame} url={occurrence.media.url} title={occurrence.title} onReady={() => {
+          if (joinOffset(occurrence, Date.now(), Infinity) === undefined) onExpired();
+          else { connect(); onReady(); }
+        }} />
+      </WebStage>
+    : <FileSurface key={`${key}:${Boolean(app)}`} app={app} occurrence={occurrence} blur={blur} video={video} muted={programMuted || blockedVideo} volume={volume / 100 * ((occurrence.volume ?? 100) / 100)} onReady={onReady} onExpired={onExpired} onFailure={onFailure} onBlocked={() => setBlockedVideoKey(key)} />;
   const band = gallery && occurrence.media.kind === "web";
   return <section className="player-surface" data-band={band || undefined} aria-label="Cable player">
-    <div className="player-viewport" data-fit={occurrence.fit ?? "fit"}>{media}</div>
+    <div className="player-viewport">{media}</div>
     <audio ref={audio} preload="auto" />
     <TuneBanner key={occurrence.channelId} occurrence={occurrence} presentation={presentation} skin={skin} settings={preferences} ready={ready} gallery={gallery} />
     {(blockedVideo || bedBlocked) && <button type="button" className="button cable-enable-audio" onClick={enableAudio}>Enable audio</button>}
@@ -373,7 +379,7 @@ function PlayerSurface({ occurrence, presentation, ready, onReady, onExpired, on
 }
 
 /**
- * A web programme framed full-bleed.
+ * The only interactive frame, sized by WebStage.
  *
  * The sandbox keeps what typical pages need (scripts, their own origin's
  * storage and cookies, forms, pointer lock) and withholds top-level

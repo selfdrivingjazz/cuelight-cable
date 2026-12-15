@@ -2,6 +2,7 @@ import * as React from "react";
 import { mediaSources, type CuelightApp } from "./cuelightApp";
 import { bedSlot, joinOffset, liveOccurrence, playbackKey, type BedSlot } from "./playout";
 import type { Occurrence, OccurrenceBed, Presentation } from "./presentation";
+import { PictureBackground } from "./components/PictureBackground";
 import "./playback.css";
 
 /** Schedules against wall clock (long blocks can exceed the browser timer limit). */
@@ -29,6 +30,7 @@ interface FileSurfaceProps {
   app?: CuelightApp;
   occurrence: Occurrence;
   preview?: boolean;
+  blur?: boolean;
   video?: React.RefObject<HTMLVideoElement | null>;
   muted?: boolean;
   volume?: number;
@@ -39,7 +41,8 @@ interface FileSurfaceProps {
 }
 
 /** Parent keys this by playbackKey and access mode, not by the current app token. */
-export function FileSurface({ app, occurrence, preview, video, muted = false, volume = 1, onExpired, onReady, onFailure, onBlocked }: FileSurfaceProps) {
+export function FileSurface({ app, occurrence, preview, blur, video, muted = false, volume = 1, onExpired, onReady, onFailure, onBlocked }: FileSurfaceProps) {
+  const image = React.useRef<HTMLImageElement>(null);
   const [sources, setSources] = React.useState(() => mediaSources(app, occurrence.media, occurrence.artifactRevision));
   const fallbackVideo = React.useRef<HTMLVideoElement>(null);
   const videoRef = video ?? fallbackVideo;
@@ -90,7 +93,10 @@ export function FileSurface({ app, occurrence, preview, video, muted = false, vo
   if (occurrence.media.kind === "slate") return <div className={`cable-station-slate ${className}`}>{preview ? "Cable" : occurrence.title}</div>;
   const poster = occurrence.hasThumbnail === false ? undefined : sources.poster;
   if (occurrence.media.kind === "video" && sources.src) {
-    return <video ref={videoRef} className={className} src={sources.src} poster={poster} preload="auto" playsInline muted={muted || preview} loop={occurrence.loop ?? false} onLoadedMetadata={(event) => start(event.currentTarget)} onError={failed} />;
+    return <>
+      <video ref={videoRef} className={className} src={sources.src} poster={poster} preload="auto" playsInline muted={muted || preview} loop={occurrence.loop ?? false} onLoadedMetadata={(event) => start(event.currentTarget)} onError={failed} />
+      {blur && <PictureBackground source={videoRef} />}
+    </>;
   }
   // Controllers without a capture browser have no web posters. Only a
   // paired screen gets a live, non-interactive preview without app access.
@@ -103,7 +109,10 @@ export function FileSurface({ app, occurrence, preview, video, muted = false, vo
   }
   const src = occurrence.media.kind === "image" ? sources.src ?? poster : poster;
   if (!src) return null;
-  return <img className={className} src={src} alt={preview ? "" : occurrence.title} onLoad={ready} onError={preview ? (event) => { event.currentTarget.style.visibility = "hidden"; } : failed} />;
+  return <>
+    <img ref={image} className={className} src={src} alt={preview ? "" : occurrence.title} onLoad={ready} onError={preview ? (event) => { event.currentTarget.style.visibility = "hidden"; } : failed} />
+    {blur && <PictureBackground source={image} />}
+  </>;
 }
 
 export function LivePreview({ app, occurrence, presentation }: { app?: CuelightApp; occurrence: Occurrence; presentation: Presentation }) {

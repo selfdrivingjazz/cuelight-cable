@@ -1,6 +1,7 @@
 import * as React from "react";
 import { defaultScroll, type ScrollSettings } from "../server/shared/scroll";
 import { bannerChoices, defaultBanner, type BannerSettings } from "../server/shared/banner";
+import { defaultFit, fitChoices, type Fit } from "../server/shared/fit";
 import type { SkinOption } from "../server/shared/manifest";
 import { api, ApiError, thumbnailUrl, type Block, type Channel, type CuelightMedia, type CuelightPlaylist, type CuelightStatus, type DeploymentView, type ProgramEntry } from "./api";
 import type { AudioBed, BlockSegment, BumperPool, DeploymentInput, SeekPolicy, TimedMedia, UiScale } from "../server/domain.ts";
@@ -96,7 +97,7 @@ function CuelightBadge({ status }: { status?: CuelightStatus }) {
 // Deployments
 
 const localTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-const emptyDeployment: DeploymentFields = { ...defaultScroll, ...defaultBanner, name: "", timezone: localTimezone, theme: "nebula", guideDensity: "half-hour", guideHorizonSeconds: 86400, seekPolicy: "restart", skin: "classic", uiScale: "auto", gallery: false, bumperPools: [] };
+const emptyDeployment: DeploymentFields = { ...defaultScroll, ...defaultBanner, fit: defaultFit, name: "", timezone: localTimezone, theme: "nebula", guideDensity: "half-hour", guideHorizonSeconds: 86400, seekPolicy: "restart", skin: "classic", uiScale: "auto", gallery: false, bumperPools: [] };
 
 function DeploymentsPage() {
   const list = useLoad(() => api<{ items: DeploymentView[] }>("GET", "/api/deployments"), []);
@@ -116,7 +117,7 @@ function DeploymentsPage() {
   </section>;
 }
 
-type DeploymentFields = ScrollSettings & BannerSettings & Required<Pick<DeploymentInput, "name" | "timezone" | "theme" | "guideDensity" | "guideHorizonSeconds" | "seekPolicy" | "skin" | "uiScale" | "gallery" | "bumperPools">>;
+type DeploymentFields = ScrollSettings & BannerSettings & Required<Pick<DeploymentInput, "name" | "timezone" | "theme" | "guideDensity" | "guideHorizonSeconds" | "seekPolicy" | "skin" | "uiScale" | "gallery" | "bumperPools" | "fit">>;
 
 function SkinPicker({ value, onChange }: { value: string; onChange: (skin: string) => void }) {
   const skins = useLoad(() => api<{ items: SkinOption[] }>("GET", "/api/skins"), []);
@@ -141,6 +142,9 @@ function DeploymentForm({ initial, submitLabel, pending, error, onSubmit }: { in
     <label>Guide time slots<select value={fields.guideDensity} onChange={(event) => set({ guideDensity: event.currentTarget.value as DeploymentFields["guideDensity"] })}><option value="quarter-hour">15 minutes</option><option value="half-hour">30 minutes</option><option value="hour">60 minutes</option></select></label>
     <label>Guide horizon (hours)<input type="number" min={1} max={744} value={fields.guideHorizonSeconds / 3600} onChange={(event) => set({ guideHorizonSeconds: Math.round(Number(event.currentTarget.value) * 3600) })} /></label>
     <SkinPicker value={fields.skin} onChange={skin => set({ skin })} />
+    <label>Picture background<select value={fields.fit} onChange={event => set({ fit: event.currentTarget.value as Fit })}>
+      {fitChoices.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+    </select></label>
     <label>Info bar<select value={fields.banner} onChange={event => set({ banner: event.currentTarget.value as BannerSettings["banner"] })}>
       {bannerChoices.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
     </select></label>
@@ -209,7 +213,7 @@ function GuidePanel({ deployment, status, onChange }: { deployment: DeploymentVi
 // Channels
 
 const emptyChannel = { number: "", name: "", callsign: "", accent: "#5eead4", description: "", enabled: true, standby: false };
-type ChannelFields = typeof emptyChannel & { audioBed?: AudioBed };
+type ChannelFields = typeof emptyChannel & { audioBed?: AudioBed; fit?: Fit };
 
 function ChannelForm({ initial, submitLabel, pending, error, onSubmit }: { initial: ChannelFields; submitLabel: string; pending: boolean; error?: string; onSubmit: (input: ChannelFields) => void }) {
   const [fields, setFields] = React.useState(initial);
@@ -221,6 +225,10 @@ function ChannelForm({ initial, submitLabel, pending, error, onSubmit }: { initi
     <label>Accent<input type="color" value={fields.accent || "#5eead4"} onChange={(event) => set({ accent: event.currentTarget.value })} /></label>
     <label className="wide">Description<input value={fields.description} onChange={(event) => set({ description: event.currentTarget.value })} /></label>
     <label className="check"><input type="checkbox" checked={fields.enabled} onChange={(event) => set({ enabled: event.currentTarget.checked })} />Enabled</label>
+    <label>Picture background<select value={fields.fit ?? ""} onChange={event => set({ fit: (event.currentTarget.value || undefined) as Fit | undefined })}>
+      <option value="">Use deployment setting</option>
+      {fitChoices.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+    </select></label>
     <label className="check"><input type="checkbox" checked={fields.standby} onChange={(event) => set({ standby: event.currentTarget.checked })} />Standby</label>
     <BedField value={fields.audioBed} onChange={(audioBed) => set({ audioBed: audioBed ?? undefined })} />
     <div className="actions"><button type="submit" disabled={pending}>{pending ? "Saving…" : submitLabel}</button><ErrorText message={error} /></div>

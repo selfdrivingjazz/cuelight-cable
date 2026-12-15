@@ -1,5 +1,6 @@
 import { defaultScroll, scrollSchema, type ScrollSettings } from "./shared/scroll.ts";
 import { bannerSchema, defaultBanner, type BannerSettings } from "./shared/banner.ts";
+import { defaultFit, fitSchema, type Fit } from "./shared/fit.ts";
 
 // Authored Cable schedule: deployments → channels → blocks (and program
 // entries). Blocks reference Cuelight playlists or media by id; Cable stores
@@ -64,6 +65,7 @@ export interface Padding { intervalMinutes: number; poolId?: string; breakSecond
 export type BlockSegment = ({ mediaId: string; durationSeconds?: number; playlistId?: never } | { playlistId: string; mediaId?: never; durationSeconds?: never }) & { repeat?: number | "fill" };
 
 export interface Deployment extends ScrollSettings, BannerSettings {
+  fit: Fit;
   id: string;
   name: string;
   timezone: string;
@@ -85,6 +87,7 @@ export interface Deployment extends ScrollSettings, BannerSettings {
 }
 
 export interface Channel {
+  fit?: Fit;
   id: string;
   deploymentId: string;
   number: number;
@@ -137,6 +140,7 @@ export interface ProgramEntry {
 }
 
 export interface DeploymentInput extends Partial<ScrollSettings>, Partial<BannerSettings> {
+  fit?: Fit;
   name: string;
   timezone: string;
   theme: Theme;
@@ -152,6 +156,7 @@ export interface DeploymentInput extends Partial<ScrollSettings>, Partial<Banner
 }
 
 export interface ChannelInput {
+  fit?: Fit;
   number: number;
   name: string;
   callsign: string;
@@ -342,7 +347,7 @@ function blockSegment(value: unknown): BlockSegment {
   return { mediaId: mediaId!, durationSeconds: optionalDuration(body), repeat };
 }
 
-const guideSettings = scrollSchema.extend(bannerSchema.shape);
+const guideSettings = scrollSchema.extend({ ...bannerSchema.shape, fit: fitSchema.default(defaultFit) });
 
 export function parseDeploymentInput(value: unknown): DeploymentInput {
   const body = record(value);
@@ -389,6 +394,7 @@ export function parseChannelInput(value: unknown): ChannelInput {
     artworkMediaId: optionalId(body, "artworkMediaId"),
     enabled: bool(body, "enabled", true),
     standby: bool(body, "standby", false),
+    fit: body.fit == null ? undefined : oneOf(body, "fit", fitSchema.options),
     audioBed: body.audioBed == null ? undefined : audioBed(body.audioBed),
   };
 }

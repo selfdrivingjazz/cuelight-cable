@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { defaultScroll, scrollSchema, type ScrollSettings } from "./shared/scroll.ts";
 import { defaultBanner, type BannerSettings } from "./shared/banner.ts";
+import { defaultFit, type Fit } from "./shared/fit.ts";
 import type { ScreenOverrides } from "./shared/manifest.ts";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
@@ -152,6 +153,8 @@ const migrations = [
   );`,
   `ALTER TABLE deployments ADD COLUMN banner TEXT NOT NULL DEFAULT 'on-tune' CHECK (banner IN ('on-tune','on-every-item','off'));
    ALTER TABLE deployments ADD COLUMN banner_seconds REAL NOT NULL DEFAULT 4 CHECK (banner_seconds BETWEEN 1 AND 30);`,
+  `ALTER TABLE deployments ADD COLUMN fit TEXT NOT NULL DEFAULT 'blur-fill' CHECK (fit IN ('blur-fill','black'));
+   ALTER TABLE channels ADD COLUMN fit TEXT CHECK (fit IN ('blur-fill','black'));`,
 ];
 
 type Row = Record<string, SQLInputValue>;
@@ -171,6 +174,7 @@ function deploymentRow(row: Row): Deployment {
     ...JSON.parse(String(row.scroll)) as ScrollSettings,
     banner: String(row.banner) as BannerSettings["banner"],
     bannerSeconds: Number(row.banner_seconds),
+    fit: row.fit as Fit,
     seekPolicy: String(row.seek_policy) as SeekPolicy,
     gallery: Boolean(row.gallery),
     bumperPools: JSON.parse(String(row.bumper_pools)) as BumperPool[],
@@ -197,6 +201,7 @@ function channelRow(row: Row): Channel {
     artworkMediaId: nullable(row.artwork_media_id),
     enabled: Boolean(row.enabled),
     standby: Boolean(row.standby),
+    fit: nullable(row.fit) as Fit | undefined,
     audioBed: optionalJson<AudioBed>(row.audio_bed),
     version: Number(row.version),
     createdAt: String(row.created_at),
@@ -329,19 +334,19 @@ export class Store {
 
   private deploymentValues(input: DeploymentInput): SQLInputValue[] {
     const scroll = scrollSchema.parse({ ...defaultScroll, ...input });
-    return [input.name, input.timezone, input.theme, input.guideHorizonSeconds, input.guideDensity, JSON.stringify(input.placardDefaults), JSON.stringify(input.fallbackMetadata), input.skin ?? "classic", input.uiScale ?? "auto", input.seekPolicy ?? "restart", input.gallery ? 1 : 0, JSON.stringify(input.bumperPools ?? []), JSON.stringify(scroll), input.banner ?? defaultBanner.banner, input.bannerSeconds ?? defaultBanner.bannerSeconds];
+    return [input.name, input.timezone, input.theme, input.guideHorizonSeconds, input.guideDensity, JSON.stringify(input.placardDefaults), JSON.stringify(input.fallbackMetadata), input.skin ?? "classic", input.uiScale ?? "auto", input.seekPolicy ?? "restart", input.gallery ? 1 : 0, JSON.stringify(input.bumperPools ?? []), JSON.stringify(scroll), input.banner ?? defaultBanner.banner, input.bannerSeconds ?? defaultBanner.bannerSeconds, input.fit ?? defaultFit];
   }
 
   createDeployment(input: DeploymentInput): Deployment {
     const id = randomUUID();
     const at = this.stamp();
-    this.db.prepare(`INSERT INTO deployments (id, name, timezone, theme, guide_horizon_seconds, guide_density, placard_defaults, fallback_metadata, skin, ui_scale, seek_policy, gallery, bumper_pools, scroll, banner, banner_seconds, version, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`).run(id, ...this.deploymentValues(input), at, at);
+    this.db.prepare(`INSERT INTO deployments (id, name, timezone, theme, guide_horizon_seconds, guide_density, placard_defaults, fallback_metadata, skin, ui_scale, seek_policy, gallery, bumper_pools, scroll, banner, banner_seconds, fit, version, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`).run(id, ...this.deploymentValues(input), at, at);
     return this.deployment(id);
   }
 
   updateDeployment(id: string, expectedVersion: number, input: DeploymentInput): Deployment {
-    this.versioned("deployments", id, expectedVersion, () => this.db.prepare(`UPDATE deployments SET name = ?, timezone = ?, theme = ?, guide_horizon_seconds = ?, guide_density = ?, placard_defaults = ?, fallback_metadata = ?, skin = ?, ui_scale = ?, seek_policy = ?, gallery = ?, bumper_pools = ?, scroll = ?, banner = ?, banner_seconds = ?, version = version + 1, updated_at = ?
+    this.versioned("deployments", id, expectedVersion, () => this.db.prepare(`UPDATE deployments SET name = ?, timezone = ?, theme = ?, guide_horizon_seconds = ?, guide_density = ?, placard_defaults = ?, fallback_metadata = ?, skin = ?, ui_scale = ?, seek_policy = ?, gallery = ?, bumper_pools = ?, scroll = ?, banner = ?, banner_seconds = ?, fit = ?, version = version + 1, updated_at = ?
       WHERE id = ? AND version = ?`).run(...this.deploymentValues(input), this.stamp(), id, expectedVersion));
     return this.deployment(id);
   }
@@ -375,8 +380,8 @@ export class Store {
     const id = randomUUID();
     const at = this.stamp();
     try {
-      this.db.prepare(`INSERT INTO channels (id, deployment_id, number, name, callsign, description, accent, artwork_media_id, enabled, standby, audio_bed, version, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`).run(id, deploymentId, input.number, input.name, input.callsign, input.description, input.accent, input.artworkMediaId ?? null, input.enabled ? 1 : 0, input.standby ? 1 : 0, toJson(input.audioBed), at, at);
+      this.db.prepare(`INSERT INTO channels (id, deployment_id, number, name, callsign, description, accent, artwork_media_id, enabled, standby, audio_bed, fit, version, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`).run(id, deploymentId, input.number, input.name, input.callsign, input.description, input.accent, input.artworkMediaId ?? null, input.enabled ? 1 : 0, input.standby ? 1 : 0, toJson(input.audioBed), input.fit ?? null, at, at);
     } catch (error) {
       if (isUniqueViolation(error)) throw new ConflictError(`channel ${input.number} already exists`);
       throw error;
@@ -386,8 +391,8 @@ export class Store {
 
   updateChannel(id: string, expectedVersion: number, input: ChannelInput): Channel {
     try {
-      this.versioned("channels", id, expectedVersion, () => this.db.prepare(`UPDATE channels SET number = ?, name = ?, callsign = ?, description = ?, accent = ?, artwork_media_id = ?, enabled = ?, standby = ?, audio_bed = ?, version = version + 1, updated_at = ?
-        WHERE id = ? AND version = ?`).run(input.number, input.name, input.callsign, input.description, input.accent, input.artworkMediaId ?? null, input.enabled ? 1 : 0, input.standby ? 1 : 0, toJson(input.audioBed), this.stamp(), id, expectedVersion));
+      this.versioned("channels", id, expectedVersion, () => this.db.prepare(`UPDATE channels SET number = ?, name = ?, callsign = ?, description = ?, accent = ?, artwork_media_id = ?, enabled = ?, standby = ?, audio_bed = ?, fit = ?, version = version + 1, updated_at = ?
+        WHERE id = ? AND version = ?`).run(input.number, input.name, input.callsign, input.description, input.accent, input.artworkMediaId ?? null, input.enabled ? 1 : 0, input.standby ? 1 : 0, toJson(input.audioBed), input.fit ?? null, this.stamp(), id, expectedVersion));
     } catch (error) {
       if (isUniqueViolation(error)) throw new ConflictError(`channel ${input.number} already exists`);
       throw error;
