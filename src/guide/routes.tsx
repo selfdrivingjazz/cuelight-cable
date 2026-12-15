@@ -4,6 +4,7 @@ import { loadPresentation, type Occurrence, type Presentation, type Presentation
 import { initialRuntimeState, runtimeReducer, type RuntimeAction, type RuntimeState } from "./state";
 import { CableServerSource, GuideLinkError, mediaSources, type CuelightApp, type GuideSession, type RemoteDescriptor, type RemoteEvent } from "./cuelightApp";
 import { globalRemoteAction } from "./remoteActions";
+import { useControlBridge } from "./controlBridge";
 import { LegacyGuide } from "./components/LegacyGuide";
 import { SplashScreen } from "./components/SplashScreen";
 import { useKeyboardRemote, useRemoteInput } from "./components/RemoteInput";
@@ -340,7 +341,10 @@ function PlayerSurface({ occurrence, onReady, onFailure, onBack, onChannel }: { 
   }, [muted, volume]);
   const { app } = useRuntime();
   const sources = mediaSources(app, occurrence.media);
+  // Phone control bridge: tuned web occurrence only.
+  const { frame, connect, forward } = useControlBridge(app, occurrence);
   const handleRemote = React.useCallback((event: RemoteEvent) => {
+    if (forward(event)) return;
     if (event.type !== "key") return;
     if (event.key === "Escape" || event.key === "Backspace" || event.key === "Guide") onBack();
     else if (event.key === "VolumeUp") { setMuted(false); setVolume((value) => Math.min(100, value + 5)); }
@@ -352,11 +356,11 @@ function PlayerSurface({ occurrence, onReady, onFailure, onBack, onChannel }: { 
       if (video.current.paused) void video.current.play();
       else video.current.pause();
     }
-  }, [onBack, onChannel]);
+  }, [onBack, onChannel, forward]);
   useRemoteEvents(handleRemote);
   // Preview mode (no Cuelight app token) can only show a file programme's poster.
   const media = occurrence.media.kind === "web"
-    ? <WebProgram url={occurrence.media.url} title={occurrence.title} onReady={onReady} />
+    ? <WebProgram key={occurrence.id} frame={frame} url={occurrence.media.url} title={occurrence.title} onReady={() => { connect(); onReady?.(); }} />
     : !sources.src
       ? <img className="player-content-media" src={sources.poster} alt={occurrence.title} onLoad={onReady} onError={onFailure} />
       : occurrence.media.kind === "video"
@@ -380,8 +384,7 @@ function PlayerSurface({ occurrence, onReady, onFailure, onBack, onChannel }: { 
  * whenever the page takes focus the guide takes it back. Cuelight remote
  * events arrive by long poll and do not depend on focus.
  */
-function WebProgram({ url, title, onReady }: { url: string; title: string; onReady?: () => void }) {
-  const frame = React.useRef<HTMLIFrameElement>(null);
+function WebProgram({ frame, url, title, onReady }: { frame: React.RefObject<HTMLIFrameElement | null>; url: string; title: string; onReady?: () => void }) {
   React.useEffect(() => {
     let timer: number | undefined;
     const reclaim = () => {
