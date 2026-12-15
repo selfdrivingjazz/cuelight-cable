@@ -164,9 +164,13 @@ const migrations = [
    CREATE TABLE cable_audit (
      id INTEGER PRIMARY KEY, at INTEGER NOT NULL, actor TEXT NOT NULL, origin TEXT NOT NULL,
      operation TEXT NOT NULL, deployment TEXT NOT NULL, resource TEXT, previous_version INTEGER,
-     version INTEGER, outcome TEXT NOT NULL, correlation TEXT NOT NULL, revision TEXT
+     version INTEGER, outcome TEXT NOT NULL, correlation TEXT NOT NULL, attempted_version INTEGER
    );
-   CREATE INDEX cable_audit_actor_time ON cable_audit(actor, at);`,
+   CREATE INDEX cable_audit_actor_time ON cable_audit(actor, at);
+   CREATE TABLE channel_revisions (
+     resource TEXT NOT NULL, version INTEGER NOT NULL, snapshot TEXT NOT NULL,
+     PRIMARY KEY(resource, version)
+   );`,
 ];
 
 type Row = Record<string, SQLInputValue>;

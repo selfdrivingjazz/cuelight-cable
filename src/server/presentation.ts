@@ -3,7 +3,7 @@ import type { ScrollSettings } from "./shared/scroll.ts";
 import type { BannerSettings } from "./shared/banner.ts";
 import type { Fit } from "./shared/fit.ts";
 import type { CuelightCatalog, CuelightMedia, CuelightPlaylist } from "./cuelight.ts";
-import { type AudioBed, type Block, type BumperPool, type GuideDensity, type SeekPolicy, type Theme, type UiScale } from "./domain.ts";
+import { type AudioBed, type Block, type BumperPool, type Channel, type GuideDensity, type SeekPolicy, type Theme, type UiScale } from "./domain.ts";
 import type { Store } from "./store.ts";
 import { effectiveBlocks } from "./rotation.ts";
 
@@ -164,8 +164,18 @@ async function resolveFill(resolve: Resolve, pool: BumperPool | undefined, seed:
 export async function buildPresentation(store: Store, catalog: CuelightCatalog, deploymentId: string, now = new Date()): Promise<Presentation> {
   const deployment = store.deployment(deploymentId);
   const { theme, timezone, guideDensity, skin, uiScale, gallery, seekPolicy, fit, banner, bannerSeconds, autoScroll, rowsPerMinute, topHoldSeconds, bottomHoldSeconds } = deployment;
-  const windowStart = now.getTime() - guideLookbackMs;
-  const windowEnd = now.getTime() + deployment.guideHorizonSeconds * 1000;
+  const { channels, blocks, occurrences } = await compileListings(store, catalog, deployment, store.listChannels(deploymentId),
+    now.getTime() - guideLookbackMs, now.getTime() + deployment.guideHorizonSeconds * 1000);
+  const content = { theme, timezone, guideDensity, skin, uiScale, gallery, seekPolicy, fit, banner, bannerSeconds, autoScroll, rowsPerMinute, topHoldSeconds, bottomHoldSeconds, channels, blocks, occurrences };
+  const hash = createHash("sha256");
+  for (const chunk of presentationJSON({ deploymentId, version: deployment.version, ...content })) hash.update(chunk);
+  const digest = hash.digest("hex");
+  return { ...content, revision: { id: digest, digest: `sha256:${digest}`, generatedAt: now.toISOString(), timezone, stale: false, guideDensity }, bridge: { protocolVersion: guideBridgeProtocol, state: "online" } };
+}
+
+export async function compileListings(store: Store, catalog: CuelightCatalog, deployment: ReturnType<Store["deployment"]>,
+  selected: Channel[], windowStart: number, windowEnd: number, perChannel = Infinity) {
+  const { timezone, seekPolicy } = deployment;
   const clock = new Intl.DateTimeFormat("en", { timeZone: timezone, hourCycle: "h23", hour: "numeric", minute: "numeric" });
   const mediaCache = new Map<string, Promise<CuelightMedia | undefined>>();
   const resolve: Resolve = (id) => {
@@ -188,7 +198,8 @@ export async function buildPresentation(store: Store, catalog: CuelightCatalog, 
   const channels: PresentationChannel[] = [];
   const blocks: PresentationBlock[] = [];
   const occurrences: PresentationProgram[] = [];
-  for (const channel of store.listChannels(deploymentId)) {
+  for (const channel of selected) {
+    const limit = occurrences.length + perChannel;
     channels.push({ id: channel.id, number: channel.number, name: channel.name, callsign: channel.callsign, accent: channel.accent, enabled: channel.enabled, fit: channel.fit, ...(channel.standby ? { standbyMessage: "Off air" } : {}) });
     const authored = effectiveBlocks(store, channel, windowStart, windowEnd);
     for (const [index, block] of authored.entries()) {
@@ -205,15 +216,12 @@ export async function buildPresentation(store: Store, catalog: CuelightCatalog, 
         resolveBed(resolve, block.audioBed === undefined ? channel.audioBed : block.audioBed, block.startsAt),
         block.padding && resolveFill(resolve, pool, block.id),
       ]);
-      compile({ block, blockStart, blockEnd, windowStart, windowEnd, runs, bed, fill, seekPolicy: block.seekPolicy ?? seekPolicy, out: occurrences });
+      compile({ block, blockStart, blockEnd, windowStart, windowEnd, runs, bed, fill, seekPolicy: block.seekPolicy ?? seekPolicy, out: occurrences, limit });
+      if (occurrences.length >= limit) break;
       blocks.push({ id: block.id, channelId: channel.id, startsAt: block.startsAt, endsAt: new Date(blockEnd).toISOString(), title: block.title, source: block.segments.length !== 1 ? "segments" : block.segments[0]!.mediaId ? "media" : "playlist" });
     }
   }
-  const content = { theme, timezone, guideDensity, skin, uiScale, gallery, seekPolicy, fit, banner, bannerSeconds, autoScroll, rowsPerMinute, topHoldSeconds, bottomHoldSeconds, channels, blocks, occurrences };
-  const hash = createHash("sha256");
-  for (const chunk of presentationJSON({ deploymentId, version: deployment.version, ...content })) hash.update(chunk);
-  const digest = hash.digest("hex");
-  return { ...content, revision: { id: digest, digest: `sha256:${digest}`, generatedAt: now.toISOString(), timezone, stale: false, guideDensity }, bridge: { protocolVersion: guideBridgeProtocol, state: "online" } };
+  return { channels, blocks, occurrences };
 }
 
 // Thousands of short cuts can make a single UTF-16 JSON string larger than
@@ -269,15 +277,17 @@ interface CompileOptions {
   fill?: Fill;
   seekPolicy: SeekPolicy;
   out: PresentationProgram[];
+  limit: number;
 }
 
-function compile({ block, blockStart, blockEnd, windowStart, windowEnd, runs, bed, fill, seekPolicy, out }: CompileOptions) {
+function compile({ block, blockStart, blockEnd, windowStart, windowEnd, runs, bed, fill, seekPolicy, out, limit }: CompileOptions) {
   let cursor = blockStart;
   let ordinal = 0;
   const pod = block.padding?.breakSeconds ? ms(block.padding.breakSeconds) : 0;
-  const horizonEnd = Math.min(blockEnd, windowEnd);
+  let horizonEnd = Math.min(blockEnd, windowEnd);
   const emit = (kind: PresentationProgram["kind"], art: Art | undefined, start: number, end: number, index: number, item?: Item) => {
-    if (!art || start >= windowEnd || end <= windowStart) return;
+    if (!art || start >= windowEnd || end <= windowStart || out.length >= limit) return;
+    if (out.length === limit - 1) horizonEnd = start;
     const single = !fill && item?.wholeBlock;
     out.push({ ...art, id: kind === "program" ? single ? block.id : `${block.id}:${index}` : `${block.id}:${kind}:${start}`, kind, channelId: block.channelId, blockId: block.id, startsAt: new Date(start).toISOString(), endsAt: new Date(end).toISOString(), seekPolicy, audioBed: bed, placard: "start", ...(item?.itemId ? { itemId: item.itemId, itemPosition: item.itemPosition, occurrence: index } : {}), ...(item?.subtitle ? { subtitle: item.subtitle } : {}) });
   };
@@ -286,7 +296,7 @@ function compile({ block, blockStart, blockEnd, windowStart, windowEnd, runs, be
     if (fill && cursor < windowEnd && end > windowStart) {
       const spots = fill.spots;
       let next = 0;
-      while (cursor < end && cursor < windowEnd) {
+      while (cursor < end && cursor < windowEnd && out.length < limit) {
         let spot: Fill["spots"][number] | undefined;
         for (let attempt = 0; attempt < spots.length; attempt++) {
           const candidate = spots[next]!;

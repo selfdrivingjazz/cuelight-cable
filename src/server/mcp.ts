@@ -7,9 +7,9 @@ import ipaddr from "ipaddr.js";
 import { z } from "zod";
 import { actorFor, authenticates, Denied, type Access, type Actor, type Grant } from "./access.ts";
 import type { CuelightCatalog, CuelightClient } from "./cuelight.ts";
-import { ConflictError, NotFoundError, parseChannelInput, ValidationError, type Block, type Channel } from "./domain.ts";
-import { playableMedia } from "./presentation.ts";
-import { effectiveBlocks, halfHour, rotationFor, type LineupItem } from "./rotation.ts";
+import { ConflictError, NotFoundError, parseChannelInput, ValidationError, type Channel } from "./domain.ts";
+import { compileListings, playableMedia, type PresentationProgram } from "./presentation.ts";
+import { cycleStart, halfHour, rotationFor, rotationStart, type LineupItem } from "./rotation.ts";
 import type { Store } from "./store.ts";
 
 const number = z.int().min(1).max(9999);
@@ -21,7 +21,7 @@ const operations = {
   channel_create: ["channels", "Create an empty channel. Omit number to take the first free slot (default 2–99).", z.strictObject({ ...fields, first: number.optional(), last: number.optional() })],
   channel_update: ["channels", "Rename, renumber or change a channel’s callsign or description.", z.strictObject({ ...target, ...fields, name: name.optional() })],
   lineup_add: ["lineup", "Add one existing media ID or public HTTPS web page to the repeating half-hour schedule.", z.strictObject({ ...target, mediaId: z.uuid().optional(), webUrl: z.url({ protocol: /^https$/ }).max(2048).optional(), title: name.optional() })],
-  lineup_reorder: ["lineup", "Reorder repeating slots. Include each item ID exactly once.", z.strictObject({ ...target, order: z.array(z.uuid()).min(1).max(100) })],
+  lineup_reorder: ["lineup", "Restart the lineup immediately from this half-hour boundary. Include each item ID exactly once. Bookings still take priority.", z.strictObject({ ...target, order: z.array(z.uuid()).min(1).max(100) })],
   channel_retire: ["delete", "Hide a channel from the guide. Pass restore=true to bring it back.", z.strictObject({ ...target, restore: z.boolean().optional() })],
   channel_delete: ["delete", "Permanently delete one retired channel and its schedule.", z.strictObject(target)],
   channel_audit: ["audit", "Review recent channel changes as an organizer.", z.strictObject({ channelId: z.uuid().optional() })],
@@ -41,15 +41,25 @@ function toolsFor(grant: Grant, deploymentName: string): Tool[] {
   });
 }
 
-function summary(store: Store, channel: Channel, detail: boolean) {
-  const { id, name, number, enabled, version } = channel;
+async function summaries({ store, catalog }: Context, deployment: string, selected: Channel[], detail: boolean) {
   const now = Date.now();
-  const upcoming = enabled ? effectiveBlocks(store, channel, now, now + 49 * 3600_000).filter(b => Date.parse(b.endsAt) > now) : [];
-  const current = upcoming[0] && Date.parse(upcoming[0].startsAt) <= now;
-  const show = (block?: Block) => block ? { title: block.title, startsAt: block.startsAt, endsAt: block.endsAt } : null;
-  return { channelId: id, name, number, version, retired: !enabled, now: current ? show(upcoming[0]) : null, next: show(upcoming[current ? 1 : 0]),
-    ...(detail && { callsign: channel.callsign, description: channel.description,
-      lineup: rotationFor(store, channel)?.items.map(({ id, title, mediaId, slots }) => ({ id, title, mediaId, minutes: slots * 30 })) ?? [] }) };
+  const rows = selected.map(channel => {
+    const { id, name, number, enabled, version } = channel;
+    const rotation = detail && channel.recurring ? rotationFor(store, channel) : undefined;
+    return { channelId: id, name, number, version, retired: !enabled,
+      ...(detail && { callsign: channel.callsign, description: channel.description,
+        rotationStartsAt: enabled && rotation ? rotationStart(rotation, store.listBlocks(id), now) : null,
+        lineup: rotation?.items.map(({ id, title, mediaId, slots }) => ({ id, title, mediaId, minutes: slots * 30 })) ?? [] }) };
+  });
+  const { occurrences } = await compileListings(store, catalog, store.deployment(deployment),
+    selected.filter(c => c.enabled), now, now + 49 * 3600_000, 2);
+  const byChannel = Map.groupBy(occurrences, item => item.channelId);
+  const show = (item?: PresentationProgram) => item ? { title: item.title, startsAt: item.startsAt, endsAt: item.endsAt } : null;
+  return rows.map(row => {
+    const [first, second] = byChannel.get(row.channelId) ?? [];
+    const current = first && Date.parse(first.startsAt) <= now;
+    return { ...row, now: current ? show(first) : null, next: show(current ? second : first) };
+  });
 }
 
 async function publicPage(value: string) {
@@ -70,14 +80,19 @@ async function itemFor({ catalog, cuelight }: Context, input: z.output<typeof op
   return { id: randomUUID(), title: input.title ?? media.title.slice(0, 100), mediaId: media.id, slots: Math.ceil(duration / 1800), author: actor.id };
 }
 
-function audit(store: Store, actor: Actor, deployment: string, operation: string, outcome: string, before?: Channel, after?: Channel) {
-  const revision = before && outcome === "ok" ? { ...before, rotation: rotationFor(store, before) } : undefined;
-  store.db.prepare(`INSERT INTO cable_audit(at,actor,origin,operation,deployment,resource,previous_version,version,outcome,correlation,revision)
-    VALUES (unixepoch(),?,?,?,?,?,?,?,?,?,?)`).run(actor.id, actor.via, operation, deployment, after?.id ?? before?.id ?? null,
-    before?.version ?? null, after?.version ?? null, outcome, actor.correlation, revision ? JSON.stringify(revision) : null);
+function audit(store: Store, actor: Actor, deployment: string, operation: string, outcome: string, before?: Channel, after?: Channel, attempted?: unknown) {
+  if (before && outcome === "ok") {
+    store.db.prepare("INSERT INTO channel_revisions VALUES (?, ?, ?)").run(before.id, before.version,
+      JSON.stringify({ ...before, rotation: rotationFor(store, before) }));
+  }
+  const input = attempted === undefined ? undefined : attemptSchema.safeParse(attempted).data;
+  store.db.prepare(`INSERT INTO cable_audit(at,actor,origin,operation,deployment,resource,previous_version,version,outcome,correlation,attempted_version)
+    VALUES (unixepoch(),?,?,?,?,?,?,?,?,?,?)`).run(actor.id, actor.via, operation, deployment, after?.id ?? before?.id ?? input?.channelId ?? null,
+    before?.version ?? null, after?.version ?? null, outcome, actor.correlation, input?.version ?? null);
 }
 
 const targetSchema = z.object(target);
+const attemptSchema = targetSchema.partial();
 function checkTarget(store: Store, deployment: string, input: z.output<typeof targetSchema>) {
   const channel = store.channel(input.channelId);
   if (channel.deploymentId !== deployment) throw new NotFoundError("channel");
@@ -92,13 +107,13 @@ async function execute(ctx: Context, grant: Grant, actor: Actor, op: Operation, 
   if (op === "channel_audit") {
     if (!actor.organizer) throw new Denied();
     const { channelId } = operations[op][2].parse(args);
-    return { events: db.prepare(`SELECT at,actor,origin,operation,resource,previous_version,version,outcome,correlation FROM cable_audit
+    return { events: db.prepare(`SELECT at,actor,origin,operation,resource,previous_version,version,attempted_version,outcome,correlation FROM cable_audit
       WHERE deployment = ? AND (? IS NULL OR resource = ?) ORDER BY id DESC LIMIT 100`).all(deployment, channelId ?? null, channelId ?? null) };
   }
   if (op === "channels") {
     const { channelId } = operations[op][2].parse(args);
     const channels = store.listChannels(deployment).filter(c => !channelId || c.id === channelId);
-    return { channels: channels.map(channel => summary(store, channel, !!channelId)) };
+    return { channels: await summaries(ctx, deployment, channels, !!channelId) };
   }
   const input = op === "channel_create" ? undefined : targetSchema.parse(args);
   let added: LineupItem | undefined;
@@ -107,7 +122,7 @@ async function execute(ctx: Context, grant: Grant, actor: Actor, op: Operation, 
     if ((rotationFor(store, channel)?.items.length ?? 0) >= 100) throw new ConflictError("The lineup is full");
     added = await itemFor(ctx, operations[op][2].parse(args), actor);
   }
-  return store.transaction(() => {
+  const result = store.transaction(() => {
     const before = input && checkTarget(store, deployment, input);
     const channels = store.listChannels(deployment);
     function uniqueName(value: string) {
@@ -128,7 +143,7 @@ async function execute(ctx: Context, grant: Grant, actor: Actor, op: Operation, 
       const created = store.createChannel(deployment, parseChannelInput(fields));
       db.prepare("UPDATE channels SET created_by = ?, created_via = ? WHERE id = ?").run(JSON.stringify({ id: actor.id, name: actor.name }), actor.via, created.id);
       audit(store, actor, deployment, op, "ok", undefined, created);
-      return summary(store, created, true);
+      return created;
     }
     const { id, version } = before;
     const rotation = rotationFor(store, before);
@@ -164,17 +179,23 @@ async function execute(ctx: Context, grant: Grant, actor: Actor, op: Operation, 
         if (new Set(order).size !== items.length || order.length !== items.length || order.some(id => !byId.has(id))) throw new ValidationError("order", "include each item exactly once");
         ordered = order.map(id => byId.get(id)!);
       }
-      const anchor = Math.floor(Date.now() / halfHour) * halfHour;
+      const now = Date.now();
+      const anchor = added && rotation ? cycleStart(rotation, now) : Math.floor(now / halfHour) * halfHour;
       updated = { ...before, standby: false };
       const after = store.updateChannel(id, version, updated);
       audit(store, actor, deployment, op, "ok", before, after);
       db.prepare("UPDATE channels SET rotation = ? WHERE id = ?").run(JSON.stringify({ anchor, items: ordered }), id);
-      return summary(store, store.channel(id), true);
+      return store.channel(id);
     }
     const after = store.updateChannel(id, version, updated);
     audit(store, actor, deployment, op, "ok", before, after);
-    return summary(store, after, true);
+    return after;
   });
+  if ("deleted" in result) return result;
+  // A catalog failure after commit must not turn a successful mutation into a
+  // retry or a second, contradictory audit row.
+  try { return (await summaries(ctx, deployment, [result], true))[0]!; }
+  catch { return { channelId: result.id, name: result.name, number: result.number, version: result.version, listingsUnavailable: true }; }
 }
 
 export async function mcpRequest(request: Request, access: Access, ctx: Context): Promise<Response> {
@@ -193,7 +214,7 @@ export async function mcpRequest(request: Request, access: Access, ctx: Context)
       const data = await execute(ctx, grant, actor, op as Operation, args);
       return { content: [{ type: "text", text: JSON.stringify(data) }], structuredContent: data };
     } catch (error) {
-      if (actor) audit(ctx.store, actor, grant.deployment, op, error instanceof Denied ? "denied" : "failed");
+      if (actor) audit(ctx.store, actor, grant.deployment, op, error instanceof Denied ? "denied" : "failed", undefined, undefined, args);
       const text = error instanceof Denied ? "Permission denied" : error instanceof ValidationError || error instanceof ConflictError || error instanceof NotFoundError
         ? error.message : error instanceof z.ZodError ? "Invalid channel arguments" : "Channel request failed";
       return { isError: true, content: [{ type: "text", text }] };

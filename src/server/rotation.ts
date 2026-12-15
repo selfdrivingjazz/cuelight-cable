@@ -17,15 +17,41 @@ export function rotationFor(store: Store, channel: Channel): Rotation | undefine
   return JSON.parse(String(row.rotation));
 }
 
+// On append, keep the start of the *current cycle*, not the first cycle:
+// retaining the original anchor would change the phase once cycle length grows.
+export function cycleStart({ anchor, items }: Rotation, at: number) {
+  const cycle = items.reduce((sum, item) => sum + item.slots * halfHour, 0);
+  return anchor + Math.max(0, Math.floor((at - anchor) / cycle)) * cycle;
+}
+
+// Skip occupied spans directly; a long legacy schedule must not cause us to
+// expand months of virtual programming just to find the next available slot.
+export function rotationStart(rotation: Rotation, booked: Block[], at: number) {
+  let pos = 0;
+  for (;;) {
+    let start = cycleStart(rotation, at);
+    for (const item of rotation.items) {
+      const end = start + item.slots * halfHour;
+      if (end > at) {
+        while (pos < booked.length && Date.parse(booked[pos]!.endsAt) <= start) pos++;
+        const clash = booked[pos];
+        if (!clash || Date.parse(clash.startsAt) >= end) return new Date(start).toISOString();
+        at = Math.max(end, Date.parse(clash.endsAt));
+        break;
+      }
+      start = end;
+    }
+  }
+}
+
 /** The same stable slots drive guide playback, editor listings and MCP. A booking
  * overrides an entire overlapping slot without shifting later repeats. */
 export function effectiveBlocks(store: Store, channel: Channel, from: number, until: number): Block[] {
   const booked = store.listBlocks(channel.id);
   const rotation = rotationFor(store, channel);
   if (!rotation || !channel.enabled) return booked;
-  const { anchor, items } = rotation;
-  const cycle = items.reduce((sum, item) => sum + item.slots * halfHour, 0);
-  let start = anchor + Math.max(0, Math.floor((from - anchor) / cycle)) * cycle;
+  const { items } = rotation;
+  let start = cycleStart(rotation, from);
   const blocks: Block[] = [];
   let pos = 0;
   for (let i = 0; start < until; i++) {
