@@ -114,6 +114,9 @@ and attribution through programme, bumper and slate cuts. The screen's Gallery s
 over Cable's deployment default. Add the artist in Cuelight and put `Credit: …` on a separate
 line in the media description for any additional credit.
 
+The guide uses Cuelight’s saved website thumbnails. When none is available, a paired screen
+shows the site in a non-interactive preview with autoplay disabled.
+
 Web programmes play in a full-bleed `<iframe>` at the media item's URL, in preview mode too.
 The frame may autoplay and go fullscreen; it is sandboxed to scripts, its own origin's storage,
 forms and pointer lock (no top-level navigation, popups or dialogs), and if the page takes

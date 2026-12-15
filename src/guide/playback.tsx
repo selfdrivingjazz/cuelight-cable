@@ -96,7 +96,11 @@ export function FileSurface({ app, occurrence, preview, video, muted = false, vo
   // Controllers without a capture browser have no web posters. Only a
   // paired screen gets a live, non-interactive preview without app access.
   if (preview && app && !poster && occurrence.media.kind === "web") {
-    return <iframe className={className} title={occurrence.title} src={occurrence.media.url} tabIndex={-1} inert sandbox="allow-scripts" allow="autoplay 'none'" referrerPolicy="no-referrer" />;
+    // Weather pages need their own storage. Never give an embedded page
+    // that shares Cable's origin script access to the parent.
+    const external = new URL(occurrence.media.url).origin !== location.origin;
+    return <iframe className={className} title={occurrence.title} src={occurrence.media.url} tabIndex={-1} inert
+      sandbox={external ? "allow-scripts allow-same-origin" : "allow-scripts"} allow="autoplay 'none'" referrerPolicy="no-referrer" />;
   }
   const src = occurrence.media.kind === "image" ? sources.src ?? poster : poster;
   if (!src) return null;
