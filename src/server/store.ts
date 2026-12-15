@@ -162,7 +162,7 @@ const migrations = [
    CREATE TABLE mcp_nonces (id TEXT PRIMARY KEY, expires INTEGER NOT NULL);
    CREATE INDEX mcp_nonce_expiry ON mcp_nonces(expires);
    CREATE TABLE cable_audit (
-     id INTEGER PRIMARY KEY, at INTEGER NOT NULL, actor TEXT NOT NULL, origin TEXT NOT NULL,
+     id INTEGER PRIMARY KEY, at INTEGER NOT NULL, actor TEXT, origin TEXT NOT NULL,
      operation TEXT NOT NULL, deployment TEXT NOT NULL, resource TEXT, previous_version INTEGER,
      version INTEGER, outcome TEXT NOT NULL, correlation TEXT NOT NULL, attempted_version INTEGER
    );

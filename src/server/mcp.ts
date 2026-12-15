@@ -80,19 +80,20 @@ async function itemFor({ catalog, cuelight }: Context, input: z.output<typeof op
   return { id: randomUUID(), title: input.title ?? media.title.slice(0, 100), mediaId: media.id, slots: Math.ceil(duration / 1800), author: actor.id };
 }
 
-function audit(store: Store, actor: Actor, deployment: string, operation: string, outcome: string, before?: Channel, after?: Channel, attempted?: unknown) {
+function audit(store: Store, actor: Actor | undefined, deployment: string, operation: string, outcome: string, before?: Channel, after?: Channel, attempted?: Record<string, unknown>) {
   if (before && outcome === "ok") {
     store.db.prepare("INSERT INTO channel_revisions VALUES (?, ?, ?)").run(before.id, before.version,
       JSON.stringify({ ...before, rotation: rotationFor(store, before) }));
   }
-  const input = attempted === undefined ? undefined : attemptSchema.safeParse(attempted).data;
+  const resource = attempted && target.channelId.safeParse(attempted.channelId).data;
+  const version = attempted && target.version.safeParse(attempted.version).data;
   store.db.prepare(`INSERT INTO cable_audit(at,actor,origin,operation,deployment,resource,previous_version,version,outcome,correlation,attempted_version)
-    VALUES (unixepoch(),?,?,?,?,?,?,?,?,?,?)`).run(actor.id, actor.via, operation, deployment, after?.id ?? before?.id ?? input?.channelId ?? null,
-    before?.version ?? null, after?.version ?? null, outcome, actor.correlation, input?.version ?? null);
+    VALUES (unixepoch(),?,?,?,?,?,?,?,?,?,?)`).run(actor?.id ?? null, actor?.via ?? "unverified", operation, deployment,
+    after?.id ?? before?.id ?? resource ?? null, before?.version ?? null, after?.version ?? null,
+    outcome, actor?.correlation ?? randomUUID(), version ?? null);
 }
 
 const targetSchema = z.object(target);
-const attemptSchema = targetSchema.partial();
 function checkTarget(store: Store, deployment: string, input: z.output<typeof targetSchema>) {
   const channel = store.channel(input.channelId);
   if (channel.deploymentId !== deployment) throw new NotFoundError("channel");
@@ -214,7 +215,8 @@ export async function mcpRequest(request: Request, access: Access, ctx: Context)
       const data = await execute(ctx, grant, actor, op as Operation, args);
       return { content: [{ type: "text", text: JSON.stringify(data) }], structuredContent: data };
     } catch (error) {
-      if (actor) audit(ctx.store, actor, grant.deployment, op, error instanceof Denied ? "denied" : "failed", undefined, undefined, args);
+      audit(ctx.store, actor, grant.deployment, Object.hasOwn(operations, op) ? op : "unknown",
+        !actor || error instanceof Denied ? "denied" : "failed", undefined, undefined, args);
       const text = error instanceof Denied ? "Permission denied" : error instanceof ValidationError || error instanceof ConflictError || error instanceof NotFoundError
         ? error.message : error instanceof z.ZodError ? "Invalid channel arguments" : "Channel request failed";
       return { isError: true, content: [{ type: "text", text }] };

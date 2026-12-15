@@ -165,7 +165,7 @@ export async function buildPresentation(store: Store, catalog: CuelightCatalog, 
   const deployment = store.deployment(deploymentId);
   const { theme, timezone, guideDensity, skin, uiScale, gallery, seekPolicy, fit, banner, bannerSeconds, autoScroll, rowsPerMinute, topHoldSeconds, bottomHoldSeconds } = deployment;
   const { channels, blocks, occurrences } = await compileListings(store, catalog, deployment, store.listChannels(deploymentId),
-    now.getTime() - guideLookbackMs, now.getTime() + deployment.guideHorizonSeconds * 1000);
+    now.getTime(), now.getTime() + deployment.guideHorizonSeconds * 1000);
   const content = { theme, timezone, guideDensity, skin, uiScale, gallery, seekPolicy, fit, banner, bannerSeconds, autoScroll, rowsPerMinute, topHoldSeconds, bottomHoldSeconds, channels, blocks, occurrences };
   const hash = createHash("sha256");
   for (const chunk of presentationJSON({ deploymentId, version: deployment.version, ...content })) hash.update(chunk);
@@ -174,8 +174,10 @@ export async function buildPresentation(store: Store, catalog: CuelightCatalog, 
 }
 
 export async function compileListings(store: Store, catalog: CuelightCatalog, deployment: ReturnType<Store["deployment"]>,
-  selected: Channel[], windowStart: number, windowEnd: number, perChannel = Infinity) {
+  selected: Channel[], at: number, windowEnd: number, perChannel = Infinity) {
   const { timezone, seekPolicy } = deployment;
+  const lookback = at - guideLookbackMs;
+  const windowStart = perChannel === Infinity ? lookback : at;
   const clock = new Intl.DateTimeFormat("en", { timeZone: timezone, hourCycle: "h23", hour: "numeric", minute: "numeric" });
   const mediaCache = new Map<string, Promise<CuelightMedia | undefined>>();
   const resolve: Resolve = (id) => {
@@ -201,7 +203,7 @@ export async function compileListings(store: Store, catalog: CuelightCatalog, de
   for (const channel of selected) {
     const limit = occurrences.length + perChannel;
     channels.push({ id: channel.id, number: channel.number, name: channel.name, callsign: channel.callsign, accent: channel.accent, enabled: channel.enabled, fit: channel.fit, ...(channel.standby ? { standbyMessage: "Off air" } : {}) });
-    const authored = effectiveBlocks(store, channel, windowStart, windowEnd);
+    const authored = effectiveBlocks(store, channel, lookback, windowEnd);
     for (const [index, block] of authored.entries()) {
       const blockStart = Date.parse(block.startsAt);
       if (blockStart >= windowEnd) break;

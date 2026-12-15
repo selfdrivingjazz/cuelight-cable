@@ -138,6 +138,37 @@ describe("Cable MCP", () => {
     expect(row.rotationStartsAt).toBe("2026-01-02T04:00:00.000Z");
   });
 
+  it("clips old padding against earlier slots just like the guide", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-01-02T00:02:00Z"));
+    const { rpc, store, catalog, deployment } = harness();
+    const { channelId } = await rpc("alice", "channel_create", { name: "Signal" });
+    await rpc("alice", "lineup_add", { channelId, version: 1, mediaId: randomUUID() });
+    store.createBlock(channelId, { title: "Booked", mediaId: randomUUID(), startsAt: "2026-01-02T00:00:00Z",
+      endsAt: "2026-01-02T00:15:00Z", padding: { intervalMinutes: 120 } });
+    store.createBlock(channelId, { title: "Booked", mediaId: randomUUID(), startsAt: "2026-01-02T01:15:00Z", endsAt: "2026-01-02T01:30:00Z" });
+    vi.setSystemTime(new Date("2026-01-02T01:05:00Z"));
+    const guide = await buildPresentation(store, catalog, deployment.id);
+    const next = guide.occurrences.find(p => Date.parse(p.endsAt) > Date.now());
+    expect(next?.startsAt).toBe("2026-01-02T01:15:00.000Z");
+    const row = (await rpc("bob", "channels", { channelId })).channels[0];
+    expect(row.now).toBeNull();
+    expect(row.next).toMatchObject({ title: "Booked", startsAt: next?.startsAt });
+  });
+
+  it("keeps independently validated attempt fields without claiming an unverified identity", async () => {
+    const { store, rpc } = harness();
+    const { channelId } = await rpc("alice", "channel_create", { name: "Signal" });
+    await rpc("alice", "channel_retire", { channelId, version: 0 });
+    await rpc("alice", "channel_retire", { channelId: "bad", version: 5 });
+    await rpc("gateway", "channel_update", { channelId, version: 1, name: "Imposter" });
+    expect(store.db.prepare("SELECT resource,attempted_version,actor,outcome FROM cable_audit WHERE outcome!='ok' ORDER BY id").all()).toMatchObject([
+      { resource: channelId, attempted_version: null, outcome: "failed" },
+      { resource: null, attempted_version: 5, outcome: "failed" },
+      { resource: channelId, attempted_version: 1, actor: null, outcome: "denied" },
+    ]);
+  });
+
   it("binds signed delegations to tool, arguments, audience, lifetime and nonce", async () => {
     const { rpc, issuer, audience } = harness();
     const args = { name: "Signal" };
