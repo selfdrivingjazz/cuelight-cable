@@ -1,0 +1,114 @@
+/* Teletext: a 40 x 25 character page in the broadcast palette, stretched
+   across the screen the way a widescreen set stretched a 4:3 page. Cabletext
+   is the skin's own bitmap face (see font/build.py); one em is one cell tall
+   and one ch is one cell wide before the horizontal stretch. */
+@font-face {
+  font-family: "Cabletext";
+  src: url("./cabletext.woff2") format("woff2");
+  font-display: block;
+}
+
+:is(.teletext, .tt-banner) {
+  --tt-black: var(--skin-bg); --tt-blue: var(--skin-panel); --tt-white: var(--skin-ink); --tt-cyan: var(--skin-muted);
+  --tt-yellow: var(--skin-focus); --tt-green: var(--skin-accent); --tt-red: #f2412c; --tt-magenta: #e348d4;
+  font-family: "Cabletext", monospace; font-synthesis: none; font-kerning: none; font-variant-ligatures: none;
+}
+.teletext {
+  position: relative; isolation: isolate; width: 100%; height: 100%; overflow: hidden;
+  display: grid; place-items: center; background: var(--tt-black); color: var(--tt-white);
+}
+.tt-screen { position: relative; width: calc(var(--cw) * 40); height: calc(var(--ch) * 25); }
+.tt-page {
+  position: absolute; top: 0; left: 0; display: flex; flex-direction: column; width: 40ch; height: 25em;
+  font-size: var(--ch); line-height: 1; white-space: pre; transform: scaleX(var(--stretch)); transform-origin: 0 0;
+  /* Phosphor: a soft bloom and a hair of misconvergence, never enough to blur a stroke. */
+  text-shadow: .05ch 0 #ff30202e, -.05ch 0 #20d8ff26, 0 0 .14em color-mix(in srgb, currentColor 38%, transparent);
+}
+.tt-line { display: flex; flex: none; height: 1em; }
+.tt-tall { height: 2em; }
+.tt-cells { display: inline-block; flex: none; height: 1em; overflow: hidden; white-space: pre; }
+.tt-double { transform: scaleY(2); transform-origin: top; }
+
+[data-fg="white"] { color: var(--tt-white); }
+[data-fg="yellow"] { color: var(--tt-yellow); }
+[data-fg="cyan"] { color: var(--tt-cyan); }
+[data-fg="green"] { color: var(--tt-green); }
+[data-fg="red"] { color: var(--tt-red); }
+[data-fg="magenta"] { color: var(--tt-magenta); }
+[data-fg="blue"] { color: var(--tt-blue); }
+:is(.teletext, .tt-banner) [data-bg="blue"] { background: var(--tt-blue); }
+
+/* Ruler: time marks sit on the cell where their half-hour begins. */
+.tt-ruler { position: relative; display: inline-block; flex: none; height: 1em; }
+.tt-mark { position: absolute; top: 0; }
+
+/* Listings: two lines per channel, eight channels a sub-page. The shared
+   guide scroll cuts pages (data-guide-scroll="paged"). */
+.tt-list {
+  flex: none; height: 16em; min-height: 0; overflow-x: hidden; overflow-y: auto;
+  scrollbar-width: none; scroll-behavior: auto;
+}
+.tt-list::-webkit-scrollbar { display: none; }
+.tt-row { display: flex; height: 2em; }
+.tt-cursor { align-self: flex-start; }
+:is(.tt-channel, .tt-block) {
+  display: flex; flex-direction: column; padding: 0; border: 0; margin: 0; background: none;
+  color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.tt-channel { flex: none; height: 2em; }
+.tt-programmes { position: relative; flex: none; height: 2em; }
+.tt-block { position: absolute; top: 0; height: 2em; overflow: hidden; }
+.tt-wide { left: 0; width: 100%; }
+.tt-standby { cursor: default; }
+.tt-row[data-active] .tt-channel, .tt-block[data-active] { background: var(--tt-yellow); }
+.tt-row[data-active] .tt-channel [data-fg], .tt-block[data-active] [data-fg] { color: var(--skin-on-focus); text-shadow: none; }
+.teletext button:focus-visible { outline: .12em dashed var(--tt-white); outline-offset: -.12em; }
+
+/* Mix mode: the picture shows through a window in the page. */
+.tt-preview {
+  position: absolute; left: calc(var(--cw) * 30); top: var(--ch); width: calc(var(--cw) * 10); height: calc(var(--ch) * 6);
+  display: grid; place-items: center; overflow: hidden; background: var(--tt-black);
+  font-size: var(--ch); line-height: 1; box-shadow: inset 0 0 0 calc(var(--ch) / 10) var(--tt-black);
+}
+.tt-preview > .tt-cells { transform: scaleX(var(--stretch)); }
+.tt-preview .poster-preview { filter: saturate(1.25) contrast(1.08); }
+
+/* Glass: scanlines on the glyph pixel grid, a slow roll bar and a vignette.
+   Over a programme only the boxed text gets the lines. */
+:is(.teletext, .tt-banner) { --scanlines: repeating-linear-gradient(to bottom, transparent 0 55%, #00000047 55% 100%) 0 0 / 100% calc(var(--ch) / 10); }
+.teletext .tt-screen::after { content: ""; position: absolute; inset: 0; z-index: 3; pointer-events: none; background: var(--scanlines); }
+.teletext::before {
+  content: ""; position: absolute; inset: -20% 0 auto; z-index: 4; height: 18%; pointer-events: none;
+  background: linear-gradient(to bottom, transparent, #ffffff09 45%, #ffffff0d 50%, transparent);
+  animation: tt-roll 11s linear infinite;
+}
+.teletext::after {
+  content: ""; position: absolute; inset: 0; z-index: 4; pointer-events: none;
+  background: radial-gradient(ellipse 85% 80% at 50% 50%, transparent 62%, #0000006b 100%);
+}
+
+/* Flashing is rationed: the selection cursor and a stale schedule. */
+.tt-flash { animation: tt-flash 1.25s steps(1, end) infinite; }
+
+/* A new sub-page or view comes in a row at a time, top to bottom. */
+.tt-list[data-arrival="a"] .tt-row { animation: tt-arrive-a 1ms calc(var(--arrive) * 75ms) both; }
+.tt-list[data-arrival="b"] .tt-row { animation: tt-arrive-b 1ms calc(var(--arrive) * 75ms) both; }
+
+@keyframes tt-flash { 75% { opacity: 0; } }
+@keyframes tt-arrive-a { from { visibility: hidden; } }
+@keyframes tt-arrive-b { from { visibility: hidden; } }
+@keyframes tt-roll { to { transform: translateY(780%); } }
+
+/* Tune banner: boxed lines over the picture, newsflash style. */
+.tt-banner { position: fixed; inset: 0; z-index: 8; display: grid; place-items: center; pointer-events: none; color: var(--tt-white); }
+.tt-banner .tt-page { justify-content: flex-end; padding: 0 2ch 2em; }
+.tt-banner .tt-line { animation: tt-arrive-a 1ms both; }
+.tt-banner .tt-line:nth-child(2) { animation-delay: 70ms; }
+.tt-banner .tt-line:nth-child(3) { animation-delay: 140ms; }
+.tt-banner .tt-line:nth-child(4) { animation-delay: 210ms; }
+.tt-banner :is(.tt-box, [data-bg]) { background: var(--scanlines), var(--tt-box-bg, var(--tt-black)); }
+.tt-banner [data-bg="blue"] { --tt-box-bg: var(--tt-blue); }
+
+@media (prefers-reduced-motion: reduce) {
+  .tt-flash, .teletext::before, .tt-list .tt-row, .tt-banner .tt-line { animation: none; }
+}

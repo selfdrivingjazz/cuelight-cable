@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "id": "teletext",
+  "name": "Cabletext",
+  "layout": "teletext",
+  "tokens": {
+    "bg": "#060608",
+    "panel": "#1d2bd0",
+    "ink": "#f3f0e2",
+    "muted": "#46e2e4",
+    "focus": "#f5e331",
+    "onFocus": "#0e127e",
+    "accent": "#3fdd58"
+  },
+  "readability": {
+    "minTextVh": 2.8,
+    "rows": 6
+  }
+}
