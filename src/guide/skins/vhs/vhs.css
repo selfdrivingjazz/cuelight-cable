@@ -6,7 +6,7 @@
    A package's variable font sets weight and width directly; synthesis is off. */
 @font-face { font-family: "VHS OSD"; src: url("./vt323.woff2") format("woff2"); font-display: block; }
 
-.vhs, .vhs-banner, [data-layout="vhs"] .tune-transition {
+.vhs, .vhs-banner {
   --gutter: 5.5vw; --rail: 25%; --gap: .55vh; --bevel: max(2px, .42vh);
   --osd: "VHS OSD", ui-monospace, monospace;
   --shadow: #03041a;

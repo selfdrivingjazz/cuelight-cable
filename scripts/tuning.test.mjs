@@ -65,7 +65,9 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     await page.keyboard.press("PageUp");
     await page.locator(".player-web").waitFor();
     await page.clock.fastForward(1800);
-    assert.match(await page.locator(".tune-transition").innerText(), /Forecast/);
+    const transition = page.locator(".tune-transition");
+    assert.equal(await transition.isVisible(), true);
+    assert.match(await transition.innerText(), /Forecast/i);
     load.resolve();
     await page.locator('[data-runtime-state="player-ready"]').waitFor();
     await page.clock.runFor(100);

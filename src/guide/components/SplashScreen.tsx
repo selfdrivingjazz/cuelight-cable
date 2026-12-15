@@ -1,6 +1,15 @@
 import * as React from "react";
 import { GuideStyle } from "../skins/SkinRoot";
 
+// The startup splash and channel ident share Chiba's twelve-petal geometry.
+export function ChibaMandala() {
+  return <div className="splash-mandala" aria-hidden="true"><div className="splash-mandala-spin">
+    {Array.from({ length: 12 }, (_, index) => <span key={index} className="splash-petal" style={{ "--i": index } as React.CSSProperties} />)}
+    <div className="splash-burst">{Array.from({ length: 12 }, (_, index) => <span key={index} className="splash-burst-dot" style={{ "--i": index } as React.CSSProperties} />)}</div>
+    <div className="splash-ring" /><div className="splash-core" />
+  </div></div>;
+}
+
 export function SplashScreen({ active }: { active: boolean }) {
   const style = React.useContext(GuideStyle);
   const splashStyle = React.useMemo<React.CSSProperties>(() => {
@@ -12,11 +21,7 @@ export function SplashScreen({ active }: { active: boolean }) {
   return <div className="splash-screen is-active" style={splashStyle}>
     <div className="splash-scanlines" aria-hidden="true" />
     <div className="splash-inner">
-      <div className="splash-mandala" aria-hidden="true"><div className="splash-mandala-spin">
-        {Array.from({ length: 12 }, (_, index) => <span key={index} className="splash-petal" style={{ "--i": index } as React.CSSProperties} />)}
-        <div className="splash-burst">{Array.from({ length: 12 }, (_, index) => <span key={index} className="splash-burst-dot" style={{ "--i": index } as React.CSSProperties} />)}</div>
-        <div className="splash-ring" /><div className="splash-core" />
-      </div></div>
+      <ChibaMandala />
       <div className="splash-text"><div className="splash-title">Chiba Cable Television</div></div>
     </div>
   </div>;

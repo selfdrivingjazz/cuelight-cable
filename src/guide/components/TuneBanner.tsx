@@ -5,6 +5,7 @@ import type { BannerSettings } from "../../server/shared/banner";
 import { GalleryOverlay } from "../playback";
 import { layoutFor } from "../skins/layouts";
 import { clockFor } from "./listings";
+import { ChibaMandala } from "./SplashScreen";
 
 interface Props {
   occurrence: Occurrence;
@@ -45,7 +46,11 @@ export function TuneBanner({ occurrence, presentation, skin, settings, ready, ga
   return <>
     {gallery ? <GalleryOverlay occurrence={occurrence}>{info}</GalleryOverlay> : info}
     {tuning && <div className="tune-transition" role="status">
-      <div className="tune-ident"><b>{number}</b><span>{channel?.name}</span></div>
+      <div className="tune-ident">
+        <ChibaMandala />
+        <b>{number}</b>
+        <span>{channel?.name}</span>
+      </div>
     </div>}
   </>;
 }
