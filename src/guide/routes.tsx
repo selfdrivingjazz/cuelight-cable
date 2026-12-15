@@ -6,6 +6,7 @@ import { CableServerSource, GuideLinkError, mediaSources, type CuelightApp, type
 import { globalRemoteAction } from "./remoteActions";
 import { FileSurface, GalleryOverlay, LivePreview, useAudioBed, useBoundary } from "./playback";
 import { bedSlot, joinOffset, liveOccurrence, playbackKey } from "./playout";
+import { useControlBridge } from "./controlBridge";
 import { LegacyGuide } from "./components/LegacyGuide";
 import { GuideStyle, SkinRoot } from "./skins/SkinRoot";
 import { SplashScreen } from "./components/SplashScreen";
@@ -319,6 +320,7 @@ function PlayerSurface({ occurrence, gallery, onReady, onExpired, onFailure, onB
   const video = React.useRef<HTMLVideoElement>(null);
   const audio = React.useRef<HTMLAudioElement>(null);
   const { app } = useRuntime();
+  const { frame, connect, forward } = useControlBridge(app, occurrence);
   const key = playbackKey(occurrence);
   const blockedVideo = blockedVideoKey === key;
   const bed = app ? occurrence.audioBed : undefined;
@@ -345,18 +347,19 @@ function PlayerSurface({ occurrence, gallery, onReady, onExpired, onFailure, onB
     }
   }, [bed, bedBlocked, blockedVideo, programMuted]);
   const handleRemote = React.useCallback((event: RemoteEvent) => {
+    if (forward(event)) return;
     if (event.type !== "key") return;
     if (event.key === "Escape" || event.key === "Backspace" || event.key === "Guide") onBack();
     else if (event.key === "VolumeUp") { setMuted(false); setVolume((value) => Math.min(100, value + 5)); }
     else if (event.key === "VolumeDown") { setMuted(false); setVolume((value) => Math.max(0, value - 5)); }
     else if (event.key === "Mute") setMuted((value) => !value);
     else if (event.key === "Enter" && (bedBlocked || blockedVideo)) enableAudio();
-  }, [bedBlocked, blockedVideo, enableAudio, onBack]);
+  }, [bedBlocked, blockedVideo, enableAudio, forward, onBack]);
   useRemoteEvents(handleRemote);
   const media = occurrence.media.kind === "web"
-    ? <WebProgram key={key} url={occurrence.media.url} title={occurrence.title} onReady={() => {
+    ? <WebProgram key={key} frame={frame} url={occurrence.media.url} title={occurrence.title} onReady={() => {
         if (joinOffset(occurrence, Date.now(), Infinity) === undefined) onExpired();
-        else onReady();
+        else { connect(); onReady(); }
       }} />
     : <FileSurface key={`${key}:${Boolean(app)}`} app={app} occurrence={occurrence} video={video} muted={programMuted || blockedVideo} volume={volume / 100 * ((occurrence.volume ?? 100) / 100)} onReady={onReady} onExpired={onExpired} onFailure={onFailure} onBlocked={() => setBlockedVideoKey(key)} />;
   return <section className="player-surface" aria-label="Cable player">
@@ -380,8 +383,7 @@ function PlayerSurface({ occurrence, gallery, onReady, onExpired, onFailure, onB
  * whenever the page takes focus the guide takes it back. Cuelight remote
  * events arrive by long poll and do not depend on focus.
  */
-function WebProgram({ url, title, onReady }: { url: string; title: string; onReady?: () => void }) {
-  const frame = React.useRef<HTMLIFrameElement>(null);
+function WebProgram({ frame, url, title, onReady }: { frame: React.RefObject<HTMLIFrameElement | null>; url: string; title: string; onReady?: () => void }) {
   React.useEffect(() => {
     let timer: number | undefined;
     const reclaim = () => {
@@ -398,7 +400,7 @@ function WebProgram({ url, title, onReady }: { url: string; title: string; onRea
       window.removeEventListener("blur", reclaim);
       window.clearTimeout(timer);
     };
-  }, []);
+  }, [frame]);
   return <iframe ref={frame} className="player-content-media player-web" src={url} title={title} tabIndex={-1} allow="autoplay; fullscreen" sandbox="allow-scripts allow-same-origin allow-forms allow-pointer-lock" onLoad={onReady} />;
 }
 
