@@ -1,6 +1,6 @@
 {
   "name": "cuelight-cable",
-  "version": "0.3.5",
+  "version": "0.3.6",
   "description": "Cuelight Cable: a cable-TV channel guide that plays Cuelight media and playlists.",
   "private": true,
   "type": "module",
@@ -22,8 +22,10 @@
   },
   "dependencies": {
     "@hono/node-server": "^2.1.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@tanstack/react-router": "^1.170.0",
     "hono": "^4.13.0",
+    "ipaddr.js": "^2.5.0",
     "openapi-fetch": "^0.17.0",
     "qrcode": "^1.5.4",
     "react": "^19.3.0",

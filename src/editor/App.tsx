@@ -509,10 +509,10 @@ function BlocksPanel({ channel, timezone, pools }: { channel: Channel; timezone:
           <td>{formatWhen(block.startsAt, timezone)} – {formatWhen(block.endsAt, timezone)}</td>
           <td>{block.title || <span className="muted">Untitled</span>}</td>
           <td>{block.segments.length > 1 ? `${block.segments.length} segments` : block.segments[0]?.playlistId ? <PlaylistName playlists={playlists.data?.items} id={block.segments[0].playlistId} /> : block.segments[0]?.mediaId && <MediaRef id={block.segments[0].mediaId} />}</td>
-          <td className="row-actions"><button className="link" onClick={() => setEditing(block.id)}>Edit</button><button className="link" disabled={remove.pending} onClick={() => void remove.run(async () => {
+          {block.recurring ? <td>Repeating</td> : <td className="row-actions"><button className="link" onClick={() => setEditing(block.id)}>Edit</button><button className="link" disabled={remove.pending} onClick={() => void remove.run(async () => {
             await api("DELETE", `/api/blocks/${block.id}`, undefined, block.version);
             list.reload();
-          })}>Delete</button></td>
+          })}>Delete</button></td>}
         </tr>)}</tbody>
     </table>}
     <ErrorText message={remove.error} />

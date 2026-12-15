@@ -155,6 +155,18 @@ const migrations = [
    ALTER TABLE deployments ADD COLUMN banner_seconds REAL NOT NULL DEFAULT 4 CHECK (banner_seconds BETWEEN 1 AND 30);`,
   `ALTER TABLE deployments ADD COLUMN fit TEXT NOT NULL DEFAULT 'blur-fill' CHECK (fit IN ('blur-fill','black'));
    ALTER TABLE channels ADD COLUMN fit TEXT CHECK (fit IN ('blur-fill','black'));`,
+  `ALTER TABLE channels ADD COLUMN created_by TEXT;
+   ALTER TABLE channels ADD COLUMN created_via TEXT NOT NULL DEFAULT 'manual';
+   ALTER TABLE channels ADD COLUMN rotation TEXT;
+   ALTER TABLE blocks ADD COLUMN scheduled_by TEXT;
+   CREATE TABLE mcp_nonces (id TEXT PRIMARY KEY, expires INTEGER NOT NULL);
+   CREATE INDEX mcp_nonce_expiry ON mcp_nonces(expires);
+   CREATE TABLE cable_audit (
+     id INTEGER PRIMARY KEY, at INTEGER NOT NULL, actor TEXT NOT NULL, origin TEXT NOT NULL,
+     operation TEXT NOT NULL, deployment TEXT NOT NULL, resource TEXT, previous_version INTEGER,
+     version INTEGER, outcome TEXT NOT NULL, correlation TEXT NOT NULL, revision TEXT
+   );
+   CREATE INDEX cable_audit_actor_time ON cable_audit(actor, at);`,
 ];
 
 type Row = Record<string, SQLInputValue>;
@@ -201,6 +213,7 @@ function channelRow(row: Row): Channel {
     artworkMediaId: nullable(row.artwork_media_id),
     enabled: Boolean(row.enabled),
     standby: Boolean(row.standby),
+    recurring: row.rotation != null,
     fit: nullable(row.fit) as Fit | undefined,
     audioBed: optionalJson<AudioBed>(row.audio_bed),
     version: Number(row.version),
@@ -448,7 +461,7 @@ export class Store {
     if (clash) throw new OverlapError(`overlaps block "${String(clash.title)}" on this channel`);
   }
 
-  createBlock(channelId: string, input: BlockInput): Block {
+  createBlock(channelId: string, input: BlockInput, scheduler?: string): Block {
     return this.transaction(() => {
       const channel = this.channel(channelId);
       this.assertNoBlockOverlap(channelId, input);
@@ -457,6 +470,7 @@ export class Store {
       const at = this.stamp();
       this.db.prepare(`INSERT INTO blocks (id, channel_id, title, starts_at, ends_at, padding, seek_policy, audio_bed, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, channelId, input.title, input.startsAt, input.endsAt, toJson(input.padding), input.seekPolicy ?? null, toJson(input.audioBed), at, at);
+      if (scheduler) this.db.prepare("UPDATE blocks SET scheduled_by = ? WHERE id = ?").run(scheduler, id);
       this.writeSegments(id, input);
       return this.block(id);
     });

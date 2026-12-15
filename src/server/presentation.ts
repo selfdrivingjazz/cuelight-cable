@@ -5,6 +5,7 @@ import type { Fit } from "./shared/fit.ts";
 import type { CuelightCatalog, CuelightMedia, CuelightPlaylist } from "./cuelight.ts";
 import { type AudioBed, type Block, type BumperPool, type GuideDensity, type SeekPolicy, type Theme, type UiScale } from "./domain.ts";
 import type { Store } from "./store.ts";
+import { effectiveBlocks } from "./rotation.ts";
 
 export const guideBridgeProtocol = "2";
 const minuteMs = 60_000;
@@ -189,7 +190,7 @@ export async function buildPresentation(store: Store, catalog: CuelightCatalog, 
   const occurrences: PresentationProgram[] = [];
   for (const channel of store.listChannels(deploymentId)) {
     channels.push({ id: channel.id, number: channel.number, name: channel.name, callsign: channel.callsign, accent: channel.accent, enabled: channel.enabled, fit: channel.fit, ...(channel.standby ? { standbyMessage: "Off air" } : {}) });
-    const authored = store.listBlocks(channel.id);
+    const authored = effectiveBlocks(store, channel, windowStart, windowEnd);
     for (const [index, block] of authored.entries()) {
       const blockStart = Date.parse(block.startsAt);
       if (blockStart >= windowEnd) break;

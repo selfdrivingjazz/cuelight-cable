@@ -87,6 +87,7 @@ export interface Deployment extends ScrollSettings, BannerSettings {
 }
 
 export interface Channel {
+  recurring?: boolean;
   fit?: Fit;
   id: string;
   deploymentId: string;
@@ -105,6 +106,7 @@ export interface Channel {
 }
 
 export interface Block extends BlockSettings {
+  recurring?: boolean;
   id: string;
   channelId: string;
   segments: BlockSegment[];

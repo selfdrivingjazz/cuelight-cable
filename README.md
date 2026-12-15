@@ -9,8 +9,8 @@ Cable owns only its schedule (SQLite). Media and playlists live in Cuelight: blo
 Cuelight playlist and media ids, the Cable server reads their metadata through the Cuelight
 operator API, and Cable streams media from Cuelight with the screen's app token.
 
-Demo-ware: the Cable server has no login of its own. Keep it on a
-trusted network.
+Keep Cable on a trusted network. Configure `CABLE_ACCESS` to protect editor writes
+and enable the channel MCP server. Without it, MCP is off and editor writes are open.
 
 ```mermaid
 flowchart LR
@@ -53,6 +53,36 @@ media item).
 | `CABLE_PUBLIC_URL` | `http://HOST:PORT` | Origin screens use to reach this server; guide URLs are built from it. |
 | `PORT` | `4190` | Listen port. |
 | `HOST` | `127.0.0.1` | Listen address. Use `0.0.0.0` so screens on the LAN can load the guide. |
+
+### Agent access
+
+Set `CABLE_ACCESS` to private JSON with `editor` (a SHA-256 hex digest) and
+`grants` (one or more objects). Use separate random 32-byte bearers. Hash the exact
+text without a newline. The editor prompts on first write and remembers its own
+bearer only for that page. Use the configured public origin over HTTPS.
+
+Each grant has `sha256`, `deployment` (UUID), `scopes` (choose from `read`,
+`channels`, `lineup`, `delete`, `audit`), `maxRole` (`member` by default) and
+`principal`. For a direct caller, set `principal` to `{ "sub": "alice", "name":
+"Alice", "role": "member" }`. To grant organizer rights set both role and
+maxRole to `organizer`. Send `Authorization: Bearer …` on every Streamable HTTP
+request to `/mcp`. Use a native MCP client, not a web page.
+
+For a delegating gateway use a principal with `issuer`, `audience` (the exact
+endpoint URL) and `publicKey` (Ed25519 SPKI, base64url). On `tools/call` send
+`X-MCP-Delegation: payload.signature`, signing the ASCII base64url-encoded JSON
+payload with Ed25519. The signature is also base64url. Claims: `type` =
+`mcp-delegation-v1`, `iss`, `aud`, `sub`, `name`, `role`, `via`, `op` (unprefixed
+tool), `hash` (hex SHA-256 of compact JSON arguments in wire order), `iat` and
+`exp` (Unix seconds, at most 60 seconds apart), and a fresh UUID `jti`.
+The gateway bearer alone cannot execute a tool.
+
+Use `channels` for versions and `lineup_add` for repeating half-hour slots.
+An editor booking overrides overlapping slots. Members can edit one another's
+lineups; only creators or organizers can retire, restore or delete. Deletion
+requires retirement first, and only organizers can delete other contributors'
+work. The optional `scheduler` grant (`sha256`, `deployment`) permits local
+schedule automation to append blocks and prune its own unedited, expired ones.
 
 ## Authoring
 
