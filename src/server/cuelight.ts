@@ -78,6 +78,49 @@ export class CuelightClient implements CuelightCatalog {
     }
   }
 
+  /** Relay only the guide's app calls. Never use the editor client or its operator token. */
+  async guideRequest(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    const { method } = request;
+    const media = (method === "GET" || method === "HEAD") && /^\/api\/v1\/app\/media\/[\w-]+\/(content|thumbnail)$/.test(url.pathname);
+    const events = method === "GET" && url.pathname === "/api/v1/app/remote/events";
+    const controls = method === "POST" && url.pathname === "/api/v1/app/remote/controls";
+    const renew = method === "POST" && url.pathname === "/api/v1/app/token:renew";
+    if (!media && !events && !controls && !renew) return new Response(null, { status: 404 });
+
+    const target = new URL(this.apiBase);
+    target.pathname = url.pathname;
+    for (const key of media ? ["v"] : events ? ["after", "waitSeconds"] : []) {
+      const value = url.searchParams.get(key);
+      if (value !== null) target.searchParams.set(key, value);
+    }
+    const token = media && url.searchParams.get("access_token");
+    const auth = request.headers.get("Authorization") ?? (token ? `Bearer ${token}` : "");
+    if (!/^Bearer [a-z0-9._~+/-]+=*$/i.test(auth)) return new Response(null, { status: 401 });
+    const headers = new Headers({ Authorization: auth, "Accept-Encoding": "identity" });
+    for (const key of ["Range", "If-Range", "If-None-Match", "Content-Type"]) {
+      const value = request.headers.get(key);
+      if (value) headers.set(key, value);
+    }
+    const upstream = await this.send(new Request(target, {
+      method, headers, signal: request.signal, redirect: "error",
+      ...(controls ? { body: request.body, duplex: "half" as const } : {}),
+    }));
+    // Don't expose control's permissive CORS headers or let a media file
+    // execute as a document in the guide's origin.
+    const response = new Headers({
+      "Content-Security-Policy": "sandbox; default-src 'none'",
+      "Cross-Origin-Resource-Policy": "same-origin",
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "no-referrer",
+    });
+    for (const key of ["Content-Type", "Content-Length", "Accept-Ranges", "Content-Range", "Cache-Control", "ETag", "Last-Modified"]) {
+      const value = upstream.headers.get(key);
+      if (value) response.set(key, value);
+    }
+    return new Response(upstream.body, { status: upstream.status, headers: response });
+  }
+
   async scopes(): Promise<string[]> {
     return unwrap(await this.api.GET("/operator/me")).scopes;
   }

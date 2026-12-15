@@ -129,6 +129,37 @@ describe("Cable server", () => {
     expect((await app.request("/api/media/nope/thumbnail")).status).toBe(404);
   });
 
+  it("relays phone input, game registrations and renewal with the screen's credential only", async () => {
+    const { app, fake, call } = await harness();
+    const headers = { Authorization: `Bearer ${fake.appToken}` };
+    const events = "/api/v1/app/remote/events";
+    fake.pressKey("ArrowUp");
+    fake.pressKey("ArrowDown");
+    const poll = await app.request(`${events}?after=1&waitSeconds=0`, { headers });
+    expect(await poll.json()).toEqual({ events: [{ sequence: 2, type: "key", key: "ArrowDown" }], nextSequence: 2 });
+    expect(poll.headers.has("Access-Control-Allow-Origin")).toBe(false);
+    expect((await call("POST", "/api/v1/app/remote/controls", { revision: "test", controls: null }, headers)).status).toBe(204);
+    expect((await call("POST", "/api/v1/app/token:renew", undefined, headers)).body.token).toBe(fake.appToken);
+    expect((await app.request(events, { headers: { Authorization: `Bearer ${fake.operatorToken}` } })).status).toBe(401);
+    expect((await app.request(`${events}?access_token=${fake.appToken}`)).status).toBe(401);
+    expect((await app.request(events, { headers: { Origin: "null" } })).status).toBe(401);
+  });
+
+  it("streams authenticated media without opening a general controller proxy", async () => {
+    const { app, fake } = await harness();
+    const media = "/api/v1/app/media/clip/content";
+    expect((await app.request(media)).status).toBe(401);
+    const response = await app.request(`${media}?access_token=${fake.appToken}`);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Accept-Ranges")).toBe("bytes");
+    expect(response.headers.get("Content-Security-Policy")).toContain("sandbox");
+    expect(await response.text()).toContain("<svg");
+    for (const path of ["/api/v1/operator/me", "/api/v1/app/operator/me", "/api/v1/app/media", "/api/v1/app/media/a%2Fb/content", "/api/v1/app/remote/controls"]) {
+      expect((await app.request(path, { headers: { Authorization: `Bearer ${fake.operatorToken}` } })).status).toBe(404);
+    }
+    expect(fake.requests).toEqual(["GET /api/v1/app/media/clip/content"]);
+  });
+
   it("reports an unreachable Cuelight as a bad gateway", async () => {
     const store = new Store(":memory:");
     const cuelight = new CuelightClient({ url: "http://127.0.0.1:9", token: "t" });

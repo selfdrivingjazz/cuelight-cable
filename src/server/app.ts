@@ -93,6 +93,8 @@ export function createApp({ store, cuelight, catalog, publicUrl, distDir }: AppO
 
   app.get("/api/config", (c) => c.json({ publicUrl, cuelightApi: cuelight.apiBase }));
 
+  app.all("/api/v1/app/*", (c) => cuelight.guideRequest(c.req.raw));
+
   // Cuelight library (editor pickers) and connection status.
   app.get("/api/cuelight/status", async (c) => {
     try {

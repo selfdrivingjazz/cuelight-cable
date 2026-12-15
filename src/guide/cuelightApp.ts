@@ -22,7 +22,7 @@ export interface GuideSession {
   app?: CuelightApp;
 }
 
-interface LocationLike { pathname: string; search: string; hash: string }
+interface LocationLike { origin: string; pathname: string; search: string; hash: string }
 interface HistoryLike { state: unknown; replaceState(data: unknown, unused: string, url?: string | URL | null): void }
 type Fetcher = typeof fetch;
 
@@ -38,7 +38,9 @@ export function readGuideSession(location: LocationLike, history: HistoryLike, f
   if (location.hash) history.replaceState(history.state, "", `${location.pathname}${location.search}`);
   const deploymentId = new URLSearchParams(location.search).get("deployment")?.trim() ?? "";
   if (!deploymentId) throw new GuideLinkError("This guide link is missing its deployment.");
-  return { deploymentId, app: token && api ? new CuelightApp(token, api, fetcher) : undefined };
+  // The controller's advertised origin may be unreachable from a tunnelled
+  // screen. Cable relays the app API to its own configured controller.
+  return { deploymentId, app: token && api ? new CuelightApp(token, `${location.origin}/api/v1`, fetcher) : undefined };
 }
 
 const renewMargin = 10 * 60_000;

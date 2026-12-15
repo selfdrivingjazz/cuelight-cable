@@ -16,21 +16,23 @@ function json(body: unknown, status = 200) {
 describe("guide session", () => {
   it("reads the deployment and Cuelight app access, then strips the fragment", () => {
     const history = fakeHistory();
-    const session = readGuideSession({ pathname: "/guide/", search: "?deployment=dep-1", hash: "#cuelight-token=abc%2Bdef&cuelight-api=https%3A%2F%2Fcue.example%3A8454%2Fapi%2Fv1" }, history);
+    const session = readGuideSession({ origin: "https://cable.example:8471", pathname: "/guide/", search: "?deployment=dep-1", hash: "#cuelight-token=abc%2Bdef&cuelight-api=https%3A%2F%2Fcue.example%3A8454%2Fapi%2Fv1" }, history);
     expect(session.deploymentId).toBe("dep-1");
-    expect([session.app?.token, session.app?.api]).toEqual(["abc+def", "https://cue.example:8454/api/v1"]);
+    expect([session.app?.token, session.app?.api]).toEqual(["abc+def", "https://cable.example:8471/api/v1"]);
+    expect(session.app?.mediaUrl("clip", "content")).toBe("https://cable.example:8471/api/v1/app/media/clip/content?access_token=abc%2Bdef");
     expect(history.calls).toEqual(["/guide/?deployment=dep-1"]);
   });
 
   it("falls back to preview mode without both fragment values and still strips the fragment", () => {
     const history = fakeHistory();
-    expect(readGuideSession({ pathname: "/guide/", search: "?deployment=dep-1", hash: "#cuelight-token=abc" }, history).app).toBeUndefined();
+    const location = { origin: "https://cable.example", pathname: "/guide/", search: "?deployment=dep-1" };
+    expect(readGuideSession({ ...location, hash: "#cuelight-token=abc" }, history).app).toBeUndefined();
     expect(history.calls).toEqual(["/guide/?deployment=dep-1"]);
-    expect(readGuideSession({ pathname: "/guide/", search: "?deployment=dep-1", hash: "" }, fakeHistory()).app).toBeUndefined();
+    expect(readGuideSession({ ...location, hash: "" }, fakeHistory()).app).toBeUndefined();
   });
 
   it("rejects links without a deployment", () => {
-    expect(() => readGuideSession({ pathname: "/guide/", search: "", hash: "#cuelight-token=abc&cuelight-api=x" }, fakeHistory())).toThrow(GuideLinkError);
+    expect(() => readGuideSession({ origin: "https://cable.example", pathname: "/guide/", search: "", hash: "#cuelight-token=abc&cuelight-api=x" }, fakeHistory())).toThrow(GuideLinkError);
   });
 });
 

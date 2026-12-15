@@ -183,6 +183,11 @@ export function createFakeCuelight(options: FakeCuelightOptions = {}) {
     const playlist = playlists.get(c.req.param("id"));
     return playlist ? c.json(playlistJson(playlist)) : problem(c, 404, "playlist not found");
   });
+  appApi.post("/remote/controls", async (c) => {
+    const body = await c.req.json<{ revision: string }>();
+    return body.revision ? c.body(null, 204) : problem(c, 400, "missing revision");
+  });
+  appApi.post("/token:renew", (c) => c.json({ token: appToken, expiresAt: "2030-01-01T00:00:00Z" }));
   appApi.get("/remote/events", async (c) => {
     const after = Number(c.req.query("after") ?? 0);
     const waitSeconds = Math.min(25, Math.max(0, Number(c.req.query("waitSeconds") ?? 0)));

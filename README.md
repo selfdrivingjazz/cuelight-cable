@@ -7,7 +7,7 @@ guide tunes to whatever is on air.
 
 Cable owns only its schedule (SQLite). Media and playlists live in Cuelight: blocks store
 Cuelight playlist and media ids, the Cable server reads their metadata through the Cuelight
-operator API, and the guide plays media straight from Cuelight with the screen's app token.
+operator API, and Cable streams media from Cuelight with the screen's app token.
 
 Demo-ware: the Cable server has no login of its own. Keep it on a
 trusted network.
@@ -17,7 +17,8 @@ flowchart LR
   editor[Editor /] -->|/api| server[Cable server<br/>SQLite]
   guide[Guide /guide/] -->|schedule /api/deployments/id/presentation| server
   server -->|operator token: media, playlists, create web item| cuelight[Cuelight]
-  guide -->|app token: media content, remote events| cuelight
+  guide -->|app token: media, remote, renewal| server
+  server -->|screen's app token| cuelight
   cuelight -->|screen opens the web media item with an app token| guide
 ```
 
@@ -92,9 +93,12 @@ Each deployment's page shows its **Guide URL**:
 2. In Cuelight, assign that web media item to a screen.
 
 The screen opens the guide with `#cuelight-token=…&cuelight-api=…` appended. The guide strips
-the fragment, renews the app token before it expires, plays programmes from
-`{cuelight-api}/app/media/{id}/content`, and follows the screen's remote via
-`{cuelight-api}/app/remote/events`: arrows move through channels, Enter tunes, Channel Up/Down
+the fragment and uses Cable's own origin for media, remote input, game controls and token
+renewal. Cable relays only these `/api/v1/app/` calls to `CUELIGHT_URL` with the screen's
+token. Screens need no separate route to the controller from the guide. Don't log request
+URLs on your reverse proxy: media requests include `access_token` in the query string.
+
+Arrows move through channels, Enter tunes, Channel Up/Down
 and channel numbers tune directly, Guide/Back return to the guide, volume and mute work while
 watching. If a phone remote session is active, its QR code appears on the guide.
 
