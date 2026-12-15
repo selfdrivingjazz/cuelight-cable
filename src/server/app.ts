@@ -101,7 +101,7 @@ export function createApp({ store, cuelight, catalog, publicUrl, distDir, access
 
   if (access) {
     app.post("/mcp", (c) => c.req.header("Origin") ? c.body(null, 403) :
-      mcpRequest(c.req.raw, access, { store, catalog, cuelight }));
+      mcpRequest(c.req.raw, access, { store, catalog, importMedia: access.importMedia, signal: c.req.raw.signal }));
     // The guide authenticates separately with Cuelight app tokens. Never trust
     // the reverse proxy's loopback address as an editor login.
     app.use("/api/*", async (c, next) => {

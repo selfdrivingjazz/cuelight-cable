@@ -30,7 +30,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
     port,
     publicUrl: (env.CABLE_PUBLIC_URL?.trim() || `http://${host.includes(":") ? `[${host}]` : host}:${port}`).replace(/\/+$/, ""),
     dbPath: dbPathFromEnv(env),
-    access: env.CABLE_ACCESS === undefined ? undefined : parseAccess(env.CABLE_ACCESS),
+    access: env.CABLE_ACCESS === undefined ? undefined : parseAccess(env.CABLE_ACCESS, env.CABLE_CONTROL_IMPORT),
     cuelightUrl: env.CUELIGHT_URL!.trim().replace(/\/+$/, ""),
     cuelightToken: env.CUELIGHT_TOKEN!.trim(),
     cuelightCaFile: env.CUELIGHT_CA_FILE?.trim() || undefined,

@@ -151,10 +151,6 @@ export class CuelightClient implements CuelightCatalog {
     return unwrap(await this.api.GET("/playlists", { params: { query: { cursor: query.cursor || undefined, limit: query.limit ?? 100 } } }));
   }
 
-  async createWebMedia(url: string, title: string): Promise<CuelightMedia> {
-    return unwrap(await this.api.POST("/media", { body: { kind: "web", url, title, appAccess: false } }));
-  }
-
   /** Creates or finds the guide's Cuelight app media. */
   async ensureAppWebMedia(url: string, title: string): Promise<CuelightMedia> {
     const created = await this.api.POST("/media", { body: { kind: "web", url, title, appAccess: true } });

@@ -6,7 +6,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema, type Tool } from "@model
 import ipaddr from "ipaddr.js";
 import { z } from "zod";
 import { actorFor, authenticates, Denied, type Access, type Actor, type Grant } from "./access.ts";
-import type { CuelightCatalog, CuelightClient } from "./cuelight.ts";
+import type { CuelightCatalog } from "./cuelight.ts";
 import { ConflictError, NotFoundError, parseChannelInput, ValidationError, type Channel } from "./domain.ts";
 import { compileListings, playableMedia, type PresentationProgram } from "./presentation.ts";
 import { cycleStart, halfHour, rotationFor, rotationStart, type LineupItem } from "./rotation.ts";
@@ -20,7 +20,7 @@ const operations = {
   channels: ["read", "List numbers, now and next. Pass channelId to see the ordered lineup and item IDs.", z.strictObject({ channelId: z.uuid().optional() })],
   channel_create: ["channels", "Create an empty channel. Omit number to take the first free slot (default 2–99).", z.strictObject({ ...fields, first: number.optional(), last: number.optional() })],
   channel_update: ["channels", "Rename, renumber or change a channel’s callsign or description.", z.strictObject({ ...target, ...fields, name: name.optional() })],
-  lineup_add: ["lineup", "Add one existing media ID or public HTTPS web page to the repeating half-hour schedule.", z.strictObject({ ...target, mediaId: z.uuid().optional(), webUrl: z.url({ protocol: /^https$/ }).max(2048).optional(), title: name.optional() })],
+  lineup_add: ["lineup", "Add a media ID or import a public HTTPS video or page with webUrl for the repeating half-hour schedule.", z.strictObject({ ...target, mediaId: z.uuid().optional(), webUrl: z.url({ protocol: /^https$/ }).max(2048).optional(), title: name.optional() })],
   lineup_reorder: ["lineup", "Restart the lineup immediately from this half-hour boundary. Include each item ID exactly once. Bookings still take priority.", z.strictObject({ ...target, order: z.array(z.uuid()).min(1).max(100) })],
   channel_retire: ["delete", "Hide a channel from the guide. Pass restore=true to bring it back.", z.strictObject({ ...target, restore: z.boolean().optional() })],
   channel_delete: ["delete", "Permanently delete one retired channel and its schedule.", z.strictObject(target)],
@@ -28,7 +28,7 @@ const operations = {
 } as const;
 
 type Operation = keyof typeof operations;
-type Context = { store: Store; catalog: CuelightCatalog; cuelight: CuelightClient };
+type Context = { store: Store; catalog: CuelightCatalog; importMedia?: Access["importMedia"]; signal: AbortSignal };
 function toolsFor(grant: Grant, deploymentName: string): Tool[] {
   return (Object.keys(operations) as Operation[]).flatMap(op => {
     const [scope, description, schema] = operations[op];
@@ -69,12 +69,17 @@ async function publicPage(value: string) {
   if (!addresses.length || addresses.some(({ address }) => ipaddr.process(address).range() !== "unicast")) throw new Denied();
 }
 
-async function itemFor({ catalog, cuelight }: Context, input: z.output<typeof operations.lineup_add[2]>, actor: Actor): Promise<LineupItem> {
+async function itemFor({ catalog, importMedia, signal }: Context, input: z.output<typeof operations.lineup_add[2]>, actor: Actor): Promise<LineupItem> {
   if (!!input.mediaId === !!input.webUrl) throw new ValidationError("mediaId", "provide one mediaId or webUrl");
-  if (input.webUrl) await publicPage(input.webUrl);
-  const media = input.webUrl ? await cuelight.createWebMedia(input.webUrl, input.title ?? new URL(input.webUrl).hostname) : await catalog.media(input.mediaId!);
+  let id = input.mediaId;
+  if (input.webUrl) {
+    if (!importMedia) throw new ValidationError("webUrl", "URL imports are disabled. Provide a mediaId.");
+    try { id = await importMedia(actor, input.webUrl, signal); }
+    catch { throw new ValidationError("webUrl", "Cuelight could not import this URL."); }
+  }
+  const media = await catalog.media(id!);
   if (!media || !playableMedia(media) || media.appAccess) throw new ValidationError("mediaId", "choose a playable file or ordinary web page");
-  if (media.kind === "web" && media.url !== input.webUrl) await publicPage(media.url!);
+  if (media.kind === "web") await publicPage(media.url!);
   const duration = media.durationSeconds ?? 1800;
   if (duration < 5 || duration > 86400) throw new ValidationError("mediaId", "duration must be between 5 seconds and 24 hours");
   return { id: randomUUID(), title: input.title ?? media.title.slice(0, 100), mediaId: media.id, slots: Math.ceil(duration / 1800), author: actor.id };
@@ -122,6 +127,7 @@ async function execute(ctx: Context, grant: Grant, actor: Actor, op: Operation, 
     const channel = checkTarget(store, deployment, input!);
     if ((rotationFor(store, channel)?.items.length ?? 0) >= 100) throw new ConflictError("The lineup is full");
     added = await itemFor(ctx, operations[op][2].parse(args), actor);
+    ctx.signal.throwIfAborted();
   }
   const result = store.transaction(() => {
     const before = input && checkTarget(store, deployment, input);

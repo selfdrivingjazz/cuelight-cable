@@ -1,6 +1,7 @@
 import { createHash, createPublicKey, randomUUID, timingSafeEqual, verify } from "node:crypto";
 import { z } from "zod";
 import type { Store } from "./store.ts";
+import { controlImport, type ImportMedia } from "./control-import.ts";
 
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const role = z.enum(["member", "organizer"]);
@@ -21,13 +22,14 @@ const access = z.strictObject({
   const keys = [a.editor, a.scheduler?.sha256, ...a.grants.map(g => g.sha256)];
   return new Set(keys).size === keys.length;
 });
-export type Access = z.output<typeof access>;
+export type Access = z.output<typeof access> & { importMedia?: ImportMedia };
 export type Grant = Access["grants"][number];
 export interface Actor { id: string; name: string; organizer: boolean; via: string; correlation: string }
 export class Denied extends Error {}
 
-export function parseAccess(raw: string): Access {
-  try { return access.parse(JSON.parse(raw)); }
+export function parseAccess(raw: string, importer?: string): Access {
+  const importMedia = importer === undefined ? undefined : controlImport(importer);
+  try { return { ...access.parse(JSON.parse(raw)), importMedia }; }
   catch { throw new Error("Invalid CABLE_ACCESS configuration"); }
 }
 

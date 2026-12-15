@@ -78,6 +78,13 @@ tool), `hash` (hex SHA-256 of compact JSON arguments in wire order), `iat` and
 The gateway bearer alone cannot execute a tool.
 
 Use `channels` for versions and `lineup_add` for repeating half-hour slots.
+Pass an existing `mediaId` or a public HTTPS video or page as `webUrl`.
+For URL imports set `CABLE_CONTROL_IMPORT` to private JSON with `url` (the
+control `https://hostname:port/mcp`), `caFile`, `issuer`, `bearer` and
+Ed25519 `privateKey` (PKCS#8, base64url). Cable connects to 127.0.0.1 with
+that TLS hostname and CA. Configure a separate member-level `import` grant
+in control for this issuer and key. Cable signs the verified contributor's
+ID and name for each import. Without this grant, use media IDs.
 An editor booking overrides overlapping slots. Members can edit one another's
 lineups; only creators or organizers can retire, restore or delete. Deletion
 requires retirement first, and only organizers can delete other contributors'

@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "./app.ts";
 import { parseAccess } from "./access.ts";
 import { CuelightClient } from "./cuelight.ts";
+import type { ImportMedia } from "./control-import.ts";
 import { parseChannelInput, parseDeploymentInput } from "./domain.ts";
 import { buildPresentation } from "./presentation.ts";
 import { Store } from "./store.ts";
@@ -11,7 +12,7 @@ const hash = (key: string) => createHash("sha256").update(key).digest("hex");
 const keys = generateKeyPairSync("ed25519");
 const stores: Store[] = [];
 afterEach(() => { vi.useRealTimers(); for (const s of stores.splice(0)) s.close(); });
-function harness() {
+function harness(importMedia?: ImportMedia) {
   const store = new Store(":memory:");
   stores.push(store);
   const deployment = store.createDeployment(parseDeploymentInput({ name: "Mars Cable", timezone: "America/Los_Angeles" }));
@@ -25,6 +26,7 @@ function harness() {
     { deployment: deployment.id, scopes: ["read", "channels"], sha256: hash("gateway"), principal: { issuer, audience,
       publicKey: keys.publicKey.export({ type: "spki", format: "der" }).toString("base64url") } },
   ] }));
+  access.importMedia = importMedia;
   const cuelight = new CuelightClient({ url: "http://localhost", token: "unused" });
   const catalog = { media: async (id: string) => ({ id, kind: "file" as const, title: "Clip", durationSeconds: 600,
     tags: [], appAccess: false, version: 1, createdBy: "a", updatedBy: "a", createdAt: "", updatedAt: "", assetId: id,
@@ -42,6 +44,21 @@ function harness() {
 }
 
 describe("Cable MCP", () => {
+  it("imports under the contributor, never the channel owner, and rejects stale writes before import", async () => {
+    const id = randomUUID();
+    const importer = vi.fn<ImportMedia>().mockResolvedValue(id);
+    const { rpc } = harness(importer);
+    const { channelId } = await rpc("alice", "channel_create", { name: "Videos" });
+    const source = { channelId, version: 1, webUrl: "https://example.org/show.mp4" };
+    expect(await rpc("bob", "lineup_add", source)).toMatchObject({ version: 2, lineup: [{ mediaId: id, title: "Clip" }] });
+    expect(await rpc("bob", "lineup_add", source)).toHaveProperty("error");
+    expect(importer).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: JSON.stringify(["local", "bob"]), name: "bob" }),
+      source.webUrl, expect.any(AbortSignal));
+    importer.mockRejectedValueOnce(new Error("private cause"));
+    expect(await rpc("bob", "lineup_add", { ...source, version: 2 })).toMatchObject({ error: expect.stringMatching(/could not import/) });
+    expect((await rpc("bob", "channels", { channelId })).channels[0].version).toBe(2);
+  });
+
   it("isolates editor credentials, deployments and destructive operations", async () => {
     const { app, store, rpc, deployment, other } = harness();
     const path = `/api/deployments/${deployment.id}/channels`;
