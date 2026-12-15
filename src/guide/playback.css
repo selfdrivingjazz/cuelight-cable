@@ -1,0 +1,25 @@
+.cable-station-slate {
+  display: grid;
+  place-items: center;
+  background: var(--skin-bg, #08111e);
+  color: var(--skin-ink, #fff);
+  font-size: clamp(1.2rem, 4vw, 5rem);
+  font-weight: 750;
+}
+.cable-gallery {
+  position: absolute;
+  z-index: 2;
+  inset-inline-start: max(4vw, env(safe-area-inset-left));
+  inset-block-end: max(5vh, env(safe-area-inset-bottom));
+  max-inline-size: min(86vw, 50ch);
+  padding: .65em 1em;
+  color: var(--skin-ink, #fff);
+  background: var(--skin-panel, #111827);
+  border-inline-start: .22em solid var(--skin-focus, #5eead4);
+  font-size: clamp(1rem, 3vh, 2.25rem);
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+.cable-gallery h1 { margin: 0; font-size: 1.25em; line-height: 1.2; }
+.cable-gallery p { margin: .2em 0 0; color: var(--skin-muted, #d6e5f4); }
+.player-surface .cable-enable-audio { position: absolute; z-index: 3; inset: 1rem 1rem auto auto; }

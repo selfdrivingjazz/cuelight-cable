@@ -127,8 +127,10 @@ export class CuelightApp {
   }
 
   /** URL for <video>/<img>, which cannot send headers; the token rides as access_token. */
-  mediaUrl(mediaId: string, part: "content" | "thumbnail"): string {
-    return `${this.api}/app/media/${encodeURIComponent(mediaId)}/${part}?access_token=${encodeURIComponent(this.token)}`;
+  mediaUrl(mediaId: string, part: "content" | "thumbnail", revision?: string): string {
+    const query = new URLSearchParams({ access_token: this.token });
+    if (revision) query.set("v", revision);
+    return `${this.api}/app/media/${encodeURIComponent(mediaId)}/${part}?${query}`;
   }
 
   /** One long-poll of the screen's remote events. */
@@ -170,7 +172,7 @@ export interface RemoteDescriptor {
 export interface MediaSources {
   /** What the player loads: file bytes (absent in preview mode, without an app token) or a web page URL. */
   src?: string;
-  poster: string;
+  poster?: string;
 }
 
 /**
@@ -178,11 +180,12 @@ export interface MediaSources {
  * app token, web pages from their own URL; thumbnails from Cuelight, or the
  * Cable thumbnail proxy in preview mode.
  */
-export function mediaSources(app: CuelightApp | undefined, media: OccurrenceMedia): MediaSources {
+export function mediaSources(app: CuelightApp | undefined, media: OccurrenceMedia, revision?: string): MediaSources {
+  if (media.kind === "slate") return {};
   const live = app && !app.error ? app : undefined;
   const poster = live ? live.mediaUrl(media.mediaId, "thumbnail") : `/api/media/${encodeURIComponent(media.mediaId)}/thumbnail`;
   if (media.kind === "web") return { src: media.url, poster };
-  return live ? { src: live.mediaUrl(media.mediaId, "content"), poster } : { poster };
+  return live ? { src: live.mediaUrl(media.mediaId, "content", revision), poster } : { poster };
 }
 
 /** Reads the live presentation the Cable server computes for a deployment. */

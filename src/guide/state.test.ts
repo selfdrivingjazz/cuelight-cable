@@ -52,11 +52,29 @@ describe("Cable runtime state", () => {
     const edited = { ...presentationFixture, channels: presentationFixture.channels.map((channel) => ({ ...channel, name: `${channel.name}!` })) };
     const ready = runtimeReducer(initialRuntimeState, { type: "SYNC_REVISION", presentation: presentationFixture });
     const selected = runtimeReducer(ready, { type: "SELECT_CHANNEL", channelId: "channel-2" });
-    const refreshed = runtimeReducer(selected, { type: "REFRESH_REVISION", presentation: edited });
+    const now = Date.parse("2026-08-27T18:15:00Z");
+    const refreshed = runtimeReducer(selected, { type: "REFRESH_REVISION", presentation: edited, now });
     expect(refreshed).toMatchObject({ kind: "ready", selectedId: "channel-2", presentation: edited });
     const playing = runtimeReducer(ready, { type: "TUNE_LIVE", occurrence: presentationFixture.occurrences[0]! });
-    expect(runtimeReducer(playing, { type: "REFRESH_REVISION", presentation: edited })).toMatchObject({ kind: "player-opening", occurrence: { id: "program-1" }, presentation: edited });
-    expect(runtimeReducer(ready, { type: "REFRESH_REVISION", presentation: { ...edited, occurrences: [] } }).kind).toBe("empty-lineup");
-    expect(runtimeReducer({ kind: "error", message: "x" }, { type: "REFRESH_REVISION", presentation: edited }).kind).toBe("error");
+    expect(runtimeReducer(playing, { type: "REFRESH_REVISION", presentation: edited, now })).toMatchObject({ kind: "player-opening", occurrence: { id: "program-1" }, presentation: edited });
+    expect(runtimeReducer(ready, { type: "REFRESH_REVISION", presentation: { ...edited, occurrences: [] }, now }).kind).toBe("empty-lineup");
+    expect(runtimeReducer({ kind: "error", message: "x" }, { type: "REFRESH_REVISION", presentation: edited, now }).kind).toBe("error");
+  });
+
+  it("keeps playback through refresh edits but changes the timer and remounts for changed bytes", () => {
+    const item = { ...presentationFixture.occurrences[0]!, artifactRevision: "aaa" };
+    const presentation = { ...presentationFixture, occurrences: [item] };
+    const tuned = runtimeReducer(runtimeReducer(initialRuntimeState, { type: "SYNC_REVISION", presentation }), { type: "TUNE_LIVE", occurrence: item });
+    const playing = runtimeReducer(tuned, { type: "PLAYER_READY" });
+    const now = Date.parse("2026-08-27T18:15:00Z");
+    const metadata = { ...item, title: "New title", endsAt: "2026-08-27T18:20:00.000Z" };
+    const refreshed = runtimeReducer(playing, { type: "REFRESH_REVISION", now, presentation: { ...presentation, occurrences: [metadata] } });
+    expect(refreshed).toMatchObject({ kind: "player-ready", occurrence: metadata });
+    const bytes = { ...metadata, artifactRevision: "bbb" };
+    expect(runtimeReducer(refreshed, { type: "REFRESH_REVISION", now, presentation: { ...presentation, occurrences: [bytes] } })).toMatchObject({ kind: "player-opening", occurrence: bytes });
+    const next = { ...item, id: "ident", kind: "bumper" as const, startsAt: metadata.endsAt };
+    const atCut = Date.parse(next.startsAt);
+    expect(runtimeReducer(refreshed, { type: "REFRESH_REVISION", now: atCut, presentation: { ...presentation, occurrences: [metadata, next] } })).toMatchObject({ kind: "player-opening", occurrence: next });
+    expect(runtimeReducer(refreshed, { type: "ADVANCE_LIVE", now: atCut })).toMatchObject({ kind: "ready", selectedId: item.channelId });
   });
 });

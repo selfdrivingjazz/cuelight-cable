@@ -1,12 +1,9 @@
 import type { Occurrence, Presentation } from "./presentation";
 import type { RuntimeState } from "./state";
+import { liveOccurrence } from "./playout";
 
 /** Guide-wide action for a remote key, handled before the active page sees it. */
 export type GlobalRemoteAction = { type: "guide" } | { type: "tune"; occurrence: Occurrence } | { type: "off-air" };
-
-export function liveOccurrence(presentation: Presentation, channelId: string, now: number): Occurrence | undefined {
-  return presentation.occurrences.find((candidate) => candidate.channelId === channelId && Date.parse(candidate.startsAt) <= now && now < Date.parse(candidate.endsAt));
-}
 
 /**
  * Maps Guide, ChannelNumber:N and ChannelUp/Down remote keys to guide actions.
