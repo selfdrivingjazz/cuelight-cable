@@ -2,7 +2,7 @@ import * as React from "react";
 import type { RuntimeState } from "../state";
 import { TuneBanner } from "../components/TuneBanner";
 import { builtins, classic, packageLimit, parsePackage, skinId, type Skin } from "./manifest";
-import { guideScale, scaleSchema, Screen, useScreenUpdates, useViewport, type GuideScale, type Scale } from "./screen";
+import { guideScale, scaleSchema, Screen, useScreenUpdates, useViewport, type GuideScale } from "./screen";
 
 type View = "grid" | "now-next";
 interface GuideStyle {
@@ -61,15 +61,14 @@ function useSkin(id: string) {
 
 // Older presentations carry only theme. URL overrides belong to this particular
 // assignment and survive the routine minute-by-minute schedule refresh.
-interface Settings { skin?: string; uiScale?: Scale; gallery?: boolean }
 export function SkinRoot({ state, children }: { state: RuntimeState; children: React.ReactNode }) {
   const [query] = React.useState(() => new URLSearchParams(location.search));
   const screen = useScreenUpdates(query);
   const viewport = useViewport();
-  const settings = ("presentation" in state ? state.presentation : {}) as Settings;
-  const id = skinId.safeParse(query.get("skin") ?? settings.skin).data ?? classic.id;
+  const settings = "presentation" in state ? state.presentation : undefined;
+  const id = skinId.safeParse(query.get("skin") ?? settings?.skin).data ?? classic.id;
   const skin = useSkin(id);
-  const preference = scaleSchema.safeParse(query.get("uiScale")).data ?? (screen.uiScale === "auto" ? settings.uiScale ?? "auto" : screen.uiScale);
+  const preference = scaleSchema.safeParse(query.get("uiScale")).data ?? (screen.uiScale === "auto" ? settings?.uiScale ?? "auto" : screen.uiScale);
   const scale = guideScale(viewport, screen.display, preference, skin.readability.rows, skin.readability.minTextVh);
   const [view, setView] = React.useState<View>("grid");
   const { tokens } = skin;
@@ -84,7 +83,7 @@ export function SkinRoot({ state, children }: { state: RuntimeState; children: R
     <GuideStyle.Provider value={{ skin, scale, view, setView }}>
       <div className="skin-root" data-skin={skin.id} data-layout={skin.layout} data-scale={scale.preset} data-narrow={scale.narrow} data-startup={id === classic.id} style={style}>
         {children}
-        {state.kind === "player-ready" && !(screen.galleryMode ?? settings.gallery) &&
+        {state.kind === "player-ready" && !(screen.galleryMode ?? settings?.gallery) &&
           <TuneBanner key={state.occurrence.channelId} occurrence={state.occurrence} presentation={state.presentation} skin={skin} />}
       </div>
     </GuideStyle.Provider>

@@ -1,8 +1,7 @@
 import { useCallback, useLayoutEffect, useRef } from "react";
 import type { CuelightApp, RemoteEvent } from "./cuelightApp";
+import type { Occurrence } from "./presentation";
 
-type Occurrence = { id: string; media: { kind: string; url?: string } };
-type ControlEvent = { type: "control"; revision: string; controlId: string; value: string | boolean | number };
 type Registration = { revision: string; controls: unknown };
 
 // Serialize updates across unmounts as well as within an occurrence. A slow
@@ -48,7 +47,7 @@ const revision = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), n 
 
 // Transfer the port only to the tuned frame at its declared origin. Navigating
 // the frame creates a new channel; previews and siblings never receive one.
-export function useControlBridge(app: CuelightApp | undefined, occurrence: Occurrence) {
+export function useControlBridge(app: CuelightApp | undefined, occurrence: Pick<Occurrence, "id" | "media">) {
   const frame = useRef<HTMLIFrameElement>(null);
   const channel = useRef<MessagePort | null>(null);
   const current = useRef<(Registration & { child: string }) | null>(null);
@@ -91,7 +90,7 @@ export function useControlBridge(app: CuelightApp | undefined, occurrence: Occur
     target.postMessage({ type: "cuelight:connect", version: 1 }, new URL(url).origin, [port2]);
   }, [app, url, disconnect]);
 
-  const forward = useCallback((event: RemoteEvent | ControlEvent) => {
+  const forward = useCallback((event: RemoteEvent) => {
     const active = current.current;
     if (!channel.current || !active) return false;
     if (event.type === "key" && (reserved.has(event.key ?? "") || event.key?.startsWith("ChannelNumber:"))) return false;

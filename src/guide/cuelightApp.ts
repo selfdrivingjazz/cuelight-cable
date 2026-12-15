@@ -1,3 +1,4 @@
+import type { components } from "../cuelight-api.d.ts";
 import { PresentationError, type OccurrenceMedia, type PresentationSource } from "./presentation";
 
 export class GuideLinkError extends PresentationError {
@@ -95,7 +96,7 @@ export class CuelightApp {
       this.expireIfPast();
       throw new Error(`App token renewal returned HTTP ${response.status}.`);
     }
-    const body = await response.json() as { token?: string; expiresAt?: string };
+    const body = await response.json() as Partial<components["schemas"]["AppToken"]>;
     if (!body.token) throw new Error("App token renewal returned no token.");
     this.current = body.token;
     const expiresAt = body.expiresAt ? Date.parse(body.expiresAt) : NaN;
@@ -138,23 +139,15 @@ export class CuelightApp {
     const response = await this.fetcher(`${this.api}/app/remote/events?after=${after}&waitSeconds=${waitSeconds}`, { cache: "no-store", credentials: "omit", headers: this.headers(), signal });
     if (response.status === 401 || response.status === 403) throw this.reject();
     if (!response.ok) throw new Error(`Remote events returned HTTP ${response.status}.`);
-    const page = await response.json() as Partial<{ events: RemoteEvent[]; nextSequence: number; remote: RemoteDescriptor }>;
+    const page = await response.json() as Partial<components["schemas"]["AppRemoteEventPage"]>;
     return { events: page.events ?? [], next: page.nextSequence ?? after, remote: page.remote };
   }
 }
 
-export interface RemoteEvent {
-  sequence: number;
-  type: "key" | "text" | "pointer" | "wheel";
-  key?: string;
-  text?: string;
-  x?: number;
-  y?: number;
-  deltaX?: number;
-  deltaY?: number;
-  button?: string;
-  state?: string;
-}
+type ApiRemoteEvent = components["schemas"]["RemoteEvent"];
+export type RemoteEvent = Omit<ApiRemoteEvent, "key"> & {
+  key?: ApiRemoteEvent["key"] | `ChannelNumber:${number}`;
+};
 
 export interface RemoteEventPage {
   events: RemoteEvent[];
@@ -163,11 +156,7 @@ export interface RemoteEventPage {
 }
 
 /** The node's active phone-remote session; the guide renders the QR for `url` when `showQr` is set. */
-export interface RemoteDescriptor {
-  url: string;
-  showQr: boolean;
-  expiresAt: string;
-}
+export type RemoteDescriptor = components["schemas"]["AppRemote"];
 
 export interface MediaSources {
   /** What the player loads: file bytes (absent in preview mode, without an app token) or a web page URL. */

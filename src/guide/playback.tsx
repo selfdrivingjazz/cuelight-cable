@@ -2,6 +2,7 @@ import * as React from "react";
 import { mediaSources, type CuelightApp } from "./cuelightApp";
 import { bedSlot, joinOffset, liveOccurrence, playbackKey, type BedSlot } from "./playout";
 import type { Occurrence, OccurrenceBed, Presentation } from "./presentation";
+import { useScreenContext } from "./skins/screen";
 import "./playback.css";
 
 /** Schedules against wall clock (long blocks can exceed the browser timer limit). */
@@ -102,31 +103,9 @@ export function LivePreview({ app, occurrence, presentation }: { app?: CuelightA
   return current ? <FileSurface key={`${playbackKey(current)}:${Boolean(app)}`} app={app} occurrence={current} onExpired={redraw} preview /> : null;
 }
 
-function galleryPreference(value: unknown): boolean | undefined {
-  if (value === null || typeof value !== "object" || !("version" in value) || value.version !== 1 || !("galleryMode" in value)) return undefined;
-  return typeof value.galleryMode === "boolean" ? value.galleryMode : undefined;
-}
-
 export function GalleryOverlay({ occurrence, byDefault }: { occurrence: Occurrence; byDefault: boolean }) {
-  const [gallery, setGallery] = React.useState(() => {
-    const value = new URLSearchParams(window.location.search).get("cuelightScreenContext");
-    if (value) {
-      try { return galleryPreference(JSON.parse(value)); } catch { return undefined; }
-    }
-    return undefined;
-  });
-  React.useEffect(() => {
-    if (window.parent === window) return;
-    const parentOrigin = location.ancestorOrigins?.[0] || (document.referrer && new URL(document.referrer).origin);
-    const receive = (event: MessageEvent) => {
-      if (event.source !== window.parent || (parentOrigin && event.origin !== parentOrigin) || event.data?.type !== "cuelight:screen-context") return;
-      const value = galleryPreference(event.data.context);
-      if (value !== undefined) setGallery(value);
-    };
-    window.addEventListener("message", receive);
-    return () => window.removeEventListener("message", receive);
-  }, []);
-  if (!(gallery ?? byDefault)) return null;
+  const { galleryMode } = useScreenContext();
+  if (!(galleryMode ?? byDefault)) return null;
   const attribution = [occurrence.artist, occurrence.credit !== occurrence.artist ? occurrence.credit : undefined].filter(Boolean).join(" · ");
   return <aside className="cable-gallery" aria-label="Now playing"><h1>{occurrence.title}</h1>{attribution && <p>{attribution}</p>}</aside>;
 }

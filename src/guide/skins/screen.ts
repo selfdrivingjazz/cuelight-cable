@@ -1,7 +1,9 @@
 import * as React from "react";
 import { z } from "zod";
+import type { components } from "../../cuelight-api.d.ts";
 
-export const scaleSchema = z.enum(["auto", "compact", "normal", "large", "extra-large"]);
+type ScreenPreferences = components["schemas"]["ScreenPreferences"];
+export const scaleSchema = z.enum(["auto", "compact", "normal", "large", "extra-large"] satisfies ScreenPreferences["uiScale"][]);
 export type Scale = z.infer<typeof scaleSchema>;
 const pixels = z.number().positive().max(65536);
 const screenSchema = z.object({
@@ -14,8 +16,12 @@ const screenSchema = z.object({
     outputWidth: pixels.optional(), outputHeight: pixels.optional(),
     deviceClass: z.enum(["browser", "electron", "android", "native"]),
   }).optional().catch(undefined),
-});
-export type ScreenContext = z.infer<typeof screenSchema>;
+}) satisfies z.ZodType<ScreenContext>;
+export type ScreenContext = Omit<ScreenPreferences, "galleryMode"> & {
+  version: 1;
+  galleryMode?: ScreenPreferences["galleryMode"];
+  display?: components["schemas"]["DisplayMetrics"];
+};
 const defaults: ScreenContext = { version: 1, uiScale: "auto" };
 export const Screen = React.createContext(defaults);
 export const useScreenContext = () => React.useContext(Screen);

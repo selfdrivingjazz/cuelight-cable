@@ -101,9 +101,8 @@ function artwork(media: CuelightMedia | undefined, title?: string): Art | undefi
   if (!media) return undefined;
   const playable = playableMedia(media);
   if (!playable) return undefined;
-  const { credit, source } = media as CuelightMedia & { credit?: string; source?: string };
-  // Before the catalog has a credit field, its imported descriptions carry a
-  // leading byline followed by a Source: line. Explicit Credit: also works.
+  const { credit, source } = media;
+  // Older catalog imports carry credits in the description.
   const lines = media.description?.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
   const tagged = lines?.find((line) => /^Credit:/i.test(line))?.slice(7).trim();
   const sourceLine = lines?.findIndex((line) => /^Source:/i.test(line));

@@ -1,8 +1,8 @@
 openapi: 3.1.1
 info:
-  title: Cable API
+  title: Cuelight API
   version: 0.0.1
-  description: Public operator and player HTTP contract for Cable.
+  description: Public operator and player HTTP contract for Cuelight.
 servers:
   - url: https://localhost:8443/api/v1
 tags:
@@ -17,9 +17,27 @@ tags:
       (browserNodeToken) instead of mTLS. Every /player/* operation (except enroll,
       recover, credential rotation, and screenshots) is also served at
       /browser-node/player/* with browserNodeToken; artifact content additionally
-      accepts the token as the access_token query parameter for media elements.
+      accepts access_token on GET and HEAD. Use a short-lived media-only token
+      from /browser-node/media-tokens for media elements, not the node bearer.
   - name: playlists
     description: Ordered lists of file and web media with per-item durations, assignable to nodes as media-schedule releases.
+  - name: compositions
+    description: >-
+      Reusable screen compositions: a logical canvas of named layers (zones) with optional
+      default text, web, or media content and per-zone placement policies. Assigning a
+      composition publishes a signed composition release. Temporary zone placements
+      (/nodes/{nodeId}/zones/{zoneId}/placements) replace a zone's content until they expire.
+  - name: software
+    description: >-
+      Vendor-signed Cuelight software releases. Control imports a release envelope
+      (cuelight-release.json) from the update feed (CUELIGHT_CONTROL_UPDATE_FEED_URL, polled every
+      CUELIGHT_CONTROL_UPDATE_CHECK_INTERVAL unless CUELIGHT_CONTROL_UPDATE_CHECK=off), from
+      `cuelight-control updates import DIR`, or from an operator upload, and verifies it against
+      the vendor keys compiled into control; artifacts are mirrored into control CAS only when
+      their sha256 and size match the signed manifest. Operators choose a target version per
+      node; nodes receive it as Assignment.software and verify the envelope themselves. Every
+      response carries `X-Cuelight-Version: <control version>`; browser nodes reload when it
+      differs from the build they run.
   - name: app
     description: >-
       Web media with appAccess enabled ("Cuelight app") are presented with an app token so the
@@ -39,7 +57,7 @@ tags:
       returns a successor. Pages authenticate /app/* with `Authorization: Bearer <token>`
       (media content and thumbnails also accept the access_token query parameter). /app/*
       responses carry `Access-Control-Allow-Origin: *`, allow OPTIONS preflight, use no
-      cookies, and are read-only except token renewal. Nodes do not inject native remote input
+      cookies, and are read-only except token renewal and /app/remote/controls. Nodes do not inject native remote input
       into app pages and do not show their own remote QR overlay for them; the page polls
       /app/remote/events and renders the phone-remote QR itself from the remote field.
 paths:
@@ -195,6 +213,31 @@ paths:
       responses:
         "204": {description: Node credentials revoked and node removed from the active Fleet view.}
         default: {$ref: "#/components/responses/Problem"}
+  /nodes/{nodeId}/screen-preferences:
+    patch:
+      tags: [operator]
+      operationId: updateScreenPreferences
+      security: [{operatorToken: []}]
+      x-required-scopes: [node_write]
+      parameters: [{$ref: "#/components/parameters/NodeId"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              additionalProperties: false
+              properties:
+                galleryMode: {type: boolean}
+                uiScale: {$ref: "#/components/schemas/ScreenUIScale"}
+      responses:
+        "200":
+          description: Updated screen preferences.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ScreenPreferences"}
+        default: {$ref: "#/components/responses/Problem"}
   /nodes/{nodeId}/status:
     get:
       tags: [operator]
@@ -243,7 +286,7 @@ paths:
     post:
       tags: [operator]
       operationId: createNodeRemoteLink
-      summary: Mint a phone link for the node's active remote-input session.
+      summary: Mint a phone link for the node's remote-input session, opening one for its current assignment if it has none (as after a control restart).
       security: [{operatorToken: []}]
       x-required-scopes: [assignment_write]
       parameters: [{$ref: "#/components/parameters/NodeId"}]
@@ -254,7 +297,7 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/RemoteLink"}
         "404":
-          description: The node has no active remote-input session.
+          description: The node has no active remote-input session and its current assignment does not allow remote input.
           content:
             application/problem+json:
               schema: {$ref: "#/components/schemas/Problem"}
@@ -304,6 +347,146 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Assignment"}
+        default: {$ref: "#/components/responses/Problem"}
+  /nodes/{nodeId}/placements:
+    parameters: [{$ref: "#/components/parameters/NodeId"}]
+    get:
+      tags: [operator]
+      operationId: getNodePlacements
+      description: The screen's current placement snapshot. A placement token sees only its granted zones.
+      security: [{operatorToken: []}, {placementToken: []}]
+      x-required-scopes: [assignment_read]
+      responses:
+        "200":
+          description: Full placement snapshot.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/PlacementSnapshot"}
+        "404": {$ref: "#/components/responses/Problem"}
+        default: {$ref: "#/components/responses/Problem"}
+    delete:
+      tags: [operator]
+      operationId: clearNodePlacements
+      description: Removes every placement on the screen. Operators only; placement tokens are refused.
+      security: [{operatorToken: []}]
+      x-required-scopes: [assignment_write]
+      parameters: [{$ref: "#/components/parameters/IdempotencyKey"}]
+      responses:
+        "204": {description: All placements removed.}
+        "404": {$ref: "#/components/responses/Problem"}
+        default: {$ref: "#/components/responses/Problem"}
+  /nodes/{nodeId}/zones/{zoneId}/placements:
+    parameters:
+      - $ref: "#/components/parameters/NodeId"
+      - $ref: "#/components/parameters/ZoneId"
+    post:
+      tags: [operator]
+      operationId: createNodePlacement
+      description: >-
+        Temporarily replaces a zone of the screen's assigned composition. The placement binds to
+        the current assignment and supersedes the zone's previous placement permanently. The
+        zone's policy in the assigned release (allowPlacements, allowedKinds, maxTtlSeconds) and,
+        for placement tokens, the grant's zones, kinds, maxTtlSeconds and expiry are enforced.
+        Replaying an Idempotency-Key returns the original placement. Errors: 400 invalid
+        content or policy refusal (kind, ttl, unknown or unsupported media), 401 expired token,
+        403 zone or kind outside the token grant, 404 unknown screen or zone, 409 the screen is
+        not showing a composition, the key was reused for a different request, or the content is
+        web and the screen's latest capability report lacks the "web-placements" feature (renderers
+        without it cannot isolate untrusted pages; text and media still work). Token revocation
+        and expiry are re-checked when the mutation takes the screen's lock.
+      security: [{operatorToken: []}, {placementToken: []}]
+      x-required-scopes: [assignment_write]
+      parameters: [{$ref: "#/components/parameters/IdempotencyKey"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/PlacementInput"}
+      responses:
+        "201":
+          description: Placement accepted.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Placement"}
+        "400": {$ref: "#/components/responses/Problem"}
+        "401": {$ref: "#/components/responses/Problem"}
+        "403": {$ref: "#/components/responses/Problem"}
+        "404": {$ref: "#/components/responses/Problem"}
+        "409": {$ref: "#/components/responses/Problem"}
+        default: {$ref: "#/components/responses/Problem"}
+  /nodes/{nodeId}/placements/{placementId}:
+    parameters:
+      - $ref: "#/components/parameters/NodeId"
+      - $ref: "#/components/parameters/PlacementId"
+    delete:
+      tags: [operator]
+      operationId: deleteNodePlacement
+      description: >-
+        Removes exactly this placement; a placement that superseded it is untouched. Unknown,
+        superseded, or expired placements are 404. Placement tokens may delete only within
+        their granted zones (403).
+      security: [{operatorToken: []}, {placementToken: []}]
+      x-required-scopes: [assignment_write]
+      parameters: [{$ref: "#/components/parameters/IdempotencyKey"}]
+      responses:
+        "204": {description: Placement removed.}
+        "403": {$ref: "#/components/responses/Problem"}
+        "404": {$ref: "#/components/responses/Problem"}
+        default: {$ref: "#/components/responses/Problem"}
+  /nodes/{nodeId}/placement-tokens:
+    parameters: [{$ref: "#/components/parameters/NodeId"}]
+    get:
+      tags: [operator]
+      operationId: listPlacementTokens
+      security: [{operatorToken: []}]
+      x-required-scopes: [assignment_read]
+      responses:
+        "200":
+          description: The screen's placement tokens, newest first, without secrets.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/PlacementTokenList"}
+        "404": {$ref: "#/components/responses/Problem"}
+        default: {$ref: "#/components/responses/Problem"}
+    post:
+      tags: [operator]
+      operationId: createPlacementToken
+      description: >-
+        Issues a placement token restricted to this screen. Requires assignment_write or
+        security_admin. The secret is returned once and never stored, so the request is not
+        replayable; an Idempotency-Key is accepted but not required. A token allowing web content
+        is refused with 409 while the screen's latest capability report lacks "web-placements".
+      security: [{operatorToken: []}]
+      x-required-scopes: [assignment_write]
+      parameters: [{$ref: "#/components/parameters/OptionalIdempotencyKey"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/PlacementTokenInput"}
+      responses:
+        "201":
+          description: Placement token issued.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/PlacementToken"}
+        "400": {$ref: "#/components/responses/Problem"}
+        "404": {$ref: "#/components/responses/Problem"}
+        default: {$ref: "#/components/responses/Problem"}
+  /nodes/{nodeId}/placement-tokens/{tokenId}:
+    parameters:
+      - $ref: "#/components/parameters/NodeId"
+      - $ref: "#/components/parameters/TokenId"
+    delete:
+      tags: [operator]
+      operationId: revokePlacementToken
+      description: Revokes the screen's placement token; repeating it is harmless. Placements it posted stay until they expire.
+      security: [{operatorToken: []}]
+      x-required-scopes: [assignment_write]
+      parameters: [{$ref: "#/components/parameters/IdempotencyKey"}]
+      responses:
+        "204": {description: Token revoked.}
+        "404": {$ref: "#/components/responses/Problem"}
         default: {$ref: "#/components/responses/Problem"}
   /nodes/{nodeId}/events:
     get:
@@ -429,7 +612,7 @@ paths:
               properties: {path: {type: string, minLength: 1}}
       responses:
         "201":
-          description: Asset copied into Cable storage.
+          description: Asset copied into Cuelight storage.
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Asset"}
@@ -992,6 +1175,103 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/Playlist"}
         default: {$ref: "#/components/responses/Problem"}
+  /compositions:
+    get:
+      tags: [compositions]
+      operationId: listCompositions
+      security: [{operatorToken: []}]
+      x-required-scopes: [media_read]
+      parameters:
+        - $ref: "#/components/parameters/PageCursor"
+        - $ref: "#/components/parameters/PageLimit"
+      responses:
+        "200":
+          description: Compositions in deterministic keyset order.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CompositionPage"}
+        default: {$ref: "#/components/responses/Problem"}
+    post:
+      tags: [compositions]
+      operationId: createComposition
+      description: Creates a composition. A retried Idempotency-Key with the same body returns the original composition; with a different body it is refused with 409.
+      security: [{operatorToken: []}]
+      x-required-scopes: [media_write]
+      parameters: [{$ref: "#/components/parameters/IdempotencyKey"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/CompositionInput"}
+      responses:
+        "201":
+          description: Composition created.
+          headers: {ETag: {$ref: "#/components/headers/ETag"}}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Composition"}
+        "400": {$ref: "#/components/responses/Problem"}
+        "409": {$ref: "#/components/responses/Problem"}
+        default: {$ref: "#/components/responses/Problem"}
+  /compositions/{compositionId}:
+    parameters: [{$ref: "#/components/parameters/CompositionId"}]
+    get:
+      tags: [compositions]
+      operationId: getComposition
+      security: [{operatorToken: []}]
+      x-required-scopes: [media_read]
+      responses:
+        "200":
+          description: Composition; ETag is "v<version>".
+          headers: {ETag: {$ref: "#/components/headers/ETag"}}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Composition"}
+        "404": {$ref: "#/components/responses/Problem"}
+        default: {$ref: "#/components/responses/Problem"}
+    patch:
+      tags: [compositions]
+      operationId: updateComposition
+      description: >-
+        Replaces the composition's definition. If-Match must carry the current "v<version>"
+        ETag (412 otherwise). Screens keep their signed release until reassigned.
+      security: [{operatorToken: []}]
+      x-required-scopes: [media_write]
+      parameters:
+        - $ref: "#/components/parameters/IfMatch"
+        - $ref: "#/components/parameters/OptionalIdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/CompositionInput"}
+      responses:
+        "200":
+          description: Composition updated.
+          headers: {ETag: {$ref: "#/components/headers/ETag"}}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Composition"}
+        "400": {$ref: "#/components/responses/Problem"}
+        "412": {$ref: "#/components/responses/Problem"}
+        default: {$ref: "#/components/responses/Problem"}
+    delete:
+      tags: [compositions]
+      operationId: deleteComposition
+      description: >-
+        Deletes the composition. Refused with 409 while any screen's current assignment or any
+        profile screen references it. An optional If-Match "v<version>" must match (412).
+      security: [{operatorToken: []}]
+      x-required-scopes: [media_write]
+      parameters:
+        - $ref: "#/components/parameters/OptionalIfMatch"
+        - $ref: "#/components/parameters/OptionalIdempotencyKey"
+      responses:
+        "204": {description: Composition deleted.}
+        "404": {$ref: "#/components/responses/Problem"}
+        "409": {$ref: "#/components/responses/Problem"}
+        "412": {$ref: "#/components/responses/Problem"}
+        default: {$ref: "#/components/responses/Problem"}
   /screenshots:
     post:
       tags: [operator]
@@ -1261,6 +1541,65 @@ paths:
           headers:
             Content-Range: {schema: {type: string}}
         default: {$ref: "#/components/responses/Problem"}
+  /player/placements:
+    get:
+      tags: [player]
+      operationId: getPlayerPlacements
+      description: >-
+        The node's placement long poll, independent of the assignment poll and its ETag. Without
+        after the current snapshot returns at once; otherwise the response waits up to
+        waitSeconds for the revision to differ from after and may return the same snapshot when
+        the wait elapses. Expiry does not change the revision: nodes expire placements locally
+        at expiresAt using serverTime to correct clock skew. Media placement artifacts are
+        authorized on /player/artifacts/{digest}/content while the placement is unexpired and
+        bound to the node's current assignment.
+      security: [{nodeMTLS: []}]
+      parameters:
+        - $ref: "#/components/parameters/PlacementAfter"
+        - $ref: "#/components/parameters/PlacementWaitSeconds"
+      responses:
+        "200":
+          description: Full placement snapshot.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/PlacementSnapshot"}
+        default: {$ref: "#/components/responses/Problem"}
+  /remote/sessions/{sessionId}/controls:
+    get:
+      tags: [remote]
+      operationId: readPhoneControls
+      security: []
+      parameters:
+        - {name: sessionId, in: path, required: true, schema: {type: string}}
+        - {name: Authorization, in: header, required: true, schema: {type: string, pattern: "^Bearer .+$"}}
+        - {name: after, in: query, schema: {type: string, maxLength: 64}}
+        - {name: waitSeconds, in: query, schema: {type: integer, minimum: 0, maximum: 25}}
+      responses:
+        "200":
+          description: Current app controls. Null controls and an empty revision mean no active app controls.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ControlSnapshot"}
+        default: {$ref: "#/components/responses/Problem"}
+  /app/remote/controls:
+    post:
+      tags: [app]
+      operationId: setAppControls
+      security: [{appToken: []}]
+      requestBody:
+        required: true
+        description: At most 16 KiB. Use a new random revision per change, renew unchanged within 65 seconds, or send null controls with the current revision to clear.
+        content:
+          application/json:
+            schema:
+              allOf:
+                - {$ref: "#/components/schemas/ControlSnapshot"}
+                - properties:
+                    revision: {type: string, pattern: '^[a-zA-Z0-9_-]{16,64}$'}
+      responses:
+        "204": {description: Replaced or cleared controls for this assignment.}
+        "412": {description: A newer revision is active; the late clear was ignored.}
+        default: {$ref: "#/components/responses/Problem"}
   /remote/sessions/{sessionId}/events:
     parameters:
       - name: sessionId
@@ -1283,6 +1622,7 @@ paths:
             schema: {$ref: "#/components/schemas/RemoteEvent"}
       responses:
         "202": {description: Remote input accepted.}
+        "412": {description: Stale control revision. Read the latest controls before sending another action.}
         default: {$ref: "#/components/responses/Problem"}
   /player/remote-sessions:
     post:
@@ -1660,6 +2000,37 @@ paths:
               schema: {$ref: "#/components/schemas/BrowserCredential"}
         "401": {$ref: "#/components/responses/Problem"}
         default: {$ref: "#/components/responses/Problem"}
+  /browser-node/media-tokens:
+    post:
+      tags: [browser-node]
+      operationId: leaseBrowserNodeMediaToken
+      security: [{browserNodeToken: []}]
+      description: >-
+        Issue a page-scoped token for artifact GET/HEAD within the current assignment.
+        Present an active token from the same credential to extend its lease without
+        changing media URLs. An expired or unknown token is replaced. Leases follow
+        authenticated credential rotation but not expiry or revocation.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                token: {type: string}
+      responses:
+        "200":
+          description: Media-only access_token and remaining lease length.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token, expiresInSeconds]
+                properties:
+                  token: {type: string}
+                  expiresInSeconds: {type: integer, minimum: 1}
+        "401": {$ref: "#/components/responses/Problem"}
+        default: {$ref: "#/components/responses/Problem"}
   /browser-node/player/app-tokens:
     post:
       tags: [browser-node, app]
@@ -1680,26 +2051,332 @@ paths:
         "401": {$ref: "#/components/responses/Problem"}
         "403": {$ref: "#/components/responses/Problem"}
         default: {$ref: "#/components/responses/Problem"}
+  /browser-node/player/placements:
+    get:
+      tags: [browser-node]
+      operationId: getBrowserNodePlacements
+      description: Browser-node equivalent of GET /player/placements.
+      security: [{browserNodeToken: []}]
+      parameters:
+        - $ref: "#/components/parameters/PlacementAfter"
+        - $ref: "#/components/parameters/PlacementWaitSeconds"
+      responses:
+        "200":
+          description: Full placement snapshot.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/PlacementSnapshot"}
+        "401": {$ref: "#/components/responses/Problem"}
+        default: {$ref: "#/components/responses/Problem"}
+  /software:
+    get:
+      tags: [operator, software]
+      operationId: getSoftwareOverview
+      security: [{operatorToken: []}]
+      x-required-scopes: [node_read]
+      responses:
+        "200":
+          description: Control's version, the newest imported release, and feed status.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SoftwareOverview"}
+        default: {$ref: "#/components/responses/Problem"}
+  /software/releases:
+    get:
+      tags: [operator, software]
+      operationId: listSoftwareReleases
+      security: [{operatorToken: []}]
+      x-required-scopes: [node_read]
+      responses:
+        "200":
+          description: Imported releases, newest version first.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: {type: array, items: {$ref: "#/components/schemas/SoftwareRelease"}}
+        default: {$ref: "#/components/responses/Problem"}
+    post:
+      tags: [operator, software]
+      operationId: importSoftwareRelease
+      description: >-
+        Streams a release into control. The first multipart part must be the signed envelope
+        (form field `envelope` or a file named cuelight-release.json); every later file part is an
+        artifact identified by its file name. Artifacts are hashed while they are written, so
+        uploads of any size up to CUELIGHT_CONTROL_MAX_UPLOAD_BYTES are not buffered. Re-uploading
+        a release is idempotent and fills in artifacts that were missing. Files the manifest does
+        not list are ignored and reported. An untrusted signature is 422; artifact bytes that do
+        not match the manifest are 422 (other artifacts still import).
+      security: [{operatorToken: []}]
+      x-required-scopes: [node_write]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [envelope]
+              properties:
+                envelope: {type: string, format: binary}
+                artifacts: {type: array, items: {type: string, format: binary}}
+      responses:
+        "200":
+          description: The release was already imported; artifact outcomes.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SoftwareImportResult"}
+        "201":
+          description: Release imported.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SoftwareImportResult"}
+        default: {$ref: "#/components/responses/Problem"}
+  /software/releases/{version}:
+    get:
+      tags: [operator, software]
+      operationId: getSoftwareRelease
+      security: [{operatorToken: []}]
+      x-required-scopes: [node_read]
+      parameters: [{$ref: "#/components/parameters/SoftwareVersion"}]
+      responses:
+        "200":
+          description: One imported release.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SoftwareRelease"}
+        default: {$ref: "#/components/responses/Problem"}
+  /software/check:
+    post:
+      tags: [operator, software]
+      operationId: checkSoftwareFeed
+      description: Checks the update feed now and mirrors a new release. Feed failures are reported in lastError, not as an HTTP error.
+      security: [{operatorToken: []}]
+      x-required-scopes: [node_write]
+      responses:
+        "200":
+          description: Feed status after the check.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SoftwareFeedStatus"}
+        default: {$ref: "#/components/responses/Problem"}
+  /software/nodes:
+    get:
+      tags: [operator, software]
+      operationId: listNodeSoftware
+      security: [{operatorToken: []}]
+      x-required-scopes: [node_read]
+      responses:
+        "200":
+          description: Software status of every unrevoked node.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: {type: array, items: {$ref: "#/components/schemas/NodeSoftwareStatus"}}
+        default: {$ref: "#/components/responses/Problem"}
+  /software/nodes/{nodeId}:
+    get:
+      tags: [operator, software]
+      operationId: getNodeSoftware
+      security: [{operatorToken: []}]
+      x-required-scopes: [node_read]
+      parameters: [{$ref: "#/components/parameters/NodeId"}]
+      responses:
+        "200":
+          description: One node's software status.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/NodeSoftwareStatus"}
+        default: {$ref: "#/components/responses/Problem"}
+  /software/nodes/{nodeId}/target:
+    parameters: [{$ref: "#/components/parameters/NodeId"}]
+    put:
+      tags: [operator, software]
+      operationId: setNodeSoftwareTarget
+      description: >-
+        Asks the node to run an imported version. 409 when the version is below the node's running
+        version; 400 when the node has not reported a version, follows control (browser), does not
+        update (none), or the release has no artifact for its update method and platform.
+      security: [{operatorToken: []}]
+      x-required-scopes: [node_write]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [version]
+              properties:
+                version: {type: string}
+      responses:
+        "200":
+          description: Updated software status.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/NodeSoftwareStatus"}
+        default: {$ref: "#/components/responses/Problem"}
+    delete:
+      tags: [operator, software]
+      operationId: clearNodeSoftwareTarget
+      description: Cancels a pending update; the node stays on what it runs.
+      security: [{operatorToken: []}]
+      x-required-scopes: [node_write]
+      responses:
+        "200":
+          description: Updated software status.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/NodeSoftwareStatus"}
+        default: {$ref: "#/components/responses/Problem"}
+  /software/rollouts:
+    post:
+      tags: [operator, software]
+      operationId: rolloutSoftware
+      description: >-
+        Targets a version on the listed nodes, or (allEligible) on every node that can install it
+        and runs an older version. Nodes that cannot take it are skipped with a reason.
+      security: [{operatorToken: []}]
+      x-required-scopes: [node_write]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [version]
+              properties:
+                version: {type: string}
+                nodeIds: {type: array, items: {$ref: "#/components/schemas/Id"}}
+                allEligible: {type: boolean}
+      responses:
+        "200":
+          description: Targeted and skipped nodes.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SoftwareRolloutResult"}
+        default: {$ref: "#/components/responses/Problem"}
+  /player/software/releases/{version}:
+    get:
+      tags: [player, software]
+      operationId: getPlayerSoftwareRelease
+      security: [{nodeMTLS: []}]
+      parameters: [{$ref: "#/components/parameters/SoftwareVersion"}]
+      responses:
+        "200":
+          description: The signed release envelope exactly as imported; verify it before use.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SoftwareReleaseEnvelope"}
+        default: {$ref: "#/components/responses/Problem"}
+  /player/software/artifacts/{sha256}:
+    parameters:
+      - {name: sha256, in: path, required: true, schema: {type: string, pattern: "^[a-f0-9]{64}$"}}
+    head:
+      tags: [player, software]
+      operationId: headPlayerSoftwareArtifact
+      security: [{nodeMTLS: []}]
+      responses:
+        "200":
+          description: Artifact metadata.
+          headers:
+            Accept-Ranges: {schema: {type: string, const: bytes}}
+            Content-Length: {schema: {type: integer, format: int64, minimum: 0}}
+            ETag: {$ref: "#/components/headers/ETag"}
+        default: {$ref: "#/components/responses/Problem"}
+    get:
+      tags: [player, software]
+      operationId: getPlayerSoftwareArtifact
+      description: Bytes of an artifact of any imported release, by sha256. Range and If-Range are supported.
+      security: [{nodeMTLS: []}]
+      parameters:
+        - {name: Range, in: header, schema: {type: string}}
+        - {name: If-Range, in: header, schema: {type: string}}
+      responses:
+        "200":
+          description: Complete artifact.
+          headers:
+            Accept-Ranges: {schema: {type: string, const: bytes}}
+            ETag: {$ref: "#/components/headers/ETag"}
+          content:
+            application/octet-stream:
+              schema: {type: string, format: binary}
+        "206":
+          description: One satisfiable byte range.
+          headers:
+            Content-Range: {schema: {type: string}}
+            ETag: {$ref: "#/components/headers/ETag"}
+          content:
+            application/octet-stream:
+              schema: {type: string, format: binary}
+        "416": {description: Unsatisfiable byte range.}
+        default: {$ref: "#/components/responses/Problem"}
+  /updates/{version}/{name}:
+    servers:
+      - url: https://localhost:8443
+    parameters:
+      - $ref: "#/components/parameters/SoftwareVersion"
+      - {name: name, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [software]
+      operationId: downloadSoftwareArtifact
+      description: >-
+        Unauthenticated mirror of the artifacts of imported, verified releases (electron-updater
+        feeds, the Android shell's APK, and "Get the app" downloads). Range is supported.
+      security: []
+      responses:
+        "200":
+          description: Artifact bytes.
+          content:
+            application/octet-stream:
+              schema: {type: string, format: binary}
+        "206": {description: One satisfiable byte range.}
+        default: {$ref: "#/components/responses/Problem"}
 components:
   securitySchemes:
     operatorToken:
       type: http
       scheme: bearer
-      bearerFormat: CableToken
+      bearerFormat: CuelightToken
+      description: >-
+        Operator bearer token. When control is configured with
+        CUELIGHT_CONTROL_TRUSTED_NETWORKS, a request with no Authorization header
+        whose TCP peer address (never X-Forwarded-For) is inside a trusted network
+        authenticates as the built-in "Trusted network" actor with every operator
+        scope. Such requests are refused with 403 when Sec-Fetch-Site is present and
+        not same-origin/none, or when Origin is present and differs from control's
+        public origin. A present Authorization header is always evaluated as a token
+        and is never upgraded by network trust.
     nodeMTLS:
       type: mutualTLS
     browserNodeToken:
       type: http
       scheme: bearer
-      bearerFormat: CableBrowserNodeToken
+      bearerFormat: CuelightBrowserNodeToken
     appToken:
       type: http
       scheme: bearer
-      bearerFormat: CableAppToken
+      bearerFormat: CuelightAppToken
     browserClaimToken:
       type: http
       scheme: bearer
-      bearerFormat: CableBrowserClaimPollToken
+      bearerFormat: CuelightBrowserClaimPollToken
+    placementToken:
+      type: http
+      scheme: bearer
+      bearerFormat: CuelightToken
+      description: >-
+        Placement token from POST /nodes/{nodeId}/placement-tokens: an admin-token credential
+        whose only scope is placement_write, restricted by its grant to one screen, its zoneIds,
+        allowedKinds, maxTtlSeconds, and expiresAt. It is accepted only by GET (filtered to its
+        zones), POST, and DELETE-by-ID placement operations on its own screen and refused (403)
+        everywhere else; an expired token is refused with 401. Revoke it with DELETE
+        /nodes/{nodeId}/placement-tokens/{tokenId} or POST /admin-tokens/{tokenId}/revoke.
   parameters:
     IdempotencyKey:
       name: Idempotency-Key
@@ -1723,6 +2400,28 @@ components:
       description: App token for media elements that cannot send an Authorization header.
       schema: {type: string}
     ProfileId: {name: profileId, in: path, required: true, schema: {$ref: "#/components/schemas/Id"}}
+    CompositionId: {name: compositionId, in: path, required: true, schema: {$ref: "#/components/schemas/Id"}}
+    ZoneId: {name: zoneId, in: path, required: true, schema: {type: string, pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"}}
+    PlacementId: {name: placementId, in: path, required: true, schema: {$ref: "#/components/schemas/Id"}}
+    OptionalIfMatch:
+      name: If-Match
+      in: header
+      required: false
+      schema: {type: string}
+    OptionalIdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      schema: {type: string, minLength: 16, maxLength: 200}
+    PlacementAfter:
+      name: after
+      in: query
+      description: The revision of the snapshot the node holds; omitted returns the current snapshot at once.
+      schema: {type: string, pattern: "^[0-9]+$"}
+    PlacementWaitSeconds:
+      name: waitSeconds
+      in: query
+      schema: {type: integer, minimum: 0, maximum: 30, default: 0}
     PageCursor:
       name: cursor
       in: query
@@ -1744,6 +2443,7 @@ components:
       name: search
       in: query
       schema: {type: string, maxLength: 200}
+    SoftwareVersion: {name: version, in: path, required: true, schema: {type: string, pattern: "^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$"}}
     Digest:
       name: digest
       in: path
@@ -1795,12 +2495,13 @@ components:
     ProfileScreen:
       type: object
       additionalProperties: false
-      description: One node's saved assignment. Exactly one of mediaId and playlistId is set.
+      description: One node's saved assignment. Exactly one of mediaId, playlistId, and compositionId is set.
       required: [nodeId, remoteInput, showQr]
       properties:
         nodeId: {$ref: "#/components/schemas/Id"}
         mediaId: {$ref: "#/components/schemas/Id"}
         playlistId: {$ref: "#/components/schemas/Id"}
+        compositionId: {$ref: "#/components/schemas/Id"}
         deliveryMode: {type: string, enum: [stream, cache_then_play], description: Omitted uses the server default for the media.}
         remoteInput: {type: boolean}
         showQr: {type: boolean}
@@ -1888,10 +2589,17 @@ components:
         correlationId: {type: string}
     OperatorMe:
       type: object
-      required: [id, scopes, capabilities]
+      required: [id, authMethod, scopes, capabilities]
       properties:
         id: {type: string}
-        tokenId: {type: string}
+        tokenId: {type: string, description: Present for token authentication.}
+        authMethod:
+          type: string
+          enum: [token, network]
+          description: token for a bearer token; network for a token-less request from a trusted network.
+        peerAddress:
+          type: string
+          description: The trusted TCP peer address; present only when authMethod is network.
         scopes: {type: array, items: {type: string}}
         capabilities: {type: object, additionalProperties: {type: boolean}}
     PageInfo:
@@ -1961,6 +2669,190 @@ components:
       properties:
         items: {type: array, items: {$ref: "#/components/schemas/Playlist"}}
         page: {$ref: "#/components/schemas/PageInfo"}
+    CompositionContentKind:
+      type: string
+      enum: [text, web, media]
+    CompositionContent:
+      type: object
+      additionalProperties: false
+      description: >-
+        Content of a layer default or a zone placement. text is plain text (never HTML), shown
+        white on a translucent dark background unless color/background are set; web is an
+        explicit http(s) URL without userinfo; media names a file media item by mediaId
+        (image/jpeg, image/png, image/webp or video/mp4). Authored content carries mediaId only;
+        published releases and placement snapshots add the resolved original artifactDigest and
+        mediaType, fetched through the player artifact API. Media is muted unless muted is false.
+      required: [kind]
+      properties:
+        kind: {$ref: "#/components/schemas/CompositionContentKind"}
+        text: {type: string, minLength: 1, maxLength: 2000, description: "Required for text; 1-2000 characters, no control characters except newline and tab."}
+        url: {type: string, format: uri, maxLength: 2048, description: Required for web.}
+        mediaId: {description: Required for media., $ref: "#/components/schemas/Id"}
+        artifactDigest: {type: string, pattern: "^[a-f0-9]{64}$", description: Resolved by the server; ignored on input.}
+        mediaType: {type: string, enum: [image/jpeg, image/png, image/webp, video/mp4], description: Resolved by the server; ignored on input.}
+        fit: {type: string, enum: [fit, fill]}
+        color: {type: string, maxLength: 64, description: "#rgb, #rgba, #rrggbb, #rrggbbaa, rgb(r,g,b), rgba(r,g,b,a) or transparent."}
+        background: {type: string, maxLength: 64, description: Same syntax as color.}
+        fontSize: {type: number, minimum: 8, maximum: 512, description: Logical pixels; omitted uses the renderer default.}
+        muted: {type: boolean, description: Omitted means muted; explicitly false enables sound.}
+    CompositionLayer:
+      type: object
+      additionalProperties: false
+      description: >-
+        One zone of the logical canvas, in logical pixels relative to the canvas, wholly inside
+        it. A layer without content is transparent. allowPlacements requires at least one
+        allowedKinds entry and a positive maxTtlSeconds.
+      required: [id, name, x, y, width, height, zIndex, allowPlacements, allowedKinds, maxTtlSeconds]
+      properties:
+        id: {type: string, pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$", description: "Stable zone ID, unique within the composition."}
+        name: {type: string, minLength: 1, maxLength: 120}
+        x: {type: number, minimum: 0}
+        y: {type: number, minimum: 0}
+        width: {type: number, minimum: 0, description: Greater than 0; x + width must not exceed the canvas width.}
+        height: {type: number, minimum: 0, description: Greater than 0; y + height must not exceed the canvas height.}
+        zIndex: {type: integer, minimum: -10000, maximum: 10000}
+        content: {$ref: "#/components/schemas/CompositionContent"}
+        allowPlacements: {type: boolean}
+        allowedKinds:
+          type: array
+          uniqueItems: true
+          items: {$ref: "#/components/schemas/CompositionContentKind"}
+        maxTtlSeconds: {type: integer, minimum: 0, maximum: 604800}
+    CompositionInput:
+      type: object
+      additionalProperties: false
+      required: [name, width, height, layers]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 200}
+        description: {type: string, maxLength: 2000}
+        width: {type: integer, minimum: 1, maximum: 7680}
+        height: {type: integer, minimum: 1, maximum: 7680}
+        layers:
+          type: array
+          minItems: 1
+          maxItems: 16
+          items: {$ref: "#/components/schemas/CompositionLayer"}
+    Composition:
+      type: object
+      additionalProperties: false
+      description: A stored composition in authored form (media layers carry mediaId only).
+      required: [id, name, description, width, height, layers, version, createdBy, updatedBy, createdAt, updatedAt]
+      properties:
+        id: {$ref: "#/components/schemas/Id"}
+        name: {type: string}
+        description: {type: string}
+        width: {type: integer, minimum: 1, maximum: 7680}
+        height: {type: integer, minimum: 1, maximum: 7680}
+        layers: {type: array, items: {$ref: "#/components/schemas/CompositionLayer"}}
+        version: {type: integer, format: int64, minimum: 1}
+        createdBy: {$ref: "#/components/schemas/Id"}
+        updatedBy: {$ref: "#/components/schemas/Id"}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+    CompositionPage:
+      type: object
+      additionalProperties: false
+      required: [items, page]
+      properties:
+        items: {type: array, items: {$ref: "#/components/schemas/Composition"}}
+        page: {$ref: "#/components/schemas/PageInfo"}
+    PlacementInput:
+      type: object
+      additionalProperties: false
+      required: [content, ttlSeconds]
+      properties:
+        content: {$ref: "#/components/schemas/CompositionContent"}
+        ttlSeconds:
+          type: integer
+          minimum: 1
+          maximum: 604800
+          description: At most the zone's maxTtlSeconds and, for placement tokens, the token's maxTtlSeconds.
+    Placement:
+      type: object
+      additionalProperties: false
+      description: >-
+        A temporary zone replacement bound to the assignment current when it was accepted.
+        expiresAt is absolute (server-computed from ttlSeconds, and never after the posting
+        token's expiry); nodes expire it locally even while offline.
+      required: [id, nodeId, assignmentId, zoneId, content, createdBy, createdAt, expiresAt]
+      properties:
+        id: {$ref: "#/components/schemas/Id"}
+        nodeId: {$ref: "#/components/schemas/Id"}
+        assignmentId: {$ref: "#/components/schemas/Id"}
+        zoneId: {type: string}
+        content: {$ref: "#/components/schemas/CompositionContent"}
+        createdBy: {$ref: "#/components/schemas/Id"}
+        createdAt: {type: string, format: date-time}
+        expiresAt: {type: string, format: date-time}
+    PlacementSnapshot:
+      type: object
+      additionalProperties: false
+      description: >-
+        Every unexpired placement bound to the screen's current assignment (at most one per
+        zone). revision is a node-local decimal counter advanced by every placement change and
+        every assignment change; it is independent of assignment generations. serverTime lets
+        clients correct clock skew. assignmentId is empty and placements empty when the screen
+        has no assignment.
+      required: [revision, assignmentId, serverTime, placements]
+      properties:
+        revision: {type: string, pattern: "^[0-9]+$"}
+        assignmentId: {type: string}
+        serverTime: {type: string, format: date-time}
+        placements: {type: array, items: {$ref: "#/components/schemas/Placement"}}
+    PlacementTokenInput:
+      type: object
+      additionalProperties: false
+      required: [name, zoneIds, allowedKinds, maxTtlSeconds, expiresInSeconds]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 200}
+        zoneIds:
+          type: array
+          minItems: 1
+          maxItems: 16
+          uniqueItems: true
+          items: {type: string, pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"}
+        allowedKinds:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items: {$ref: "#/components/schemas/CompositionContentKind"}
+        maxTtlSeconds: {type: integer, minimum: 1, maximum: 604800}
+        expiresInSeconds: {type: integer, minimum: 60, maximum: 7776000}
+    PlacementToken:
+      type: object
+      additionalProperties: false
+      description: A new placement token. token is shown only in this response and is never stored.
+      required: [token, id, expiresAt, nodeId, zoneIds, allowedKinds, maxTtlSeconds]
+      properties:
+        token: {type: string}
+        id: {$ref: "#/components/schemas/Id"}
+        expiresAt: {type: string, format: date-time}
+        nodeId: {$ref: "#/components/schemas/Id"}
+        zoneIds: {type: array, items: {type: string}}
+        allowedKinds: {type: array, items: {$ref: "#/components/schemas/CompositionContentKind"}}
+        maxTtlSeconds: {type: integer, minimum: 1}
+    PlacementTokenInfo:
+      type: object
+      additionalProperties: false
+      required: [id, name, nodeId, zoneIds, allowedKinds, maxTtlSeconds, expiresAt, createdAt, createdBy, revoked]
+      properties:
+        id: {$ref: "#/components/schemas/Id"}
+        name: {type: string}
+        nodeId: {$ref: "#/components/schemas/Id"}
+        zoneIds: {type: array, items: {type: string}}
+        allowedKinds: {type: array, items: {$ref: "#/components/schemas/CompositionContentKind"}}
+        maxTtlSeconds: {type: integer, minimum: 1}
+        expiresAt: {type: string, format: date-time}
+        createdAt: {type: string, format: date-time}
+        createdBy: {$ref: "#/components/schemas/Id"}
+        revoked: {type: boolean}
+        revokedAt: {type: string, format: date-time}
+    PlacementTokenList:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: "#/components/schemas/PlacementTokenInfo"}}
     AppTokenRequest:
       type: object
       additionalProperties: false
@@ -2054,6 +2946,15 @@ components:
         id: {$ref: "#/components/schemas/Id"}
         secret: {type: string, writeOnly: true}
         expiresAt: {type: string, format: date-time}
+        joinUrl:
+          type: string
+          description: >-
+            Desktop join link `cuelight://join?v=1&url=…&token=…[&ca=sha256:…]&name=…`.
+            Present for enrollment tokens when CUELIGHT_CONTROL_PUBLIC_URL is configured.
+        caSha256:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+          description: SHA-256 (hex) of the self-signed root DER anchoring control's TLS chain; omitted for publicly trusted chains.
     RemoteLink:
       type: object
       required: [sessionId, remoteUrl, expiresAt]
@@ -2061,6 +2962,33 @@ components:
         sessionId: {type: string}
         remoteUrl: {type: string, format: uri}
         expiresAt: {type: string, format: date-time}
+    ScreenUIScale:
+      type: string
+      enum: [auto, compact, normal, large, extra-large]
+    ScreenPreferences:
+      type: object
+      required: [galleryMode, uiScale]
+      properties:
+        galleryMode: {type: boolean}
+        uiScale: {$ref: "#/components/schemas/ScreenUIScale"}
+    DisplayMetrics:
+      type: object
+      required: [viewportWidth, viewportHeight, devicePixelRatio, deviceClass]
+      properties:
+        viewportWidth: {type: integer, minimum: 1, description: Logical viewport width in CSS pixels.}
+        viewportHeight: {type: integer, minimum: 1, description: Logical viewport height in CSS pixels.}
+        devicePixelRatio: {type: number, exclusiveMinimum: 0, maximum: 20}
+        outputWidth: {type: integer, minimum: 1, description: Physical output width in pixels when known.}
+        outputHeight: {type: integer, minimum: 1, description: Physical output height in pixels when known.}
+        deviceClass: {type: string, enum: [browser, electron, android, native]}
+    DisplayMetadata:
+      type: object
+      description: Signed now-playing attribution. Requires the gallery-v1 player feature.
+      properties:
+        title: {type: string}
+        artist: {type: string}
+        credit: {type: string}
+        source: {type: string}
     Node:
       type: object
       required: [id, name, credentialState]
@@ -2071,6 +2999,7 @@ components:
         nodeClass: {type: string, enum: [native, browser]}
         desiredGeneration: {type: integer, format: int64, minimum: 0}
         observedGeneration: {type: integer, format: int64, minimum: 0}
+        screenPreferences: {$ref: "#/components/schemas/ScreenPreferences"}
     BrowserNode:
       type: object
       required: [id, name, nodeClass, credentialState, createdAt]
@@ -2165,6 +3094,8 @@ components:
         title: {type: string, minLength: 1, maxLength: 255}
         description: {type: string, maxLength: 4096}
         artist: {type: string, maxLength: 255}
+        credit: {type: string, maxLength: 255}
+        source: {type: string, maxLength: 1024}
         tags: {type: array, maxItems: 64, uniqueItems: true, items: {type: string, minLength: 1, maxLength: 128}}
         artworkAssetId: {$ref: "#/components/schemas/Id"}
         playback: {$ref: "#/components/schemas/MediaPlayback"}
@@ -2177,6 +3108,8 @@ components:
         title: {type: string, minLength: 1, maxLength: 255}
         description: {type: string, maxLength: 4096}
         artist: {type: string, maxLength: 255}
+        credit: {type: string, maxLength: 255}
+        source: {type: string, maxLength: 1024}
         tags: {type: array, maxItems: 64, uniqueItems: true, items: {type: string, minLength: 1, maxLength: 128}}
         artworkAssetId: {$ref: "#/components/schemas/Id"}
         playback: {$ref: "#/components/schemas/MediaPlayback"}
@@ -2197,6 +3130,8 @@ components:
         title: {type: string}
         description: {type: string}
         artist: {type: string}
+        credit: {type: string}
+        source: {type: string}
         tags: {type: array, items: {type: string}}
         artworkAssetId: {$ref: "#/components/schemas/Id"}
         playback: {description: File media only., $ref: "#/components/schemas/MediaPlayback"}
@@ -2262,6 +3197,7 @@ components:
         volume: {type: integer, minimum: 0, maximum: 100}
         imageDurationSeconds: {type: integer, minimum: 1, maximum: 86400}
         orientation: {type: integer, enum: [0, 90, 180, 270]}
+        display: {$ref: "#/components/schemas/DisplayMetadata"}
         allowedDeliveryModes:
           type: array
           minItems: 1
@@ -2302,6 +3238,7 @@ components:
         volume: {type: integer, minimum: 0, maximum: 100}
         imageDurationSeconds: {type: integer, minimum: 1, maximum: 86400}
         orientation: {type: integer, enum: [0, 90, 180, 270]}
+        display: {$ref: "#/components/schemas/DisplayMetadata"}
     MediaSchedulePresentation:
       type: object
       additionalProperties: false
@@ -2330,14 +3267,34 @@ components:
         url: {type: string, format: uri, description: Absolute http or https URL without userinfo.}
         appAccess: {type: boolean, description: "The page is a Cuelight app: the node mints an app token for mediaId and passes it in the URL fragment (see the app tag)."}
         mediaId: {description: Web media item the release presents; set when appAccess is true., $ref: "#/components/schemas/Id"}
+    CompositionPresentation:
+      type: object
+      additionalProperties: false
+      description: >-
+        Signed composition: the assigned composition's canvas and layers with media layer
+        defaults resolved to original artifacts (artifactDigest and mediaType). Placement
+        policies (allowPlacements, allowedKinds, maxTtlSeconds) are enforced against these
+        assigned layers, not the composition's later edits. Releases require the composition
+        feature and list exactly the layer-default media artifacts.
+      required: [id, width, height, layers]
+      properties:
+        id: {$ref: "#/components/schemas/Id"}
+        width: {type: integer, minimum: 1, maximum: 7680}
+        height: {type: integer, minimum: 1, maximum: 7680}
+        layers:
+          type: array
+          minItems: 1
+          maxItems: 16
+          items: {$ref: "#/components/schemas/CompositionLayer"}
     ReleasePresentation:
       type: object
       required: [kind]
       properties:
-        kind: {type: string, enum: [media, media-schedule, web]}
+        kind: {type: string, enum: [media, media-schedule, web, composition]}
         media: {$ref: "#/components/schemas/MediaPresentation"}
         mediaSchedule: {$ref: "#/components/schemas/MediaSchedulePresentation"}
         web: {$ref: "#/components/schemas/WebPresentation"}
+        composition: {$ref: "#/components/schemas/CompositionPresentation"}
       discriminator: {propertyName: kind}
       oneOf:
         - type: object
@@ -2355,6 +3312,11 @@ components:
           properties:
             kind: {type: string, const: web}
             web: {$ref: "#/components/schemas/WebPresentation"}
+        - type: object
+          required: [kind, composition]
+          properties:
+            kind: {type: string, const: composition}
+            composition: {$ref: "#/components/schemas/CompositionPresentation"}
     PublishReleaseInput:
       type: object
       required: [playback]
@@ -2371,7 +3333,7 @@ components:
         minimumProtocolVersion: {type: string}
         presentation: {$ref: "#/components/schemas/ReleasePresentation"}
         playback: {$ref: "#/components/schemas/PlaybackPayload"}
-        artifacts: {type: array, minItems: 1, items: {$ref: "#/components/schemas/Artifact"}}
+        artifacts: {type: array, items: {$ref: "#/components/schemas/Artifact"}, description: "Media, media-schedule, and composition releases list exactly their artifact closure; web releases and text/web-only compositions list none."}
         requiredFeatures: {type: array, items: {type: string}, uniqueItems: true}
     ReleaseEnvelope:
       type: object
@@ -2385,16 +3347,34 @@ components:
     AssignmentInput:
       type: object
       additionalProperties: false
-      description: Targets exactly one of mediaId or playlistId. The server publishes or reuses the signed release that presents it (file media → media, web media → web, playlists → media-schedule).
+      description: >-
+        Targets exactly one of mediaId, playlistId, or compositionId. The server publishes or
+        reuses the signed release that presents it (file media → media, web media → web,
+        playlists → media-schedule, compositions → composition). Composition releases are
+        refused with 409 for a screen whose last capability report omits the composition
+        feature. A new assignment ends every zone placement on the screen.
       required: [expectedGeneration]
       properties:
         mediaId: {$ref: "#/components/schemas/Id"}
         playlistId: {$ref: "#/components/schemas/Id"}
+        compositionId: {$ref: "#/components/schemas/Id"}
         deliveryMode: {type: string, enum: [stream, cache_then_play], description: "Defaults to cache_then_play when the release allows it, otherwise stream."}
         expectedGeneration: {type: integer, format: int64, minimum: 0}
-        remoteInput: {type: boolean, default: false}
-        showQr: {type: boolean, default: false}
+        remoteInput:
+          type: boolean
+          description: >-
+            Omitted keeps the node's current assignment value (false when it has none), so a
+            screen's phone remote survives reassignment. false also turns off an inherited showQr.
+        showQr:
+          type: boolean
+          description: >-
+            Omitted keeps the node's current assignment value (false when it has none). Requires
+            remoteInput to be true after inheritance.
     Assignment:
+      description: >-
+        A node with a software target but no content assignment receives an Assignment whose id,
+        releaseId, releaseDigest, presentationKind, and deliveryMode are empty strings; only
+        nodeId and software are meaningful and the node keeps presenting nothing.
       type: object
       required: [id, nodeId, releaseId, releaseDigest, deliveryMode, expectedGeneration, desiredGeneration, remoteInput, showQr]
       properties:
@@ -2402,6 +3382,7 @@ components:
         nodeId: {$ref: "#/components/schemas/Id"}
         mediaId: {$ref: "#/components/schemas/Id"}
         playlistId: {$ref: "#/components/schemas/Id"}
+        compositionId: {$ref: "#/components/schemas/Id"}
         releaseId: {description: Read-only audit of the release the server published or reused., $ref: "#/components/schemas/Id"}
         releaseDigest: {type: string, pattern: "^[a-f0-9]{64}$"}
         deliveryMode: {type: string, enum: [stream, cache_then_play]}
@@ -2409,14 +3390,84 @@ components:
         desiredGeneration: {type: integer, format: int64, minimum: 1}
         remoteInput: {type: boolean}
         showQr: {type: boolean}
-        presentationKind: {type: string, enum: [media, media-schedule, web]}
+        presentationKind: {type: string, enum: [media, media-schedule, web, composition]}
+        software: {$ref: "#/components/schemas/SoftwareTarget"}
+        screenPreferences: {$ref: "#/components/schemas/ScreenPreferences"}
+    SoftwareTarget:
+      type: object
+      description: >-
+        The version control wants the node to run; absent means stay put. Nodes never install a
+        version at or below the one they run. URLs are absolute when CUELIGHT_CONTROL_PUBLIC_URL is
+        set and origin-relative otherwise.
+      required: [version, manifestUrl, artifactsBaseUrl]
+      properties:
+        version: {type: string}
+        manifestUrl: {type: string, description: "GET (mTLS): the signed release envelope."}
+        artifactsBaseUrl: {type: string, description: "Append an artifact's sha256 to download it (mTLS, Range)."}
+        apkUrl: {type: string, description: "Browser nodes in the Android shell (updateMethod android): public APK URL."}
+        apkSha256: {type: string, pattern: "^[a-f0-9]{64}$"}
+    ControlSnapshot:
+      type: object
+      required: [revision, controls]
+      additionalProperties: false
+      properties:
+        revision: {type: string, maxLength: 64}
+        controls:
+          oneOf:
+            - {type: 'null'}
+            - {$ref: '#/components/schemas/ControlSet'}
+    ControlSet:
+      type: object
+      additionalProperties: false
+      required: [version, title, widgets]
+      properties:
+        version: {type: integer, enum: [1]}
+        title: {type: string, minLength: 1, maxLength: 64}
+        status: {type: string, maxLength: 240}
+        widgets:
+          type: array
+          minItems: 1
+          maxItems: 16
+          items: {$ref: '#/components/schemas/ControlWidget'}
+    ControlOption:
+      type: object
+      additionalProperties: false
+      required: [id, label]
+      properties:
+        id: {type: string, pattern: '^[a-zA-Z0-9_-]{1,48}$'}
+        label: {type: string, minLength: 1, maxLength: 80}
+    ControlWidget:
+      type: object
+      additionalProperties: false
+      required: [id, type, label]
+      description: >-
+        IDs are unique within a set or options list. Buttons send true. Choice and select require options and send an option ID.
+        Select, toggle, range and text require a current value. Range requires min < max and step (at most one million steps).
+        Text requires maxLength. Only fields for the selected widget type are accepted.
+      properties:
+        id: {type: string, pattern: '^[a-zA-Z0-9_-]{1,48}$'}
+        label: {type: string, minLength: 1, maxLength: 80}
+        type: {type: string, enum: [button, choice, select, toggle, range, text]}
+        options:
+          type: array
+          minItems: 1
+          maxItems: 16
+          items: {$ref: '#/components/schemas/ControlOption'}
+        min: {type: number, minimum: -1000000, maximum: 1000000}
+        max: {type: number, minimum: -1000000, maximum: 1000000}
+        step: {type: number, minimum: 0.000001}
+        maxLength: {type: integer, minimum: 1, maximum: 256}
+        value: {type: [boolean, number, string]}
     RemoteEvent:
       type: object
       additionalProperties: false
       required: [sequence, type]
       properties:
         sequence: {type: integer, format: int64, minimum: 1}
-        type: {type: string, enum: [key, text, pointer, wheel]}
+        type: {type: string, enum: [key, text, pointer, wheel, control]}
+        revision: {type: string, pattern: '^[a-zA-Z0-9_-]{16,64}$'}
+        controlId: {type: string, pattern: '^[a-zA-Z0-9_-]{1,48}$'}
+        value: {type: [boolean, number, string]}
         key: {type: string, enum: [ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Enter, Escape, Backspace, Tab, VolumeUp, VolumeDown, Mute, ChannelUp, ChannelDown, Guide, Info, Delete, Home, End, PageUp, PageDown, Space, BrowserBack, BrowserForward, BrowserReload]}
         text: {type: string, minLength: 1, maxLength: 4096}
         x: {type: number, minimum: 0, maximum: 1}
@@ -2481,13 +3532,120 @@ components:
         freeBytes: {type: integer, format: int64, minimum: 0}
         outputReady: {type: boolean}
         clockReliable: {type: boolean}
+        softwareVersion: {type: string, description: Semantic version of the software the node runs.}
+        channel: {type: string, enum: [stable, beta]}
+        updateMethod: {type: string, enum: [desktop, appliance, browser, android, none]}
+        outputStandby: {type: boolean, description: "Connected, but the node's shared local display currently shows another Cuelight network."}
+    SoftwareOverview:
+      type: object
+      required: [control, feed]
+      properties:
+        control:
+          type: object
+          required: [version, updateAvailable]
+          properties:
+            version: {type: string}
+            latestAvailable: {type: string, description: Newest imported stable release.}
+            updateAvailable: {type: boolean}
+        feed: {$ref: "#/components/schemas/SoftwareFeedStatus"}
+        latest: {$ref: "#/components/schemas/SoftwareRelease"}
+    SoftwareFeedStatus:
+      type: object
+      required: [enabled, url, intervalSeconds]
+      properties:
+        enabled: {type: boolean}
+        url: {type: string}
+        intervalSeconds: {type: integer, format: int64}
+        lastCheckedAt: {type: string, format: date-time}
+        lastSuccessAt: {type: string, format: date-time}
+        lastError: {type: string}
+        lastVersion: {type: string}
+    SoftwareArtifact:
+      type: object
+      required: [component, os, arch, format, name, size, sha256, available, downloadUrl]
+      properties:
+        component: {type: string, enum: [control, player, cli, minimal-node, desktop, android]}
+        os: {type: string}
+        arch: {type: string}
+        format: {type: string}
+        name: {type: string}
+        size: {type: integer, format: int64, minimum: 1}
+        sha256: {type: string, pattern: "^[a-f0-9]{64}$"}
+        available: {type: boolean, description: The bytes are mirrored in control.}
+        downloadUrl: {type: string, description: "Origin-relative public mirror path, /updates/{version}/{name}."}
+    SoftwareRelease:
+      type: object
+      required: [version, channel, publishedAt, importedAt, source, keyId, minimumProtocolVersion, artifacts]
+      properties:
+        version: {type: string}
+        channel: {type: string, enum: [stable, beta]}
+        publishedAt: {type: string, format: date-time}
+        importedAt: {type: string, format: date-time}
+        source: {type: string, enum: [feed, cli, upload]}
+        keyId: {type: string}
+        minimumProtocolVersion: {type: string}
+        artifacts: {type: array, items: {$ref: "#/components/schemas/SoftwareArtifact"}}
+    SoftwareReleaseEnvelope:
+      type: object
+      required: [manifest, keyId, signature]
+      properties:
+        manifest: {type: string, contentEncoding: base64, description: Exact signed manifest JSON bytes.}
+        keyId: {type: string}
+        signature: {type: string, contentEncoding: base64, description: "Ed25519 over \"cuelight-release-manifest-v1\\n\" + manifest."}
+    SoftwareImportResult:
+      type: object
+      required: [version, created, artifacts]
+      properties:
+        version: {type: string}
+        created: {type: boolean}
+        artifacts:
+          type: array
+          items:
+            type: object
+            required: [name, state]
+            properties:
+              name: {type: string}
+              state: {type: string, enum: [imported, present, missing, rejected]}
+              error: {type: string}
+        ignored: {type: array, items: {type: string}}
+    NodeSoftwareStatus:
+      type: object
+      required: [nodeId, nodeName, status, outputStandby]
+      properties:
+        nodeId: {$ref: "#/components/schemas/Id"}
+        nodeName: {type: string}
+        running: {type: string}
+        target: {type: string}
+        targetRequestedAt: {type: string, format: date-time}
+        latestAvailable: {type: string, description: Newest imported release this node can install (control's version for browser nodes).}
+        status: {type: string, enum: [current, outdated, updating, failed, unknown, unsupported]}
+        detail: {type: string}
+        updateMethod: {type: string}
+        channel: {type: string}
+        outputStandby: {type: boolean}
+        platform: {type: string}
+        architecture: {type: string}
+    SoftwareRolloutResult:
+      type: object
+      required: [version, updated, skipped]
+      properties:
+        version: {type: string}
+        updated: {type: array, items: {$ref: "#/components/schemas/NodeSoftwareStatus"}}
+        skipped:
+          type: array
+          items:
+            type: object
+            required: [nodeId, reason]
+            properties:
+              nodeId: {type: string}
+              reason: {type: string}
     CurrentContent:
       type: object
       additionalProperties: false
       required: [releaseDigest, presentationKind, state, transitionedAt]
       properties:
         releaseDigest: {type: string, pattern: "^[a-f0-9]{64}$"}
-        presentationKind: {type: string, enum: [media, media-schedule, web]}
+        presentationKind: {type: string, enum: [media, media-schedule, web, composition]}
         state: {type: string, enum: [playing, paused, off_air, stale]}
         itemId: {$ref: "#/components/schemas/Id"}
         mediaId: {$ref: "#/components/schemas/Id"}
@@ -2505,12 +3663,13 @@ components:
         sequence: {type: integer, format: int64, minimum: 1}
         desiredGenerationSeen: {type: integer, format: int64, minimum: 0}
         observedGeneration: {type: integer, format: int64, minimum: 0}
-        presentationKind: {type: [string, "null"], enum: [media, media-schedule, web, null]}
+        presentationKind: {type: [string, "null"], enum: [media, media-schedule, web, composition, null]}
         renderingReleaseDigest: {type: [string, "null"], pattern: "^[a-f0-9]{64}$"}
         candidateReleaseDigest: {type: [string, "null"], pattern: "^[a-f0-9]{64}$"}
         healthyReleaseDigest: {type: [string, "null"], pattern: "^[a-f0-9]{64}$"}
         lastKnownGoodReleaseDigest: {type: [string, "null"], pattern: "^[a-f0-9]{64}$"}
         currentContent: {$ref: "#/components/schemas/CurrentContent"}
+        display: {$ref: "#/components/schemas/DisplayMetrics"}
         reportedAt: {type: string, format: date-time}
         conditions: {type: array, items: {$ref: "#/components/schemas/Condition"}}
     Condition:

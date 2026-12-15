@@ -64,7 +64,8 @@ export function useRemoteInput(app: CuelightApp | undefined, onEvent: (event: Re
   }, [app]);
 }
 
-const keyboardKeys: Record<string, string> = {
+type RemoteKey = NonNullable<RemoteEvent["key"]>;
+const keyboardKeys: Partial<Record<string, RemoteKey>> = {
   ArrowUp: "ArrowUp",
   ArrowDown: "ArrowDown",
   ArrowLeft: "ArrowLeft",
@@ -95,7 +96,7 @@ export function useKeyboardRemote(onEvent: (event: RemoteEvent) => void) {
     let digits = "";
     let timer: number | undefined;
     let sequence = 0;
-    const emit = (key: string) => handler.current({ sequence: --sequence, type: "key", key });
+    const emit = (key: RemoteKey) => handler.current({ sequence: --sequence, type: "key", key });
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.altKey || event.ctrlKey || event.metaKey) return;
       if (/^[0-9]$/.test(event.key)) {
