@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "id": "desert-radio",
+  "name": "Desert Radio",
+  "layout": "horizon",
+  "tokens": {
+    "bg": "#231526",
+    "panel": "#35213D",
+    "ink": "#FFF4D8",
+    "muted": "#E5C5DF",
+    "focus": "#FFF394",
+    "onFocus": "#231526",
+    "accent": "#FFBFD4"
+  },
+  "readability": { "minTextVh": 2.5, "rows": 4 }
+}
