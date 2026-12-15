@@ -13,6 +13,7 @@ import {
   parseProgramInput,
   versionFromIfMatch,
   type AudioBed,
+  type BlockInput,
   type BumperPool,
   type Deployment,
 } from "./domain.ts";
@@ -50,21 +51,40 @@ export function createApp({ store, cuelight, catalog, publicUrl, distDir }: AppO
   const ifMatch = (c: Context) => versionFromIfMatch(c.req.header("If-Match"));
 
   async function validateBed(bed: AudioBed | null | undefined) {
-    for (const id of new Set(bed?.tracks.map((track) => track.mediaId))) {
-      const media = await catalog.media(id);
+    for (const track of bed?.tracks ?? []) {
+      const media = await catalog.media(track.mediaId);
       if (media?.kind !== "file" || !media.artifact?.mediaType.toLowerCase().startsWith("audio/") || (media.artifact.state && media.artifact.state !== "ready")) {
-        throw new ValidationError("audioBed", `Choose a playable audio file: ${id}`);
+        throw new ValidationError("audioBed", `Choose a playable audio file: ${track.mediaId}`);
       }
+      requireDuration(track.durationSeconds ?? media.durationSeconds);
     }
   }
 
+  function requireDuration(seconds: number | null | undefined) {
+    if (seconds == null) throw new ValidationError("durationSeconds", "is required when media has no catalog duration");
+  }
+
   async function validatePools(pools: BumperPool[] | undefined) {
-    const ids = new Set((pools ?? []).flatMap((pool) => [...pool.items.map((item) => item.mediaId), ...(pool.slateMediaId ? [pool.slateMediaId] : [])]));
-    await Promise.all([...ids].map(async (id) => {
+    const ids = new Map<string, boolean>();
+    for (const pool of pools ?? []) {
+      if (pool.slateMediaId && !ids.has(pool.slateMediaId)) ids.set(pool.slateMediaId, false);
+      for (const item of pool.items) ids.set(item.mediaId, !!ids.get(item.mediaId) || item.durationSeconds === undefined);
+    }
+    await Promise.all(Array.from(ids, async ([id, needsDuration]) => {
       const media = await catalog.media(id);
       const playable = media && playableMedia(media);
       if (playable?.kind !== "video" && playable?.kind !== "image") throw new ValidationError("bumperPools", `Choose a playable video or image: ${id}`);
+      if (needsDuration) requireDuration(media?.durationSeconds);
     }));
+  }
+
+  async function validateBlock(input: BlockInput) {
+    if ("segments" in input && input.segments.length > 1) {
+      for (const segment of input.segments) {
+        if (segment.mediaId && segment.durationSeconds === undefined) requireDuration((await catalog.media(segment.mediaId))?.durationSeconds);
+      }
+    }
+    await validateBed(input.audioBed);
   }
 
   app.onError((error, c) => errorResponse(c, error));
@@ -177,7 +197,7 @@ export function createApp({ store, cuelight, catalog, publicUrl, distDir }: AppO
   app.get("/api/channels/:id/blocks", (c) => c.json({ items: store.listBlocks(c.req.param("id")) }));
   app.post("/api/channels/:id/blocks", async (c) => {
     const input = parseBlockInput(await c.req.json());
-    await validateBed(input.audioBed);
+    await validateBlock(input);
     const created = store.createBlock(c.req.param("id"), input);
     return c.json(created, 201, { ETag: etag(created.version) });
   });
@@ -188,7 +208,7 @@ export function createApp({ store, cuelight, catalog, publicUrl, distDir }: AppO
   app.patch("/api/blocks/:id", async (c) => {
     const version = ifMatch(c);
     const input = parseBlockInput(await c.req.json());
-    await validateBed(input.audioBed);
+    await validateBlock(input);
     const updated = store.updateBlock(c.req.param("id"), version, input);
     return c.json(updated, 200, { ETag: etag(updated.version) });
   });

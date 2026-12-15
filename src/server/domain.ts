@@ -48,7 +48,7 @@ export type Theme = "nebula" | "gallery" | "noir";
 export type GuideDensity = "quarter-hour" | "half-hour" | "hour";
 export type SeekPolicy = "restart" | "live";
 export type UiScale = "auto" | "compact" | "normal" | "large" | "extra-large";
-export interface TimedMedia { mediaId: string; durationSeconds: number }
+export interface TimedMedia { mediaId: string; durationSeconds?: number }
 export interface AudioBed { tracks: TimedMedia[]; level: number; policy: "mix" | "replace" }
 export interface BumperPool {
   id: string;
@@ -297,7 +297,7 @@ function timedMedia(value: unknown): TimedMedia {
   const body = record(value);
   const mediaId = text(body, "mediaId");
   if (!mediaId) throw new ValidationError("mediaId", "is required");
-  return { mediaId, durationSeconds: finite(body, "durationSeconds", 0.1, 24 * hour) };
+  return { mediaId, durationSeconds: optionalDuration(body) };
 }
 
 function audioBed(value: unknown): AudioBed {
@@ -324,7 +324,11 @@ function padding(value: unknown): Padding {
   return { intervalMinutes, poolId: optionalId(body, "poolId"), breakSeconds: finite(body, "breakSeconds", 0, hour, 0) };
 }
 
-function blockSegment(value: unknown, single: boolean): BlockSegment {
+function optionalDuration(body: Record<string, unknown>): number | undefined {
+  return body.durationSeconds == null ? undefined : finite(body, "durationSeconds", 0.1, 24 * hour);
+}
+
+function blockSegment(value: unknown): BlockSegment {
   const body = record(value);
   const mediaId = optionalId(body, "mediaId");
   const playlistId = optionalId(body, "playlistId");
@@ -332,8 +336,7 @@ function blockSegment(value: unknown, single: boolean): BlockSegment {
   const repeat = body.repeat === "fill" ? "fill" : integer(body, "repeat", 1);
   if (repeat !== "fill" && (repeat < 1 || repeat > 100)) throw new ValidationError("repeat", "must be between 1 and 100 or fill");
   if (playlistId) return { playlistId, repeat };
-  const durationSeconds = body.durationSeconds == null && single ? undefined : finite(body, "durationSeconds", 0.1, 24 * hour);
-  return { mediaId: mediaId!, durationSeconds, repeat };
+  return { mediaId: mediaId!, durationSeconds: optionalDuration(body), repeat };
 }
 
 export function parseDeploymentInput(value: unknown): DeploymentInput {
@@ -385,7 +388,7 @@ export function parseBlockInput(value: unknown): BlockInput {
   const endsAt = instant(body.endsAt, "endsAt");
   if (endsAt <= startsAt) throw new ValidationError("time", "endsAt must be after startsAt");
   const sources = body.segments === undefined ? [body] : list(body.segments, "segments", 100, 1);
-  const segments = sources.map((source) => blockSegment(source, sources.length === 1));
+  const segments = sources.map(blockSegment);
   if (segments.slice(0, -1).some((segment) => segment.repeat === "fill")) throw new ValidationError("repeat", "only the last segment can fill");
   return {
     segments, title: text(body, "title"), startsAt, endsAt,

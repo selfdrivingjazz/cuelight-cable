@@ -286,7 +286,32 @@ function PlaylistName({ playlists, id }: { playlists?: CuelightPlaylist[]; id: s
 /** A Cuelight media reference with its thumbnail and title (or a not-found note). */
 function MediaRef({ id }: { id: string }) {
   const media = useLoad(() => api<CuelightMedia>("GET", `/api/cuelight/media/${encodeURIComponent(id)}`), [id]);
-  return <span className="media-ref" title={id}>{media.data?.thumbnail && <img src={thumbnailUrl(id)} alt="" onError={(event) => { event.currentTarget.hidden = true; }} />}{media.data ? media.data.title : media.error ? <span className="muted">Media {id.slice(0, 8)} ({media.error instanceof ApiError && media.error.status === 404 ? "not in Cuelight" : "unavailable"})</span> : id.slice(0, 8)}</span>;
+  return <MediaLabel id={id} media={media.data} error={media.error} />;
+}
+
+function MediaLabel({ id, media, error }: { id: string; media?: CuelightMedia; error?: Error }) {
+  return <span className="media-ref" title={id}>{media?.thumbnail && <img src={thumbnailUrl(id)} alt="" onError={(event) => { event.currentTarget.hidden = true; }} />}{media ? media.title : error ? <span className="muted">Media {id.slice(0, 8)} ({error instanceof ApiError && error.status === 404 ? "not in Cuelight" : "unavailable"})</span> : id.slice(0, 8)}</span>;
+}
+
+function TimedMediaFields({ value, filter, required, onChange }: { value: TimedMedia; filter: "visual" | "file-visual" | "audio"; required: boolean; onChange(value: TimedMedia): void }) {
+  const { mediaId, durationSeconds } = value;
+  const result = useLoad(() => mediaId ? api<CuelightMedia>("GET", `/api/cuelight/media/${encodeURIComponent(mediaId)}`) : Promise.resolve(undefined), [mediaId]);
+  const media = result.data?.id === mediaId ? result.data : undefined;
+  const catalogDuration = media?.durationSeconds ?? undefined;
+  const seconds = durationSeconds ?? catalogDuration;
+  return <>
+    <details className="wide" open={!mediaId}><summary>{mediaId ? <MediaLabel id={mediaId} media={media} error={result.error} /> : "Choose media"}</summary>
+      <MediaPicker filter={filter} value={mediaId} onChange={(id, selected) => {
+        if (id !== mediaId) onChange({ mediaId: id, durationSeconds: selected?.durationSeconds == null ? durationSeconds : undefined });
+      }} />
+    </details>
+    <label>Duration (seconds)<input type="number" required={required && catalogDuration === undefined}
+      min={durationSeconds === undefined ? Math.min(0.1, seconds ?? 0.1) : 0.1}
+      max={durationSeconds === undefined ? Math.max(86400, seconds ?? 86400) : 86400}
+      step="any" value={seconds === undefined || Number.isNaN(seconds) ? "" : seconds}
+      onChange={(event) => onChange({ mediaId, durationSeconds: event.currentTarget.valueAsNumber })}
+      onBlur={() => { if (Number.isNaN(durationSeconds)) onChange({ mediaId }); }} /></label>
+  </>;
 }
 
 function SeekField({ inherit, value, onChange }: { inherit?: boolean; value?: SeekPolicy; onChange(value?: SeekPolicy): void }) {
@@ -319,18 +344,17 @@ function TimedMediaRows({ rows, filter, onChange, addLabel }: { rows: TimedMedia
   return <div>
     {rows.map((row, index) => <fieldset className="entry" key={index}>
       <legend>{filter === "audio" ? "Track" : "Bumper"} {index + 1}</legend>
-      <details open={!row.mediaId}><summary>{row.mediaId ? <MediaRef id={row.mediaId} /> : "Choose media"}</summary><MediaPicker filter={filter} value={row.mediaId} onChange={(mediaId) => onChange(replaceAt(rows, index, { ...row, mediaId }))} /></details>
-      <label>Duration (seconds)<input type="number" required min={0.1} max={86400} step="any" value={row.durationSeconds || ""} onChange={(event) => onChange(replaceAt(rows, index, { ...row, durationSeconds: event.currentTarget.valueAsNumber }))} /></label>
+      <TimedMediaFields value={row} filter={filter} required onChange={(media) => onChange(replaceAt(rows, index, media))} />
       <RowActions index={index} count={rows.length} move={(to) => onChange(moveAt(rows, index, to))} remove={() => onChange(rows.filter((_, i) => i !== index))} />
     </fieldset>)}
-    <button type="button" className="secondary" onClick={() => onChange([...rows, { mediaId: "", durationSeconds: 0 }])}>{addLabel}</button>
+    <button type="button" className="secondary" onClick={() => onChange([...rows, { mediaId: "" }])}>{addLabel}</button>
   </div>;
 }
 
 function BedField({ value, onChange, inherit }: { value?: AudioBed | null; onChange(bed?: AudioBed | null): void; inherit?: boolean }) {
   return <fieldset className="wide entry"><legend>Audio bed</legend>
     <label>Source<select value={value ? "custom" : value === null || !inherit ? "off" : "inherit"} onChange={(event) => {
-      if (event.currentTarget.value === "custom") onChange({ tracks: [{ mediaId: "", durationSeconds: 0 }], level: 0.5, policy: "mix" });
+      if (event.currentTarget.value === "custom") onChange({ tracks: [{ mediaId: "" }], level: 0.5, policy: "mix" });
       else onChange(event.currentTarget.value === "off" && inherit ? null : undefined);
     }}>
       {inherit && <option value="inherit">Use channel audio bed</option>}<option value="off">No audio bed</option><option value="custom">Custom tracks</option>
@@ -403,8 +427,7 @@ function BlockForm({ initial, playlists, pools, submitLabel, pending, error, onS
             {!fill && <label>Repeat (times)<input type="number" min={1} max={100} required value={segment.repeat ?? 1} onChange={(event) => update({ ...segment, repeat: event.currentTarget.valueAsNumber })} /></label>}
             {last && <label className="check"><input type="checkbox" checked={fill} onChange={(event) => update({ ...segment, repeat: event.currentTarget.checked ? "fill" : 1 })} />Repeat until block ends</label>}
             {media
-              ? <><label>Duration (seconds)<input type="number" min={0.1} max={86400} step="any" required={segments.length > 1} value={media.durationSeconds ?? ""} onChange={(event) => update({ ...media, durationSeconds: event.currentTarget.value === "" ? undefined : event.currentTarget.valueAsNumber })} /></label>
-                <details className="wide" open={!media.mediaId}><summary>{media.mediaId ? <MediaRef id={media.mediaId} /> : "Choose media"}</summary><MediaPicker filter="visual" value={media.mediaId} onChange={(mediaId) => update({ ...media, mediaId })} /></details></>
+              ? <TimedMediaFields value={media} filter="visual" required={segments.length > 1} onChange={(next) => update({ ...next, repeat: media.repeat })} />
               : <label className="wide">Playlist<select required value={segment.playlistId} onChange={(event) => update({ playlistId: event.currentTarget.value, repeat: segment.repeat })}><option value="">Choose a playlist…</option>{segment.playlistId && !playlists?.some((item) => item.id === segment.playlistId) && <option value={segment.playlistId}>{segment.playlistId}</option>}{playlists?.map((playlist) => <option key={playlist.id} value={playlist.id}>{playlist.name} · {playlist.items.length} items</option>)}</select></label>}
           </div>
           <RowActions index={index} count={segments.length} canMoveUp={!fill} canMoveDown={segments[index + 1]?.repeat !== "fill"} move={(to) => set({ segments: moveAt(segments, index, to) })} remove={segments.length > 1 ? () => set({ segments: segments.filter((_, i) => i !== index) }) : undefined} />

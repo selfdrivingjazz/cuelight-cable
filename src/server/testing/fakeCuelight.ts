@@ -15,6 +15,7 @@ export interface FakeMedia {
   url?: string;
   appAccess?: boolean;
   mediaType?: string;
+  durationSeconds?: number | null;
 }
 
 export interface FakePlaylistItem {
@@ -57,6 +58,7 @@ function mediaJson(media: FakeMedia, version: number) {
     id: media.id,
     kind: media.kind,
     title: media.title,
+    durationSeconds: media.durationSeconds ?? null,
     tags: [],
     version,
     createdBy: actor,

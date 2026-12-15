@@ -70,7 +70,7 @@ describe("buildPresentation", () => {
     const channel = store.createChannel(deployment.id, { number: 3, name: "Three", callsign: "", description: "", accent: "", enabled: true, standby: false });
     const block = store.createBlock(channel.id, { mediaId: "clip", title: "Feature", startsAt: "2026-10-04T11:30:00Z", endsAt: "2026-10-04T13:00:00Z" });
     store.createBlock(channel.id, { mediaId: "broken", title: "Broken", startsAt: "2026-10-04T13:00:00Z", endsAt: "2026-10-04T14:00:00Z" });
-    const source = catalog([fileMedia("clip", "video/mp4"), fileMedia("broken", "video/mp4", "quarantined")], []);
+    const source = catalog([{ ...fileMedia("clip", "video/mp4"), durationSeconds: null }, fileMedia("broken", "video/mp4", "quarantined")], []);
     const presentation = await buildPresentation(store, source, deployment.id, now);
     expect(presentation.occurrences).toEqual([expect.objectContaining({ id: block.id, blockId: block.id, title: "Feature", startsAt: "2026-10-04T11:30:00.000Z", endsAt: "2026-10-04T13:00:00.000Z", media: { kind: "video", mediaId: "clip", mime: "video/mp4" } })]);
     expect(presentation.blocks.map((item) => item.source)).toEqual(["media", "media"]);
@@ -112,6 +112,37 @@ describe("buildPresentation", () => {
   });
 });
 
+it("uses catalog durations for media and untimed playlist items without replacing authored durations", async () => {
+  const store = new Store(":memory:");
+  try {
+    const deployment = store.createDeployment(parseDeploymentInput({ name: "Schedule", timezone: "UTC" }));
+    const channel = store.createChannel(deployment.id, parseChannelInput({ number: 1, name: "Main" }));
+    const start = "2026-12-14T09:00:00.000Z";
+    store.createBlock(channel.id, parseBlockInput({
+      startsAt: start, endsAt: "2026-12-14T09:00:26Z", segments: [
+        { mediaId: "clip" }, { mediaId: "clip", durationSeconds: 7 }, { playlistId: "pl" },
+      ],
+    }));
+    const playlistItem = (id: string, position: number, mediaId: string, durationSeconds: number) =>
+      ({ id, position, playlistId: "pl", mediaId, title: id, subtitle: "", durationSeconds });
+    const source = catalog([
+      { ...fileMedia("clip", "video/mp4"), durationSeconds: 5 },
+      { ...fileMedia("still", "image/png"), durationSeconds: null },
+    ], [{
+      id: "pl", version: 1, name: "Run", description: "", createdBy: "", createdAt: "", updatedAt: "", items: [
+        playlistItem("untimed-still", 1, "still", 0),
+        playlistItem("catalog", 2, "clip", 0),
+        playlistItem("override", 3, "clip", 9),
+      ],
+    }]);
+
+    const result = await buildPresentation(store, source, deployment.id, new Date(start));
+    expect(result.occurrences.map((item) => [item.itemId, (Date.parse(item.endsAt) - Date.parse(item.startsAt)) / 1000])).toEqual([
+      [undefined, 5], [undefined, 7], ["catalog", 5], ["override", 9],
+    ]);
+  } finally { store.close(); }
+});
+
 it("cycles successive media and playlist runs, repeats segments, and honours a final fill segment", async () => {
   const store = new Store(":memory:");
   try {
@@ -146,13 +177,13 @@ it("fills a :30 slot with whole programmes, bumpers and exact looping slate, wit
   const store = new Store(":memory:");
   try {
     const deployment = store.createDeployment(parseDeploymentInput({ name: "Schedule", timezone: "UTC", seekPolicy: "live", bumperPools: [
-      { id: "spots", order: "ordered", items: [{ mediaId: "spot", durationSeconds: 150 }, { mediaId: "short", durationSeconds: 100 }], slateMediaId: "slate" },
+      { id: "spots", order: "ordered", items: [{ mediaId: "spot" }, { mediaId: "short", durationSeconds: 100 }], slateMediaId: "slate" },
     ] }));
     const channel = store.createChannel(deployment.id, parseChannelInput({ number: 1, name: "Main", audioBed: { tracks: [{ mediaId: "song", durationSeconds: 63.5 }], level: 0.4, policy: "replace" } }));
     const block = store.createBlock(channel.id, parseBlockInput({ startsAt: "2026-12-14T12:03:00Z", endsAt: "2026-12-14T12:22:00Z", segments: [{ mediaId: "main", durationSeconds: 420 }], padding: { intervalMinutes: 30, poolId: "spots" } }));
     const files = [
-      fileMedia("main", "video/mp4"), { ...fileMedia("spot", "video/mp4"), artist: "Artist", credit: "Source" },
-      fileMedia("short", "video/mp4"), fileMedia("slate", "video/mp4"), fileMedia("song", "audio/mpeg"),
+      fileMedia("main", "video/mp4"), { ...fileMedia("spot", "video/mp4"), artist: "Artist", credit: "Source", durationSeconds: 150 },
+      { ...fileMedia("short", "video/mp4"), durationSeconds: 160 }, fileMedia("slate", "video/mp4"), fileMedia("song", "audio/mpeg"),
     ];
     const source = catalog(files, []);
     const now = new Date("2026-12-14T12:28:00Z");

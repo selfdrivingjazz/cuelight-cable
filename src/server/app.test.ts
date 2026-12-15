@@ -54,6 +54,34 @@ describe("Cable server", () => {
     ]);
   });
 
+  it("accepts catalog durations and still requires a manual duration when absent", async () => {
+    const { call, store } = await harness({ media: [
+      { id: "clip", kind: "file", title: "Clip", durationSeconds: 5 },
+      { id: "still", kind: "file", title: "Still", mediaType: "image/png", durationSeconds: null },
+    ] });
+    try {
+      const deployment = (items: { mediaId: string; durationSeconds?: number }[]) => ({
+        name: "Lineup", timezone: "UTC", bumperPools: [{ id: "spots", items }],
+      });
+      const missing = await call("POST", "/api/deployments", deployment([{ mediaId: "still" }]));
+      expect([missing.status, missing.body.field]).toEqual([400, "durationSeconds"]);
+      const created = await call("POST", "/api/deployments", deployment([{ mediaId: "clip" }, { mediaId: "still", durationSeconds: 12 }]));
+      expect(created.status).toBe(201);
+      expect(created.body.bumperPools[0].items).toEqual([{ mediaId: "clip" }, { mediaId: "still", durationSeconds: 12 }]);
+
+      const channel = await call("POST", `/api/deployments/${created.body.id}/channels`, { number: 1, name: "One" });
+      const addBlock = (durationSeconds?: number) => call("POST", `/api/channels/${channel.body.id}/blocks`, {
+        startsAt: "2026-10-04T12:00:00Z", endsAt: "2026-10-04T13:00:00Z",
+        segments: [{ mediaId: "clip" }, { mediaId: "still", durationSeconds }],
+      });
+      const invalidBlock = await addBlock();
+      expect([invalidBlock.status, invalidBlock.body.field]).toEqual([400, "durationSeconds"]);
+      const block = await addBlock(12);
+      expect(block.status).toBe(201);
+      expect(block.body.segments).toEqual([{ mediaId: "clip", repeat: 1 }, { mediaId: "still", durationSeconds: 12, repeat: 1 }]);
+    } finally { store.close(); }
+  });
+
   it("requires the current ETag to edit", async () => {
     const { call } = await harness();
     const deployment = await call("POST", "/api/deployments", { name: "Lineup", timezone: "UTC" });

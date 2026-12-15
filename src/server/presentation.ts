@@ -32,9 +32,9 @@ export type PresentationMedia =
   | { kind: "web"; mediaId: string; url: string }
   | { kind: "slate" };
 
-export interface PresentationAudioBed extends AudioBed {
+export interface PresentationAudioBed extends Omit<AudioBed, "tracks"> {
   startsAt: string;
-  tracks: (AudioBed["tracks"][number] & { artifactRevision?: string })[];
+  tracks: { mediaId: string; durationSeconds: number; artifactRevision?: string }[];
 }
 
 export interface PresentationProgram {
@@ -91,7 +91,7 @@ function readyMime(media: CuelightMedia | undefined): string | undefined {
 }
 
 type Art = Pick<PresentationProgram, "title" | "artist" | "credit" | "artifactRevision" | "media" | "fit" | "loop" | "muted" | "volume">;
-type Item = { ms: number; art?: Art; itemId?: string; itemPosition?: number; subtitle?: string };
+type Item = { ms: number; art?: Art; itemId?: string; itemPosition?: number; subtitle?: string; wholeBlock?: boolean };
 type Run = { items: Item[]; ms: number; repeat: number | "fill" };
 type Fill = { spots: (Art & { ms: number })[]; slate: Art };
 type Resolve = (id: string) => Promise<CuelightMedia | undefined>;
@@ -132,16 +132,20 @@ async function resolveBed(resolve: Resolve, bed: AudioBed | null | undefined, st
   if (!bed) return undefined;
   const tracks = (await Promise.all(bed.tracks.map(async (track) => {
     const media = await resolve(track.mediaId);
-    return readyMime(media)?.startsWith("audio/") ? { ...track, artifactRevision: media?.artifact?.digest } : undefined;
+    const durationSeconds = track.durationSeconds ?? media?.durationSeconds;
+    if (durationSeconds == null || !readyMime(media)?.startsWith("audio/")) return undefined;
+    return { ...track, durationSeconds, artifactRevision: media?.artifact?.digest };
   }))).filter((track) => track !== undefined);
   return tracks.length ? { ...bed, startsAt, tracks } : undefined;
 }
 
 async function resolveFill(resolve: Resolve, pool: BumperPool | undefined, seed: string): Promise<Fill> {
   const candidates = await Promise.all((pool?.items ?? []).map(async (spot, index) => {
-    const art = artwork(await resolve(spot.mediaId));
-    if (!art || art.media.kind === "web") return undefined;
-    return { ...art, loop: false, ms: ms(spot.durationSeconds), rank: pool?.order === "shuffle" ? createHash("sha256").update(`${seed}:${index}`).digest("hex") : "" };
+    const media = await resolve(spot.mediaId);
+    const duration = spot.durationSeconds ?? media?.durationSeconds;
+    const art = artwork(media);
+    if (duration == null || !art || art.media.kind === "web") return undefined;
+    return { ...art, loop: false, ms: ms(duration), rank: pool?.order === "shuffle" ? createHash("sha256").update(`${seed}:${index}`).digest("hex") : "" };
   }));
   const spots = candidates.filter((item) => item !== undefined);
   if (pool?.order === "shuffle") spots.sort((a, b) => a.rank.localeCompare(b.rank));
@@ -208,13 +212,25 @@ async function resolveRuns(resolve: Resolve, playlist: CuelightCatalog["playlist
     let items: Item[];
     if (segment.mediaId) {
       const media = await resolve(segment.mediaId);
-      const art = artwork(media, block.segments.length === 1 ? block.title : undefined);
-      if (art && segment.durationSeconds === undefined) art.loop = true;
-      items = [{ ms: segment.durationSeconds === undefined ? authoredMs : ms(segment.durationSeconds), art }];
+      const duration = segment.durationSeconds ?? media?.durationSeconds;
+      const single = block.segments.length === 1;
+      if (duration == null && !single) return { items: [], ms: 0, repeat: segment.repeat ?? 1 };
+      const art = artwork(media, single ? block.title : undefined);
+      if (duration == null) {
+        if (art) art.loop = true;
+        items = [{ ms: authoredMs, art, wholeBlock: true }];
+      } else {
+        items = [{ ms: ms(duration), art }];
+      }
     } else {
       const source = await playlist(segment.playlistId!);
-      const ordered = source?.items.filter((item) => item.durationSeconds > 0).sort((a, b) => a.position - b.position || a.id.localeCompare(b.id)) ?? [];
-      items = await Promise.all(ordered.map(async (item) => ({ ms: ms(item.durationSeconds), art: item.mediaId ? artwork(await resolve(item.mediaId), item.title) : undefined, itemId: item.id, itemPosition: item.position, subtitle: item.subtitle || undefined })));
+      const resolved = await Promise.all((source?.items ?? []).map(async (item) => {
+        const media = item.mediaId ? await resolve(item.mediaId) : undefined;
+        const duration = item.durationSeconds > 0 ? item.durationSeconds : media?.durationSeconds;
+        if (duration == null) return undefined;
+        return { ms: ms(duration), art: artwork(media, item.title), itemId: item.id, itemPosition: item.position, subtitle: item.subtitle || undefined };
+      }));
+      items = resolved.filter((item) => item !== undefined).sort((a, b) => a.itemPosition - b.itemPosition || a.itemId.localeCompare(b.itemId));
     }
     return { items, ms: items.reduce((sum, item) => sum + item.ms, 0), repeat: segment.repeat ?? 1 };
   }));
@@ -241,7 +257,7 @@ function compile({ block, blockStart, blockEnd, windowStart, windowEnd, runs, be
   const horizonEnd = Math.min(blockEnd, windowEnd);
   const emit = (kind: PresentationProgram["kind"], art: Art | undefined, start: number, end: number, index: number, item?: Item) => {
     if (!art || start >= windowEnd || end <= windowStart) return;
-    const single = !fill && block.segments.length === 1 && block.segments[0]!.mediaId && block.segments[0]!.durationSeconds === undefined;
+    const single = !fill && item?.wholeBlock;
     out.push({ ...art, id: kind === "program" ? single ? block.id : `${block.id}:${index}` : `${block.id}:${kind}:${start}`, kind, channelId: block.channelId, blockId: block.id, startsAt: new Date(start).toISOString(), endsAt: new Date(end).toISOString(), seekPolicy, audioBed: bed, placard: "start", ...(item?.itemId ? { itemId: item.itemId, itemPosition: item.itemPosition, occurrence: index } : {}), ...(item?.subtitle ? { subtitle: item.subtitle } : {}) });
   };
   const insertFill = (length: number) => {
