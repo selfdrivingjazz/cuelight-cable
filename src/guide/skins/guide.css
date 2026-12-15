@@ -17,7 +17,7 @@
   max-width: 90vw;
   width: min(52em, 90vw);
 }
-.skin-root :is(.placard-meta, .placard-channel, .placard-subtitle, .button, .eyebrow, .diagnostics dt, .diagnostics dd) { font-size: var(--skin-text); }
+.skin-root :is(.placard-meta, .placard-channel, .button, .eyebrow, .diagnostics dt, .diagnostics dd) { font-size: var(--skin-text); }
 .skin-root .button { padding: .65em 1em; }
 .skin-root:not([data-skin="classic"]) :is(.state-panel, .player-state-content, .diagnostics, .placard-page) {
   color: var(--skin-ink); background: var(--skin-panel); border-color: var(--skin-accent);

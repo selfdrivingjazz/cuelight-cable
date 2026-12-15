@@ -12,7 +12,7 @@ export function TuneBanner({ occurrence, presentation, skin }: { occurrence: Occ
     return () => window.clearTimeout(timer);
   }, []);
   if (!visible) return null;
-  const Banner = layoutFor(skin)?.Banner;
+  const { Banner } = layoutFor(skin);
   if (Banner) return <Banner occurrence={occurrence} presentation={presentation} skin={skin} />;
   const channel = presentation.channels.find((c) => c.id === occurrence.channelId);
   const next = presentation.occurrences.find((item) => item.channelId === occurrence.channelId && item.startsAt >= occurrence.endsAt && isProgram(item));

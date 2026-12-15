@@ -90,8 +90,7 @@ export function VhsGuide({ presentation, selectedChannelId, offline, mediaSource
         <div className="vhs-now-channel"><b>{pad(selected?.channel.number)}</b><span>{selected?.channel.name}</span>
           {current && <time>{time(current.startsAt)} – {time(current.endsAt)}</time>}</div>
         <h1 className="vhs-cg">{current?.title ?? selected?.channel.standbyMessage ?? "Off air"}</h1>
-        {next ? <div className="vhs-now-next"><b>Next</b><time>{time(next.startsAt)}</time><span>{next.title}</span></div>
-          : <div className="vhs-now-next"><span>{current?.subtitle}</span></div>}
+        {next && <div className="vhs-now-next"><b>Next</b><time>{time(next.startsAt)}</time><span>{next.title}</span></div>}
         <div className="vhs-meter"><i style={{ width: `${progress}%` }} /></div>
       </div>
       {showQR && remoteURL && <RemoteQRCode url={remoteURL} />}
@@ -139,7 +138,7 @@ export function VhsGuide({ presentation, selectedChannelId, offline, mediaSource
               }) : <>
                 <button type="button" className="vhs-program" aria-current={(active && Boolean(live)) || undefined} onClick={select} onDoubleClick={tune}>
                   <span className="vhs-title">{program?.title ?? scheduled.find((b) => b.item.id === live?.blockId)?.item.title ?? "Off air"}</span>
-                  {live && <span className="vhs-subtitle">Until {time(live.endsAt)}</span>}
+                  {live && <span className="vhs-subtitle">{time(live.startsAt)}–{time(live.endsAt)}</span>}
                 </button>
                 <button type="button" className="vhs-program" onClick={select}>
                   <span className="vhs-title">{air.next?.title ?? "—"}</span>

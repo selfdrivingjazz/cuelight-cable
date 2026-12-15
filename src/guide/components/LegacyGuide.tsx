@@ -33,11 +33,11 @@ function Poster({ current, mediaSources, renderPreview, channel }: Pick<LegacyGu
 
 export function LegacyGuide(props: LegacyGuideProps) {
   const { skin } = React.useContext(GuideStyle)!;
-  const Guide = layoutFor(skin)?.Guide ?? ListingsGuide;
+  const { Guide } = layoutFor(skin);
   return <Guide {...props} />;
 }
 
-function ListingsGuide({ presentation, selectedChannelId, offline, mediaSources, renderPreview, remoteURL, showQR, onSelectChannel, onTune }: LegacyGuideProps) {
+export function ListingsGuide({ presentation, selectedChannelId, offline, mediaSources, renderPreview, remoteURL, showQR, onSelectChannel, onTune }: LegacyGuideProps) {
   const { skin, scale, view, setView } = React.useContext(GuideStyle)!;
   const horizon = skin.layout === "horizon", digibox = skin.layout === "digibox", classic = skin.layout === "classic";
   const grid = view === "grid";
@@ -92,7 +92,7 @@ function ListingsGuide({ presentation, selectedChannelId, offline, mediaSources,
           </div>
           {title}
           {next ? <div className="header-next"><b>Next</b><time>{time(next.startsAt)}</time><span>{next.title}</span></div>
-            : <div className="header-next"><span>{current?.subtitle ?? selected?.channel.name}</span></div>}
+            : <div className="header-next"><span>{selected?.channel.name}</span></div>}
           {meter}
         </div>
         {qr}
@@ -104,7 +104,7 @@ function ListingsGuide({ presentation, selectedChannelId, offline, mediaSources,
           {poster}
           <div className="header-content">
             {title}
-            <p className="header-subtitle">{current?.subtitle ?? selected?.channel.callsign}</p>
+            <p className="header-subtitle">{selected?.channel.callsign}</p>
             <div className="header-meta"><span>{selected?.channel.name}</span>{current && <span>{time(current.startsAt)}–{time(current.endsAt)}</span>}{status}</div>
             {meter}
           </div>
@@ -156,7 +156,7 @@ function ListingsGuide({ presentation, selectedChannelId, offline, mediaSources,
             }) : <>
               <button type="button" className={`program-card ${active && live ? "is-active" : ""}`} onClick={select} onDoubleClick={tune}>
                 <span className="program-title">{program?.title ?? scheduled.find((b) => b.item.id === live?.blockId)?.item.title ?? "Off air"}</span>
-                {live && <span className="program-subtitle">Until {time(live.endsAt)}</span>}
+                {live && <span className="program-subtitle">{time(live.startsAt)}–{time(live.endsAt)}</span>}
               </button>
               <button type="button" className="program-card" onClick={select}>
                 <span className="program-title">{air.next?.title ?? "—"}</span>

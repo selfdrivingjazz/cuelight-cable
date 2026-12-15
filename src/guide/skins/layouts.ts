@@ -11,5 +11,5 @@ interface Layout {
 // Only bundled code may define a layout. Packages choose one by schema ID.
 const layouts = import.meta.glob<Layout>("./*/layout.ts", { eager: true });
 export function layoutFor(skin: Skin) {
-  return layouts[`./${skin.layout}/layout.ts`];
+  return layouts[`./${skin.layout}/layout.ts`]!;
 }

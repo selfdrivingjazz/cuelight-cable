@@ -134,7 +134,7 @@ export function PasteupGuide({ presentation, selectedChannelId, offline, mediaSo
                 <button type="button" className="pa-show" data-active={active && live ? true : undefined} onClick={select} onDoubleClick={tune}>
                   <span className="pa-copy">
                     <span className="pa-title">{program?.title ?? scheduled.find((b) => b.item.id === live?.blockId)?.item.title ?? "Off air"}</span>
-                    {live && <span className="pa-subtitle">Until {time(live.endsAt)}</span>}
+                    {live && <span className="pa-subtitle">{time(live.startsAt)}–{time(live.endsAt)}</span>}
                     {active && live && ring}
                   </span>
                 </button>
