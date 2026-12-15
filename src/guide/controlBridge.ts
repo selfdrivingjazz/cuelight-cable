@@ -1,7 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { CuelightApp, RemoteEvent } from "./cuelightApp";
 import type { Occurrence } from "./presentation";
-import { classic, type SkinOption } from "./skins/manifest";
+import { classic, type SkinOption } from "../server/shared/manifest";
 import type { GuidePreferences } from "./skins/preferences";
 
 type Registration = { revision: string; controls: unknown };

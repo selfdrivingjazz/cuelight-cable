@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { scrollSchema } from "../scroll";
+import { scrollSchema } from "../server/shared/scroll";
 
 // Mirrors the server's Presentation (src/server/presentation.ts). Media carry
 // Cuelight media ids; the guide resolves files against the Cuelight app API

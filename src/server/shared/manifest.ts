@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { scrollSchema } from "../../scroll.ts";
+import { scrollSchema } from "./scroll.ts";
 
 export const skinId = z.string().regex(/^[a-z][a-z0-9-]{0,47}$/);
 export const overridesSchema = scrollSchema.extend({ skin: skinId }).partial().strict();

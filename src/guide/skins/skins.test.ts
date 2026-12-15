@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import example from "../../../public/skins/desert-radio.json";
 import digibox from "../../../public/skins/digibox.json?raw";
-import { parsePackage } from "./manifest";
+import { parsePackage } from "../../server/shared/manifest";
 import { guideScale, initialScreen } from "./screen";
 
 const viewport = { width: 1920, height: 1080, userAgent: "Chromium", dpr: 1 };

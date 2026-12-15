@@ -1,7 +1,7 @@
 import type { ComponentType } from "react";
 import type { LegacyGuideProps } from "../components/LegacyGuide";
 import type { Occurrence, Presentation } from "../presentation";
-import type { Skin } from "./manifest";
+import type { Skin } from "../../server/shared/manifest";
 
 interface Layout {
   Guide: ComponentType<LegacyGuideProps>;

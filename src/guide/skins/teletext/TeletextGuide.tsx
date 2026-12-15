@@ -2,7 +2,7 @@ import * as React from "react";
 import type { LegacyGuide } from "../../components/LegacyGuide";
 import { clockFor, indexListings, isProgram, onAir } from "../../components/listings";
 import type { Occurrence, Presentation } from "../../presentation";
-import type { Skin } from "../manifest";
+import type { Skin } from "../../../server/shared/manifest";
 import { GuideStyle } from "../SkinRoot";
 import { useViewport } from "../screen";
 import { broadcastColour, COLUMNS, fit, headerClock, LINES, listingTime, meter, mosaic, placeBlocks, sextant, wrap, type Colour } from "./cells";

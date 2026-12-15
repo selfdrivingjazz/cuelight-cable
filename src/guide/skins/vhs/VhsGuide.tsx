@@ -2,7 +2,7 @@ import * as React from "react";
 import type { Channel, Occurrence, Presentation } from "../../presentation";
 import type { LegacyGuide } from "../../components/LegacyGuide";
 import { GuideStyle } from "../SkinRoot";
-import type { Skin } from "../manifest";
+import type { Skin } from "../../../server/shared/manifest";
 import { clockFor, indexListings, isProgram, onAir } from "../../components/listings";
 import { RemoteQRCode } from "../../components/RemoteInput";
 

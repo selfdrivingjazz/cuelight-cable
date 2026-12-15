@@ -83,6 +83,22 @@ describe("Cable server", () => {
     } finally { store.close(); }
   });
 
+  it("delivers every cut of a long loop in order, including Unicode titles", async () => {
+    const { call, store } = await harness();
+    try {
+      const { body: deployment } = await call("POST", "/api/deployments", { name: "Radio", timezone: "UTC" });
+      const { body: channel } = await call("POST", `/api/deployments/${deployment.id}/channels`, { number: 8, name: "Station" });
+      const start = Date.now();
+      const at = (seconds: number) => new Date(start + seconds * 1000).toISOString();
+      await call("POST", `/api/channels/${channel.id}/blocks`, {
+        title: "SHADE™", startsAt: at(0), endsAt: at(1000), segments: [{ mediaId: "clip", durationSeconds: 5 }],
+      });
+      const { body } = await call("GET", `/api/deployments/${deployment.id}/presentation`);
+      expect(body.occurrences.map((cut: { title: string; startsAt: string }) => [cut.title, cut.startsAt]))
+        .toEqual(Array.from({ length: 200 }, (_, i) => ["SHADE™", at(i * 5)]));
+    } finally { store.close(); }
+  });
+
   it("authors a deployment and serves its live presentation from Cuelight media", async () => {
     const { call } = await harness();
     const deployment = await call("POST", "/api/deployments", { name: "Lineup", timezone: "UTC" });

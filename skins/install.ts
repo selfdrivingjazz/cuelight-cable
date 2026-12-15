@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { packageLimit, parsePackage } from "../src/guide/skins/manifest.ts";
+import { packageLimit, parsePackage } from "../src/server/shared/manifest.ts";
 
 const file = process.argv[2];
 if (!file) throw new Error("Usage: node skins/install.ts package.json");

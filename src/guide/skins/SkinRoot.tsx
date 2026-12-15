@@ -1,7 +1,7 @@
 import * as React from "react";
 import type { RuntimeState } from "../state";
 import { TuneBanner } from "../components/TuneBanner";
-import { builtins, classic, packageLimit, parsePackage, type Skin } from "./manifest";
+import { builtins, classic, packageLimit, parsePackage, type Skin } from "../../server/shared/manifest";
 import { usePreferences, type GuidePreferences } from "./preferences";
 import type { CuelightApp } from "../cuelightApp";
 import { guideScale, scaleSchema, Screen, useScreenUpdates, useViewport, type GuideScale } from "./screen";

@@ -1,4 +1,4 @@
-import type { Skin } from "../skins/manifest";
+import type { Skin } from "../../server/shared/manifest";
 
 export function StationMark({ skin }: { skin: Skin }) {
   if (skin.assets?.logo) return <img className="station-mark" src={skin.assets.logo} alt={skin.name} />;

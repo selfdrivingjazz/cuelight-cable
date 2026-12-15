@@ -4,7 +4,7 @@ import type { Channel, Occurrence, Presentation } from "../../presentation";
 import { clockFor, indexListings, isProgram, onAir } from "../../components/listings";
 import { RemoteQRCode } from "../../components/RemoteInput";
 import { GuideStyle } from "../SkinRoot";
-import type { Skin } from "../manifest";
+import type { Skin } from "../../../server/shared/manifest";
 
 type GuideProps = React.ComponentProps<typeof LegacyGuide>;
 

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { defaultScroll, scrollSchema, type ScrollSettings } from "../scroll.ts";
-import type { ScreenOverrides } from "../guide/skins/manifest.ts";
+import { defaultScroll, scrollSchema, type ScrollSettings } from "./shared/scroll.ts";
+import type { ScreenOverrides } from "./shared/manifest.ts";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";

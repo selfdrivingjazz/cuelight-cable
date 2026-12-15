@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef } from "react";
-import type { ScrollSettings } from "../scroll";
+import type { ScrollSettings } from "../server/shared/scroll";
 
 export const idleMs = 12_000;
 

@@ -1,6 +1,6 @@
 import * as React from "react";
 import type { Occurrence, Presentation } from "../presentation";
-import type { Skin } from "../skins/manifest";
+import type { Skin } from "../../server/shared/manifest";
 import { StationMark } from "./StationMark";
 import { layoutFor } from "../skins/layouts";
 import { clockFor, isProgram } from "./listings";

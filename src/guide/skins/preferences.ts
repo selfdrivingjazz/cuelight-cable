@@ -1,8 +1,8 @@
 import * as React from "react";
-import { defaultScroll, scrollQuery, type ScrollSettings } from "../../scroll";
+import { defaultScroll, scrollQuery, type ScrollSettings } from "../../server/shared/scroll";
 import type { CuelightApp } from "../cuelightApp";
 import type { Presentation } from "../presentation";
-import { builtins, classic, overridesSchema, skinId, type ScreenOverrides, type SkinOption } from "./manifest";
+import { builtins, classic, overridesSchema, skinId, type ScreenOverrides, type SkinOption } from "../../server/shared/manifest";
 
 export interface GuidePreferences {
   installed: SkinOption[];

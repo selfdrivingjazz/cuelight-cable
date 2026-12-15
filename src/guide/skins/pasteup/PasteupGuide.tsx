@@ -3,7 +3,7 @@ import type { LegacyGuideProps } from "../../components/LegacyGuide";
 import { clockFor, indexListings, isProgram, onAir } from "../../components/listings";
 import { RemoteQRCode } from "../../components/RemoteInput";
 import type { Occurrence, Presentation } from "../../presentation";
-import type { Skin } from "../manifest";
+import type { Skin } from "../../../server/shared/manifest";
 import { GuideStyle } from "../SkinRoot";
 import * as marks from "./marks";
 

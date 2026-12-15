@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import teleroll from "../../../../public/skins/teleroll.json?raw";
-import { parsePackage } from "../manifest";
+import { parsePackage } from "../../../server/shared/manifest";
 
 describe("Teleroll package", () => {
   it("passes the guide's schema and contrast checks with its embedded font", () => {

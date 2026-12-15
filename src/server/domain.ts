@@ -1,4 +1,4 @@
-import { defaultScroll, scrollSchema, type ScrollSettings } from "../scroll.ts";
+import { defaultScroll, scrollSchema, type ScrollSettings } from "./shared/scroll.ts";
 
 // Authored Cable schedule: deployments → channels → blocks (and program
 // entries). Blocks reference Cuelight playlists or media by id; Cable stores

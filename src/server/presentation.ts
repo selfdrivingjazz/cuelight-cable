@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { ScrollSettings } from "../scroll.ts";
+import type { ScrollSettings } from "./shared/scroll.ts";
 import type { CuelightCatalog, CuelightMedia, CuelightPlaylist } from "./cuelight.ts";
 import { type AudioBed, type Block, type BumperPool, type GuideDensity, type SeekPolicy, type Theme, type UiScale } from "./domain.ts";
 import type { Store } from "./store.ts";

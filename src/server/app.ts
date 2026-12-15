@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { builtins, overridesSchema, packageLimit, parsePackage, skinId, type SkinOption } from "../guide/skins/manifest.ts";
+import { builtins, overridesSchema, packageLimit, parsePackage, skinId, type SkinOption } from "./shared/manifest.ts";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono, type Context } from "hono";
 import { compress } from "hono/compress";

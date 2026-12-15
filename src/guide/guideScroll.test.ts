@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { defaultScroll, scrollQuery } from "../scroll";
+import { defaultScroll, scrollQuery } from "../server/shared/scroll";
 import { crawlPlan, GuideInput, idleMs } from "./guideScroll";
 
 afterEach(() => { vi.useRealTimers(); });

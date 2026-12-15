@@ -1,6 +1,6 @@
 import * as React from "react";
-import { defaultScroll, type ScrollSettings } from "../scroll";
-import type { SkinOption } from "../guide/skins/manifest";
+import { defaultScroll, type ScrollSettings } from "../server/shared/scroll";
+import type { SkinOption } from "../server/shared/manifest";
 import { api, ApiError, thumbnailUrl, type Block, type Channel, type CuelightMedia, type CuelightPlaylist, type CuelightStatus, type DeploymentView, type ProgramEntry } from "./api";
 import type { AudioBed, BlockSegment, BumperPool, DeploymentInput, SeekPolicy, TimedMedia, UiScale } from "../server/domain.ts";
 

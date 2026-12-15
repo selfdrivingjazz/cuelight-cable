@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import teletext from "../../../../public/skins/teletext.json?raw";
-import { parsePackage } from "../manifest";
+import { parsePackage } from "../../../server/shared/manifest";
 import { broadcastColour, fit, headerClock, listingTime, mosaic, placeBlocks, wrap } from "./cells";
 
 describe("teletext page cells", () => {
