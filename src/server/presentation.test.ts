@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { CuelightCatalog, CuelightMedia, CuelightPlaylist } from "./cuelight.ts";
 import { buildPresentation } from "./presentation.ts";
+import { parseBlockInput, parseChannelInput, parseDeploymentInput } from "./domain.ts";
 import { Store } from "./store.ts";
 
 const minute = 60_000;
@@ -109,4 +110,107 @@ describe("buildPresentation", () => {
     ]);
     expect(onMix.at(-1)).toMatchObject({ id: `${mix.id}:5768`, itemId: "film", startsAt: at(50), endsAt: at(60) });
   });
+});
+
+it("cycles successive media and playlist runs, repeats segments, and honours a final fill segment", async () => {
+  const store = new Store(":memory:");
+  try {
+    const deployment = store.createDeployment(parseDeploymentInput({ name: "Schedule", timezone: "UTC", seekPolicy: "live", skin: "mars-cable", uiScale: "large", gallery: true }));
+    const channel = store.createChannel(deployment.id, parseChannelInput({ number: 1, name: "Main" }));
+    const start = "2026-12-14T09:00:00.000Z";
+    const create = (startsAt: string, endsAt: string, fill: boolean) => store.createBlock(channel.id, parseBlockInput({
+      startsAt, endsAt, title: "Mix", segments: [
+        { mediaId: "a", durationSeconds: 60, repeat: 2 },
+        { playlistId: "pl", repeat: fill ? "fill" : 1 },
+      ], ...(fill ? { seekPolicy: "restart" } : {}),
+    }));
+    const cycle = create(start, "2026-12-14T09:08:30Z", false);
+    const tail = create("2026-12-14T09:15:00Z", "2026-12-14T09:21:30Z", true);
+    const source = catalog([fileMedia("a", "video/mp4"), fileMedia("b", "video/mp4"), fileMedia("c", "video/mp4")], [{
+      id: "pl", version: 1, name: "Run", description: "", createdBy: "", createdAt: "", updatedAt: "", items: [
+        { id: "two", position: 2, playlistId: "pl", mediaId: "c", title: "C", subtitle: "", durationSeconds: 60 },
+        { id: "one", position: 1, playlistId: "pl", mediaId: "b", title: "B", subtitle: "", durationSeconds: 60 },
+      ],
+    }]);
+    const presentation = await buildPresentation(store, source, deployment.id, new Date(start));
+    const forBlock = (id: string) => presentation.occurrences.filter((item) => item.blockId === id);
+    expect(presentation).toMatchObject({ skin: "mars-cable", uiScale: "large", gallery: true });
+    expect(forBlock(cycle.id).map((item) => item.title)).toEqual(["a", "a", "B", "C", "a", "a", "B", "C", "a"]);
+    expect(forBlock(cycle.id).at(-1)).toMatchObject({ startsAt: "2026-12-14T09:08:00.000Z", endsAt: cycle.endsAt, seekPolicy: "live" });
+    expect(forBlock(tail.id).map((item) => item.title)).toEqual(["a", "a", "B", "C", "B", "C", "B"]);
+    expect(forBlock(tail.id).at(-1)).toMatchObject({ seekPolicy: "restart", endsAt: tail.endsAt });
+  } finally { store.close(); }
+});
+
+it("fills a :30 slot with whole programmes, bumpers and exact looping slate, with stable IDs and audio", async () => {
+  const store = new Store(":memory:");
+  try {
+    const deployment = store.createDeployment(parseDeploymentInput({ name: "Schedule", timezone: "UTC", seekPolicy: "live", bumperPools: [
+      { id: "spots", order: "ordered", items: [{ mediaId: "spot", durationSeconds: 150 }, { mediaId: "short", durationSeconds: 100 }], slateMediaId: "slate" },
+    ] }));
+    const channel = store.createChannel(deployment.id, parseChannelInput({ number: 1, name: "Main", audioBed: { tracks: [{ mediaId: "song", durationSeconds: 63.5 }], level: 0.4, policy: "replace" } }));
+    const block = store.createBlock(channel.id, parseBlockInput({ startsAt: "2026-12-14T12:03:00Z", endsAt: "2026-12-14T12:22:00Z", segments: [{ mediaId: "main", durationSeconds: 420 }], padding: { intervalMinutes: 30, poolId: "spots" } }));
+    const files = [
+      fileMedia("main", "video/mp4"), { ...fileMedia("spot", "video/mp4"), artist: "Artist", credit: "Source" },
+      fileMedia("short", "video/mp4"), fileMedia("slate", "video/mp4"), fileMedia("song", "audio/mpeg"),
+    ];
+    const source = catalog(files, []);
+    const now = new Date("2026-12-14T12:28:00Z");
+    const result = await buildPresentation(store, source, deployment.id, now);
+    expect(result.blocks).toMatchObject([{ id: block.id, endsAt: "2026-12-14T12:30:00.000Z" }]);
+    expect(result.occurrences.map((item) => [item.kind, item.title, (Date.parse(item.endsAt) - Date.parse(item.startsAt)) / 1000])).toEqual([
+      ["program", "main", 420], ["program", "main", 420], ["program", "main", 420],
+      ["bumper", "spot", 150], ["bumper", "short", 100], ["bumper", "short", 100], ["slate", "slate", 10],
+    ]);
+    expect(result.occurrences[3]).toMatchObject({ artist: "Artist", credit: "Source", artifactRevision: files[1]!.artifact!.digest, loop: false, seekPolicy: "live" });
+    expect(result.occurrences.at(-1)).toMatchObject({ loop: true, audioBed: { startsAt: block.startsAt, level: 0.4, policy: "replace", tracks: [{ mediaId: "song", durationSeconds: 63.5 }] } });
+    const again = await buildPresentation(store, source, deployment.id, new Date(now.getTime() + 1000));
+    expect(again.occurrences.map((item) => item.id)).toEqual(result.occurrences.map((item) => item.id));
+    const updatedSource = catalog([{ ...files[0]!, artifact: { ...files[0]!.artifact!, digest: "b".repeat(64) } }, ...files.slice(1)], []);
+    const updated = await buildPresentation(store, updatedSource, deployment.id, now);
+    expect(updated.occurrences[0]).toMatchObject({ id: result.occurrences[0]!.id, artifactRevision: "b".repeat(64) });
+  } finally { store.close(); }
+});
+
+it("places pods between items in a whole playlist run and never pads over another block", async () => {
+  const store = new Store(":memory:");
+  try {
+    const deployment = store.createDeployment(parseDeploymentInput({ name: "Schedule", timezone: "UTC", bumperPools: [{ id: "pods", items: [{ mediaId: "ident", durationSeconds: 60 }] }] }));
+    const channel = store.createChannel(deployment.id, parseChannelInput({ number: 1, name: "Main" }));
+    const first = store.createBlock(channel.id, parseBlockInput({ startsAt: "2026-12-14T12:00:00Z", endsAt: "2026-12-14T12:09:00Z", playlistId: "pl", padding: { intervalMinutes: 30, breakSeconds: 90 } }));
+    const booked = store.createBlock(channel.id, parseBlockInput({ startsAt: "2026-12-14T12:12:00Z", endsAt: "2026-12-14T12:20:00Z", mediaId: "main" }));
+    const source = catalog([fileMedia("main", "video/mp4"), fileMedia("ident", "video/mp4")], [{
+      id: "pl", version: 1, name: "Shows", description: "", createdBy: "", createdAt: "", updatedAt: "", items: [
+        { id: "a", position: 1, playlistId: "pl", mediaId: "main", title: "Alpha", subtitle: "", durationSeconds: 240 },
+        { id: "b", position: 2, playlistId: "pl", mediaId: "main", title: "Beta", subtitle: "", durationSeconds: 240 },
+      ],
+    }]);
+    const result = await buildPresentation(store, source, deployment.id, new Date("2026-12-14T12:05:00Z"));
+    expect(result.occurrences.slice(0, 4).map((item) => [item.kind, item.title, item.startsAt, item.endsAt])).toEqual([
+      ["program", "Alpha", "2026-12-14T12:00:00.000Z", "2026-12-14T12:04:00.000Z"],
+      ["bumper", "ident", "2026-12-14T12:04:00.000Z", "2026-12-14T12:05:00.000Z"],
+      ["slate", "Station slate", "2026-12-14T12:05:00.000Z", "2026-12-14T12:05:30.000Z"],
+      ["program", "Beta", "2026-12-14T12:05:30.000Z", "2026-12-14T12:09:30.000Z"],
+    ]);
+    expect(result.occurrences.at(-2)).toMatchObject({ blockId: first.id, kind: "slate", endsAt: booked.startsAt });
+    expect(result.occurrences.at(-1)).toMatchObject({ blockId: booked.id, startsAt: booked.startsAt });
+  } finally { store.close(); }
+});
+
+it.each([
+  ["spring gap", "2026-03-08T06:48:00Z", "2026-03-08T06:57:00Z", 30, "2026-03-08T07:00:00.000Z"],
+  ["autumn fold", "2026-11-01T05:48:00Z", "2026-11-01T05:57:00Z", 30, "2026-11-01T06:00:00.000Z"],
+  ["second folded hour", "2026-11-01T06:03:00Z", "2026-11-01T06:14:00Z", 30, "2026-11-01T06:30:00.000Z"],
+  ["custom local grid", "2026-03-08T06:06:00Z", "2026-03-08T06:14:00Z", 17, "2026-03-08T06:25:00.000Z"],
+  ["already aligned", "2026-03-08T07:24:00Z", "2026-03-08T07:30:00Z", 30, "2026-03-08T07:30:00.000Z"],
+])("aligns slots by local wall clock: %s", async (_label, startsAt, endsAt, intervalMinutes, boundary) => {
+  const store = new Store(":memory:");
+  try {
+    const deployment = store.createDeployment(parseDeploymentInput({ name: "Schedule", timezone: "America/New_York" }));
+    const channel = store.createChannel(deployment.id, parseChannelInput({ number: 1, name: "Main" }));
+    store.createBlock(channel.id, parseBlockInput({ startsAt, endsAt, mediaId: "main", padding: { intervalMinutes } }));
+    const result = await buildPresentation(store, catalog([fileMedia("main", "video/mp4")], []), deployment.id, new Date(startsAt));
+    expect(result.blocks[0]?.endsAt).toBe(boundary);
+    expect(result.occurrences.at(-1)?.endsAt).toBe(boundary);
+  } finally { store.close(); }
 });

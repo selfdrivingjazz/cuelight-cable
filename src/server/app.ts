@@ -12,9 +12,11 @@ import {
   parseDeploymentInput,
   parseProgramInput,
   versionFromIfMatch,
+  type AudioBed,
+  type BumperPool,
   type Deployment,
 } from "./domain.ts";
-import { buildPresentation } from "./presentation.ts";
+import { buildPresentation, playableMedia } from "./presentation.ts";
 import type { Store } from "./store.ts";
 
 export interface AppOptions {
@@ -46,6 +48,24 @@ export function createApp({ store, cuelight, catalog, publicUrl, distDir }: AppO
   const app = new Hono();
   const withGuide = (deployment: Deployment) => ({ ...deployment, guideUrl: guideUrl(publicUrl, deployment.id) });
   const ifMatch = (c: Context) => versionFromIfMatch(c.req.header("If-Match"));
+
+  async function validateBed(bed: AudioBed | null | undefined) {
+    for (const id of new Set(bed?.tracks.map((track) => track.mediaId))) {
+      const media = await catalog.media(id);
+      if (media?.kind !== "file" || !media.artifact?.mediaType.toLowerCase().startsWith("audio/") || (media.artifact.state && media.artifact.state !== "ready")) {
+        throw new ValidationError("audioBed", `Choose a playable audio file: ${id}`);
+      }
+    }
+  }
+
+  async function validatePools(pools: BumperPool[] | undefined) {
+    const ids = new Set((pools ?? []).flatMap((pool) => [...pool.items.map((item) => item.mediaId), ...(pool.slateMediaId ? [pool.slateMediaId] : [])]));
+    await Promise.all([...ids].map(async (id) => {
+      const media = await catalog.media(id);
+      const playable = media && playableMedia(media);
+      if (playable?.kind !== "video" && playable?.kind !== "image") throw new ValidationError("bumperPools", `Choose a playable video or image: ${id}`);
+    }));
+  }
 
   app.onError((error, c) => errorResponse(c, error));
 
@@ -91,7 +111,9 @@ export function createApp({ store, cuelight, catalog, publicUrl, distDir }: AppO
   // Deployments
   app.get("/api/deployments", (c) => c.json({ items: store.listDeployments().map(withGuide) }));
   app.post("/api/deployments", async (c) => {
-    const created = store.createDeployment(parseDeploymentInput(await c.req.json()));
+    const input = parseDeploymentInput(await c.req.json());
+    await validatePools(input.bumperPools);
+    const created = store.createDeployment(input);
     return c.json(withGuide(created), 201, { ETag: etag(created.version) });
   });
   app.get("/api/deployments/:id", (c) => {
@@ -99,7 +121,10 @@ export function createApp({ store, cuelight, catalog, publicUrl, distDir }: AppO
     return c.json(withGuide(deployment), 200, { ETag: etag(deployment.version) });
   });
   app.patch("/api/deployments/:id", async (c) => {
-    const updated = store.updateDeployment(c.req.param("id"), ifMatch(c), parseDeploymentInput(await c.req.json()));
+    const version = ifMatch(c);
+    const input = parseDeploymentInput(await c.req.json());
+    await validatePools(input.bumperPools);
+    const updated = store.updateDeployment(c.req.param("id"), version, input);
     return c.json(withGuide(updated), 200, { ETag: etag(updated.version) });
   });
   app.delete("/api/deployments/:id", (c) => {
@@ -127,7 +152,9 @@ export function createApp({ store, cuelight, catalog, publicUrl, distDir }: AppO
   // Channels
   app.get("/api/deployments/:id/channels", (c) => c.json({ items: store.listChannels(c.req.param("id")) }));
   app.post("/api/deployments/:id/channels", async (c) => {
-    const created = store.createChannel(c.req.param("id"), parseChannelInput(await c.req.json()));
+    const input = parseChannelInput(await c.req.json());
+    await validateBed(input.audioBed);
+    const created = store.createChannel(c.req.param("id"), input);
     return c.json(created, 201, { ETag: etag(created.version) });
   });
   app.get("/api/channels/:id", (c) => {
@@ -135,7 +162,10 @@ export function createApp({ store, cuelight, catalog, publicUrl, distDir }: AppO
     return c.json(channel, 200, { ETag: etag(channel.version) });
   });
   app.patch("/api/channels/:id", async (c) => {
-    const updated = store.updateChannel(c.req.param("id"), ifMatch(c), parseChannelInput(await c.req.json()));
+    const version = ifMatch(c);
+    const input = parseChannelInput(await c.req.json());
+    await validateBed(input.audioBed);
+    const updated = store.updateChannel(c.req.param("id"), version, input);
     return c.json(updated, 200, { ETag: etag(updated.version) });
   });
   app.delete("/api/channels/:id", (c) => {
@@ -146,7 +176,9 @@ export function createApp({ store, cuelight, catalog, publicUrl, distDir }: AppO
   // Blocks
   app.get("/api/channels/:id/blocks", (c) => c.json({ items: store.listBlocks(c.req.param("id")) }));
   app.post("/api/channels/:id/blocks", async (c) => {
-    const created = store.createBlock(c.req.param("id"), parseBlockInput(await c.req.json()));
+    const input = parseBlockInput(await c.req.json());
+    await validateBed(input.audioBed);
+    const created = store.createBlock(c.req.param("id"), input);
     return c.json(created, 201, { ETag: etag(created.version) });
   });
   app.get("/api/blocks/:id", (c) => {
@@ -154,7 +186,10 @@ export function createApp({ store, cuelight, catalog, publicUrl, distDir }: AppO
     return c.json(block, 200, { ETag: etag(block.version) });
   });
   app.patch("/api/blocks/:id", async (c) => {
-    const updated = store.updateBlock(c.req.param("id"), ifMatch(c), parseBlockInput(await c.req.json()));
+    const version = ifMatch(c);
+    const input = parseBlockInput(await c.req.json());
+    await validateBed(input.audioBed);
+    const updated = store.updateBlock(c.req.param("id"), version, input);
     return c.json(updated, 200, { ETag: etag(updated.version) });
   });
   app.delete("/api/blocks/:id", (c) => {

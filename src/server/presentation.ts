@@ -1,13 +1,11 @@
 import { createHash } from "node:crypto";
-import type { CuelightCatalog } from "./cuelight.ts";
-import { normalizeGuideDensity, normalizeTheme, normalizeTimezone, type Block, type GuideDensity, type Theme } from "./domain.ts";
+import type { CuelightCatalog, CuelightMedia, CuelightPlaylist } from "./cuelight.ts";
+import { type AudioBed, type Block, type BumperPool, type GuideDensity, type SeekPolicy, type Theme, type UiScale } from "./domain.ts";
 import type { Store } from "./store.ts";
 
-/** Guide protocol version reported to the guide. */
 export const guideBridgeProtocol = "2";
-
-/** Keeps the programme currently on air (and its predecessor) in the window. */
-const guideLookbackMs = 60 * 60_000;
+const minuteMs = 60_000;
+const guideLookbackMs = 60 * minuteMs;
 
 export interface PresentationChannel {
   id: string;
@@ -25,20 +23,23 @@ export interface PresentationBlock {
   startsAt: string;
   endsAt: string;
   title: string;
-  source: "playlist" | "media";
+  source: "playlist" | "media" | "segments";
 }
 
-/**
- * Playable Cuelight media. The guide fetches files from
- * `{api}/app/media/{mediaId}/content` and frames web pages at `url`.
- */
 export type PresentationMedia =
   | { kind: "video"; mediaId: string; mime: "video/mp4" }
   | { kind: "image"; mediaId: string; mime: "image/jpeg" | "image/png" | "image/webp" }
-  | { kind: "web"; mediaId: string; url: string };
+  | { kind: "web"; mediaId: string; url: string }
+  | { kind: "slate" };
+
+export interface PresentationAudioBed extends AudioBed {
+  startsAt: string;
+  tracks: (AudioBed["tracks"][number] & { artifactRevision?: string })[];
+}
 
 export interface PresentationProgram {
   id: string;
+  kind: "program" | "bumper" | "slate";
   blockId: string;
   itemId?: string;
   itemPosition?: number;
@@ -48,15 +49,20 @@ export interface PresentationProgram {
   endsAt: string;
   title: string;
   subtitle?: string;
+  artist?: string;
+  credit?: string;
+  artifactRevision?: string;
   media: PresentationMedia;
-  placard: "always" | "start" | "never";
+  seekPolicy: SeekPolicy;
+  audioBed?: PresentationAudioBed;
+  placard: "start";
   fit: "fit" | "fill";
   loop: boolean;
   muted: boolean;
   volume: number;
 }
 
-/** The document the guide parses (presentationSchema in src/guide/presentation.ts). */
+/** The document parsed by the guide. */
 export interface Presentation {
   revision: { id: string; digest: string; generatedAt: string; timezone: string; stale: boolean; guideDensity: GuideDensity };
   channels: PresentationChannel[];
@@ -64,125 +70,237 @@ export interface Presentation {
   occurrences: PresentationProgram[];
   bridge: { protocolVersion: string; state: "online" };
   theme: Theme;
+  skin: string;
+  uiScale: UiScale;
+  gallery: boolean;
+  seekPolicy: SeekPolicy;
 }
 
-function orElse<T>(normalize: () => T, fallback: T): T {
-  try {
-    return normalize();
-  } catch {
-    return fallback;
-  }
-}
-
-/** Maps a Cuelight media item to a guide-playable descriptor; undefined when the guide cannot play it. */
-export function playableMedia(media: { id: string; kind: string; url?: string; artifact?: { mediaType: string; state?: string } }): PresentationMedia | undefined {
+/** Maps catalog media to what Cable can actually play in the browser. */
+export function playableMedia(media: CuelightMedia): PresentationMedia | undefined {
   if (media.kind === "web") return media.url && /^https?:\/\//i.test(media.url) ? { kind: "web", mediaId: media.id, url: media.url } : undefined;
-  if (media.kind !== "file" || !media.artifact) return undefined;
-  if (media.artifact.state !== undefined && media.artifact.state !== "ready") return undefined;
-  const mime = media.artifact.mediaType.trim().toLowerCase();
+  const mime = readyMime(media);
   if (mime === "video/mp4") return { kind: "video", mediaId: media.id, mime };
   if (mime === "image/jpeg" || mime === "image/png" || mime === "image/webp") return { kind: "image", mediaId: media.id, mime };
   return undefined;
 }
 
-/**
- * Computes the live guide document for a deployment over now-1h through the
- * guide horizon. Programmes whose media is missing or not playable by the
- * guide are omitted rather than failing the whole guide.
- */
+function readyMime(media: CuelightMedia | undefined): string | undefined {
+  const artifact = media?.artifact;
+  return artifact && (!artifact.state || artifact.state === "ready") ? artifact.mediaType.trim().toLowerCase() : undefined;
+}
+
+type Art = Pick<PresentationProgram, "title" | "artist" | "credit" | "artifactRevision" | "media" | "fit" | "loop" | "muted" | "volume">;
+type Item = { ms: number; art?: Art; itemId?: string; itemPosition?: number; subtitle?: string };
+type Run = { items: Item[]; ms: number; repeat: number | "fill" };
+type Fill = { spots: (Art & { ms: number })[]; slate: Art };
+type Resolve = (id: string) => Promise<CuelightMedia | undefined>;
+const ms = (seconds: number) => Math.max(1, Math.round(seconds * 1000));
+
+function artwork(media: CuelightMedia | undefined, title?: string): Art | undefined {
+  if (!media) return undefined;
+  const playable = playableMedia(media);
+  if (!playable) return undefined;
+  const { credit, source } = media as CuelightMedia & { credit?: string; source?: string };
+  // Before the catalog has a credit field, its imported descriptions carry a
+  // leading byline followed by a Source: line. Explicit Credit: also works.
+  const lines = media.description?.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const tagged = lines?.find((line) => /^Credit:/i.test(line))?.slice(7).trim();
+  const sourceLine = lines?.findIndex((line) => /^Source:/i.test(line));
+  const byline = sourceLine === 1 || sourceLine === 2 ? lines?.[0] : undefined;
+  const web = playable.kind === "web";
+  return {
+    title: title || media.title, artist: media.artist || (web ? byline : undefined),
+    credit: credit || tagged || (web ? (sourceLine === 2 ? lines?.[1] : undefined) || source || new URL(playable.url).hostname : byline || source),
+    artifactRevision: media.artifact?.digest, media: playable,
+    fit: media.playback?.fit ?? "fill", loop: media.playback?.loop ?? true,
+    muted: media.playback?.muted ?? false, volume: media.playback?.volume ?? 100,
+  };
+}
+
+/** Round up to an on-air wall-clock mark, anchored at local midnight. Walk
+ * real instants so skipped labels do not exist and repeated labels air twice. */
+function padToNext(end: number, interval: number, clock: Intl.DateTimeFormat): number {
+  for (let at = Math.ceil(end / minuteMs) * minuteMs; ; at += minuteMs) {
+    const parts = clock.formatToParts(at);
+    const hours = Number(parts.find((part) => part.type === "hour")!.value);
+    const minutes = Number(parts.find((part) => part.type === "minute")!.value);
+    if ((hours * 60 + minutes) % interval === 0) return at;
+  }
+}
+
+async function resolveBed(resolve: Resolve, bed: AudioBed | null | undefined, startsAt: string): Promise<PresentationAudioBed | undefined> {
+  if (!bed) return undefined;
+  const tracks = (await Promise.all(bed.tracks.map(async (track) => {
+    const media = await resolve(track.mediaId);
+    return readyMime(media)?.startsWith("audio/") ? { ...track, artifactRevision: media?.artifact?.digest } : undefined;
+  }))).filter((track) => track !== undefined);
+  return tracks.length ? { ...bed, startsAt, tracks } : undefined;
+}
+
+async function resolveFill(resolve: Resolve, pool: BumperPool | undefined, seed: string): Promise<Fill> {
+  const candidates = await Promise.all((pool?.items ?? []).map(async (spot, index) => {
+    const art = artwork(await resolve(spot.mediaId));
+    if (!art || art.media.kind === "web") return undefined;
+    return { ...art, loop: false, ms: ms(spot.durationSeconds), rank: pool?.order === "shuffle" ? createHash("sha256").update(`${seed}:${index}`).digest("hex") : "" };
+  }));
+  const spots = candidates.filter((item) => item !== undefined);
+  if (pool?.order === "shuffle") spots.sort((a, b) => a.rank.localeCompare(b.rank));
+  const slate = pool?.slateMediaId ? artwork(await resolve(pool.slateMediaId)) : undefined;
+  return { spots, slate: slate && slate.media.kind !== "web" ? { ...slate, loop: true } : { title: "Station slate", media: { kind: "slate" }, fit: "fit", loop: true, muted: true, volume: 0 } };
+}
+
+/** Compile stable slots in a moving window without replaying old rotations. */
 export async function buildPresentation(store: Store, catalog: CuelightCatalog, deploymentId: string, now = new Date()): Promise<Presentation> {
   const deployment = store.deployment(deploymentId);
-  const theme = orElse(() => normalizeTheme(deployment.theme), "nebula");
-  const timezone = orElse(() => normalizeTimezone(deployment.timezone), "UTC");
-  const guideDensity = orElse(() => normalizeGuideDensity(deployment.guideDensity), "half-hour");
-  const horizonMs = deployment.guideHorizonSeconds > 0 ? deployment.guideHorizonSeconds * 1000 : 24 * 60 * 60_000;
+  const { theme, timezone, guideDensity, skin, uiScale, gallery, seekPolicy } = deployment;
   const windowStart = now.getTime() - guideLookbackMs;
-  const windowEnd = now.getTime() + horizonMs;
-  const mediaCache = new Map<string, Promise<PresentationMedia | undefined>>();
-  const resolveMedia = (mediaId: string) => {
-    let resolved = mediaCache.get(mediaId);
-    if (!resolved) {
-      resolved = catalog.media(mediaId).then((media) => (media ? playableMedia(media) : undefined));
-      mediaCache.set(mediaId, resolved);
+  const windowEnd = now.getTime() + deployment.guideHorizonSeconds * 1000;
+  const clock = new Intl.DateTimeFormat("en", { timeZone: timezone, hourCycle: "h23", hour: "numeric", minute: "numeric" });
+  const mediaCache = new Map<string, Promise<CuelightMedia | undefined>>();
+  const resolve: Resolve = (id) => {
+    let request = mediaCache.get(id);
+    if (!request) {
+      request = catalog.media(id);
+      mediaCache.set(id, request);
     }
-    return resolved;
+    return request;
   };
-
+  const playlistCache = new Map<string, Promise<CuelightPlaylist | undefined>>();
+  const getPlaylist: CuelightCatalog["playlist"] = (id) => {
+    let request = playlistCache.get(id);
+    if (!request) {
+      request = catalog.playlist(id);
+      playlistCache.set(id, request);
+    }
+    return request;
+  };
   const channels: PresentationChannel[] = [];
   const blocks: PresentationBlock[] = [];
   const occurrences: PresentationProgram[] = [];
   for (const channel of store.listChannels(deploymentId)) {
     channels.push({ id: channel.id, number: channel.number, name: channel.name, callsign: channel.callsign, accent: channel.accent, enabled: channel.enabled, ...(channel.standby ? { standbyMessage: "Standby" } : {}) });
-    for (const block of store.listBlocks(channel.id)) {
-      const startsAt = Date.parse(block.startsAt);
-      const endsAt = Date.parse(block.endsAt);
-      if (endsAt <= windowStart || startsAt >= windowEnd || endsAt <= startsAt) continue;
-      occurrences.push(...await blockPrograms(catalog, resolveMedia, block, startsAt, endsAt, windowStart, windowEnd));
-      blocks.push({ id: block.id, channelId: channel.id, startsAt: block.startsAt, endsAt: block.endsAt, title: block.title, source: block.mediaId ? "media" : "playlist" });
+    const authored = store.listBlocks(channel.id);
+    for (const [index, block] of authored.entries()) {
+      const blockStart = Date.parse(block.startsAt);
+      if (blockStart >= windowEnd) break;
+      const authoredEnd = Date.parse(block.endsAt);
+      const next = authored[index + 1];
+      // Padding can claim otherwise empty air, never an adjacent booked slot.
+      const blockEnd = Math.min(block.padding ? padToNext(authoredEnd, block.padding.intervalMinutes, clock) : authoredEnd, next ? Date.parse(next.startsAt) : Infinity);
+      if (blockEnd <= windowStart || blockEnd <= blockStart) continue;
+      const pool = block.padding?.poolId ? deployment.bumperPools.find((pool) => pool.id === block.padding?.poolId) : deployment.bumperPools[0];
+      const [runs, bed, fill] = await Promise.all([
+        resolveRuns(resolve, getPlaylist, block, authoredEnd - blockStart),
+        resolveBed(resolve, block.audioBed === undefined ? channel.audioBed : block.audioBed, block.startsAt),
+        block.padding && resolveFill(resolve, pool, block.id),
+      ]);
+      compile({ block, blockStart, blockEnd, windowStart, windowEnd, runs, bed, fill, seekPolicy: block.seekPolicy ?? seekPolicy, out: occurrences });
+      blocks.push({ id: block.id, channelId: channel.id, startsAt: block.startsAt, endsAt: new Date(blockEnd).toISOString(), title: block.title, source: block.segments.length !== 1 ? "segments" : block.segments[0]!.mediaId ? "media" : "playlist" });
     }
   }
-
-  // The revision digest identifies the authored content, not the request
-  // time, so the guide can tell when the schedule actually changed.
-  const content = JSON.stringify({ deploymentId: deployment.id, version: deployment.version, theme, timezone, guideDensity, channels, blocks, occurrences });
-  const digest = createHash("sha256").update(content).digest("hex");
-  return {
-    revision: { id: digest, digest: `sha256:${digest}`, generatedAt: now.toISOString(), timezone, stale: false, guideDensity },
-    channels,
-    blocks,
-    occurrences,
-    bridge: { protocolVersion: guideBridgeProtocol, state: "online" },
-    theme,
-  };
+  const content = { theme, timezone, guideDensity, skin, uiScale, gallery, seekPolicy, channels, blocks, occurrences };
+  const digest = createHash("sha256").update(JSON.stringify({ deploymentId, version: deployment.version, ...content })).digest("hex");
+  return { ...content, revision: { id: digest, digest: `sha256:${digest}`, generatedAt: now.toISOString(), timezone, stale: false, guideDensity }, bridge: { protocolVersion: guideBridgeProtocol, state: "online" } };
 }
 
-async function blockPrograms(catalog: CuelightCatalog, resolveMedia: (mediaId: string) => Promise<PresentationMedia | undefined>, block: Block, blockStart: number, blockEnd: number, windowStart: number, windowEnd: number): Promise<PresentationProgram[]> {
-  const program = (media: PresentationMedia, fields: Pick<PresentationProgram, "id" | "title"> & Partial<PresentationProgram>, startsAt: number, endsAt: number): PresentationProgram => ({
-    blockId: block.id,
-    channelId: block.channelId,
-    startsAt: new Date(startsAt).toISOString(),
-    endsAt: new Date(endsAt).toISOString(),
-    media,
-    placard: "start",
-    fit: "fill",
-    loop: true,
-    muted: false,
-    volume: 100,
-    ...fields,
-  });
+async function resolveRuns(resolve: Resolve, playlist: CuelightCatalog["playlist"], block: Block, authoredMs: number): Promise<Run[]> {
+  const runs = await Promise.all(block.segments.map(async (segment) => {
+    let items: Item[];
+    if (segment.mediaId) {
+      const media = await resolve(segment.mediaId);
+      const art = artwork(media, block.segments.length === 1 ? block.title : undefined);
+      if (art && segment.durationSeconds === undefined) art.loop = true;
+      items = [{ ms: segment.durationSeconds === undefined ? authoredMs : ms(segment.durationSeconds), art }];
+    } else {
+      const source = await playlist(segment.playlistId!);
+      const ordered = source?.items.filter((item) => item.durationSeconds > 0).sort((a, b) => a.position - b.position || a.id.localeCompare(b.id)) ?? [];
+      items = await Promise.all(ordered.map(async (item) => ({ ms: ms(item.durationSeconds), art: item.mediaId ? artwork(await resolve(item.mediaId), item.title) : undefined, itemId: item.id, itemPosition: item.position, subtitle: item.subtitle || undefined })));
+    }
+    return { items, ms: items.reduce((sum, item) => sum + item.ms, 0), repeat: segment.repeat ?? 1 };
+  }));
+  return runs.filter((run) => run.ms > 0);
+}
 
-  if (block.mediaId) {
-    const media = await resolveMedia(block.mediaId);
-    return media ? [program(media, { id: block.id, title: block.title }, blockStart, blockEnd)] : [];
-  }
-  if (!block.playlistId) return [];
-  const playlist = await catalog.playlist(block.playlistId);
-  if (!playlist) return [];
-  // Items rotate in position order, each for its Cuelight duration (file or
-  // web alike); an item the guide cannot play keeps its slot but is omitted.
-  const items = playlist.items
-    .filter((item) => item.mediaId && item.durationSeconds > 0)
-    .sort((left, right) => left.position - right.position || left.id.localeCompare(right.id));
-  if (items.length === 0) return [];
+interface CompileOptions {
+  block: Block;
+  blockStart: number;
+  blockEnd: number;
+  windowStart: number;
+  windowEnd: number;
+  runs: Run[];
+  bed?: PresentationAudioBed;
+  fill?: Fill;
+  seekPolicy: SeekPolicy;
+  out: PresentationProgram[];
+}
 
-  const out: PresentationProgram[] = [];
+function compile({ block, blockStart, blockEnd, windowStart, windowEnd, runs, bed, fill, seekPolicy, out }: CompileOptions) {
   let cursor = blockStart;
-  let occurrence = 1;
-  // Long blocks (months) skip whole rotations that ended before the window.
-  const cycleMs = items.reduce((total, item) => total + item.durationSeconds * 1000, 0);
-  const skippedCycles = Math.max(0, Math.floor((windowStart - blockStart) / cycleMs));
-  cursor += skippedCycles * cycleMs;
-  occurrence += skippedCycles * items.length;
-  for (; cursor < blockEnd && cursor < windowEnd; occurrence++) {
-    const item = items[(occurrence - 1) % items.length]!;
-    const itemEnd = Math.min(cursor + item.durationSeconds * 1000, blockEnd);
-    if (itemEnd > windowStart) {
-      const media = await resolveMedia(item.mediaId!);
-      if (media) {
-        out.push(program(media, { id: `${block.id}:${occurrence}`, itemId: item.id, itemPosition: item.position, occurrence, title: item.title, ...(item.subtitle ? { subtitle: item.subtitle } : {}) }, cursor, itemEnd));
+  let ordinal = 0;
+  const pod = block.padding?.breakSeconds ? ms(block.padding.breakSeconds) : 0;
+  const horizonEnd = Math.min(blockEnd, windowEnd);
+  const emit = (kind: PresentationProgram["kind"], art: Art | undefined, start: number, end: number, index: number, item?: Item) => {
+    if (!art || start >= windowEnd || end <= windowStart) return;
+    const single = !fill && block.segments.length === 1 && block.segments[0]!.mediaId && block.segments[0]!.durationSeconds === undefined;
+    out.push({ ...art, id: kind === "program" ? single ? block.id : `${block.id}:${index}` : `${block.id}:${kind}:${start}`, kind, channelId: block.channelId, blockId: block.id, startsAt: new Date(start).toISOString(), endsAt: new Date(end).toISOString(), seekPolicy, audioBed: bed, placard: "start", ...(item?.itemId ? { itemId: item.itemId, itemPosition: item.itemPosition, occurrence: index } : {}), ...(item?.subtitle ? { subtitle: item.subtitle } : {}) });
+  };
+  const insertFill = (length: number) => {
+    const end = cursor + length;
+    if (fill && cursor < windowEnd && end > windowStart) {
+      const spots = fill.spots;
+      let next = 0;
+      while (cursor < end && cursor < windowEnd) {
+        let spot: Fill["spots"][number] | undefined;
+        for (let attempt = 0; attempt < spots.length; attempt++) {
+          const candidate = spots[next]!;
+          next = (next + 1) % spots.length;
+          if (candidate.ms <= end - cursor) { spot = candidate; break; }
+        }
+        if (!spot) {
+          emit("slate", fill.slate, cursor, end, 0);
+          break;
+        }
+        emit("bumper", spot, cursor, cursor + spot.ms, 0);
+        cursor += spot.ms;
       }
     }
-    cursor = itemEnd;
+    cursor = end;
+  };
+  const runMs = (run: Run) => run.ms + pod * run.items.length;
+  const playRun = (run: Run): boolean => {
+    if (fill && cursor + runMs(run) - (ordinal === 0 ? pod : 0) > blockEnd) return false;
+    for (const item of run.items) {
+      if (cursor >= horizonEnd) break;
+      if (ordinal > 0 && pod) insertFill(pod);
+      const end = Math.min(cursor + item.ms, blockEnd);
+      emit("program", item.art, cursor, end, ++ordinal, item);
+      cursor = end;
+    }
+    return true;
+  };
+  const playRepeats = (run: Run, count: number): boolean => {
+    const available = Math.min(windowStart, blockEnd) - cursor + (ordinal === 0 ? pod : 0);
+    const skip = Math.max(0, Math.min(count, Math.floor(available / runMs(run))));
+    if (skip) {
+      cursor += skip * runMs(run) - (ordinal === 0 ? pod : 0);
+      ordinal += skip * run.items.length;
+    }
+    for (let turn = skip; turn < count && cursor < horizonEnd; turn++) if (!playRun(run)) return false;
+    return true;
+  };
+  const cycleMs = runs.reduce((sum, run) => sum + (run.repeat === "fill" ? 0 : runMs(run) * run.repeat), 0);
+  if (runs.length && !runs.some((run) => run.repeat === "fill")) {
+    const skip = Math.max(0, Math.floor((Math.min(windowStart, blockEnd) - cursor + pod) / cycleMs));
+    if (skip) {
+      cursor += skip * cycleMs - pod;
+      ordinal = skip * runs.reduce((count, run) => count + run.items.length * (run.repeat as number), 0);
+    }
   }
-  return out;
+  cycle: while (runs.length && cursor < horizonEnd) {
+    for (const run of runs) {
+      if (!playRepeats(run, run.repeat === "fill" ? Infinity : run.repeat)) break cycle;
+    }
+  }
+  if (fill && cursor < horizonEnd) insertFill(blockEnd - cursor);
 }

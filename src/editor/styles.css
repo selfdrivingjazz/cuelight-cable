@@ -50,3 +50,7 @@ summary { cursor: pointer; color: var(--accent); }
 .tile img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 4px; background: #000; }
 .tile span { font-size: .85rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tile small { color: var(--muted); }
+.entry { min-inline-size: 0; padding: 10px 14px 14px; margin: 0 0 10px; border: 1px solid var(--border); border-radius: 8px; }
+.entry legend { padding-inline: 6px; font-weight: 600; }
+.entry > .actions { margin-top: 8px; }
+tr.past:has(.form) td { opacity: 1; }

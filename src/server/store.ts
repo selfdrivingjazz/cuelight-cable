@@ -6,8 +6,15 @@ import {
   ConflictError,
   NotFoundError,
   OverlapError,
+  ValidationError,
+  type AudioBed,
   type Block,
   type BlockInput,
+  type BlockSegment,
+  type BumperPool,
+  type Padding,
+  type SeekPolicy,
+  type UiScale,
   type Channel,
   type ChannelInput,
   type Deployment,
@@ -95,11 +102,51 @@ const migrations = [
     CHECK (ends_at > starts_at)
   );
   CREATE INDEX program_entries_channel_time_idx ON program_entries (channel_id, starts_at, id);`,
+  `ALTER TABLE deployments ADD COLUMN skin TEXT NOT NULL DEFAULT 'classic';
+  ALTER TABLE deployments ADD COLUMN ui_scale TEXT NOT NULL DEFAULT 'auto';
+  ALTER TABLE deployments ADD COLUMN seek_policy TEXT NOT NULL DEFAULT 'restart';
+  ALTER TABLE deployments ADD COLUMN gallery INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE deployments ADD COLUMN bumper_pools TEXT NOT NULL DEFAULT '[]';
+  ALTER TABLE channels ADD COLUMN audio_bed TEXT;
+
+  ALTER TABLE blocks RENAME TO legacy_blocks;
+  CREATE TABLE blocks (
+    id TEXT PRIMARY KEY,
+    channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+    title TEXT NOT NULL DEFAULT '',
+    starts_at TEXT NOT NULL,
+    ends_at TEXT NOT NULL,
+    version INTEGER NOT NULL DEFAULT 1 CHECK (version > 0),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    padding TEXT,
+    seek_policy TEXT,
+    audio_bed TEXT,
+    CHECK (ends_at > starts_at)
+  );
+  CREATE TABLE block_segments (
+    block_id TEXT NOT NULL REFERENCES blocks(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL CHECK (position >= 0),
+    playlist_id TEXT,
+    media_id TEXT,
+    duration_seconds REAL,
+    repeat_count INTEGER CHECK (repeat_count > 0),
+    PRIMARY KEY (block_id, position),
+    CHECK ((playlist_id IS NULL) <> (media_id IS NULL))
+  );
+  INSERT INTO blocks (id, channel_id, title, starts_at, ends_at, version, created_at, updated_at)
+    SELECT id, channel_id, title, starts_at, ends_at, version, created_at, updated_at FROM legacy_blocks;
+  INSERT INTO block_segments (block_id, position, playlist_id, media_id, repeat_count)
+    SELECT id, 0, playlist_id, media_id, 1 FROM legacy_blocks;
+  DROP TABLE legacy_blocks;
+  CREATE INDEX blocks_channel_time_idx ON blocks (channel_id, starts_at, id);`,
 ];
 
 type Row = Record<string, SQLInputValue>;
 
 const nullable = (value: SQLInputValue | undefined): string | undefined => (value === null || value === undefined ? undefined : String(value));
+const optionalJson = <T>(value: SQLInputValue | undefined): T | undefined => value == null ? undefined : JSON.parse(String(value)) as T;
+const toJson = (value: unknown): string | null => value === undefined ? null : JSON.stringify(value);
 
 function deploymentRow(row: Row): Deployment {
   return {
@@ -107,6 +154,11 @@ function deploymentRow(row: Row): Deployment {
     name: String(row.name),
     timezone: String(row.timezone),
     theme: String(row.theme) as Theme,
+    skin: String(row.skin),
+    uiScale: String(row.ui_scale) as UiScale,
+    seekPolicy: String(row.seek_policy) as SeekPolicy,
+    gallery: Boolean(row.gallery),
+    bumperPools: JSON.parse(String(row.bumper_pools)) as BumperPool[],
     guideHorizonSeconds: Number(row.guide_horizon_seconds),
     guideDensity: String(row.guide_density) as GuideDensity,
     placardDefaults: JSON.parse(String(row.placard_defaults)) as Record<string, string>,
@@ -130,18 +182,21 @@ function channelRow(row: Row): Channel {
     artworkMediaId: nullable(row.artwork_media_id),
     enabled: Boolean(row.enabled),
     standby: Boolean(row.standby),
+    audioBed: optionalJson<AudioBed>(row.audio_bed),
     version: Number(row.version),
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
   };
 }
 
-function blockRow(row: Row): Block {
+function blockRow(row: Row, segments: BlockSegment[]): Block {
   return {
     id: String(row.id),
     channelId: String(row.channel_id),
-    playlistId: nullable(row.playlist_id),
-    mediaId: nullable(row.media_id),
+    segments,
+    padding: optionalJson<Padding>(row.padding),
+    seekPolicy: nullable(row.seek_policy) as SeekPolicy | undefined,
+    audioBed: optionalJson<AudioBed | null>(row.audio_bed),
     title: String(row.title),
     startsAt: String(row.starts_at),
     endsAt: String(row.ends_at),
@@ -243,17 +298,21 @@ export class Store {
     return deploymentRow(row);
   }
 
+  private deploymentValues(input: DeploymentInput): SQLInputValue[] {
+    return [input.name, input.timezone, input.theme, input.guideHorizonSeconds, input.guideDensity, JSON.stringify(input.placardDefaults), JSON.stringify(input.fallbackMetadata), input.skin ?? "classic", input.uiScale ?? "auto", input.seekPolicy ?? "restart", input.gallery ? 1 : 0, JSON.stringify(input.bumperPools ?? [])];
+  }
+
   createDeployment(input: DeploymentInput): Deployment {
     const id = randomUUID();
     const at = this.stamp();
-    this.db.prepare(`INSERT INTO deployments (id, name, timezone, theme, guide_horizon_seconds, guide_density, placard_defaults, fallback_metadata, version, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`).run(id, input.name, input.timezone, input.theme, input.guideHorizonSeconds, input.guideDensity, JSON.stringify(input.placardDefaults), JSON.stringify(input.fallbackMetadata), at, at);
+    this.db.prepare(`INSERT INTO deployments (id, name, timezone, theme, guide_horizon_seconds, guide_density, placard_defaults, fallback_metadata, skin, ui_scale, seek_policy, gallery, bumper_pools, version, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`).run(id, ...this.deploymentValues(input), at, at);
     return this.deployment(id);
   }
 
   updateDeployment(id: string, expectedVersion: number, input: DeploymentInput): Deployment {
-    this.versioned("deployments", id, expectedVersion, () => this.db.prepare(`UPDATE deployments SET name = ?, timezone = ?, theme = ?, guide_horizon_seconds = ?, guide_density = ?, placard_defaults = ?, fallback_metadata = ?, version = version + 1, updated_at = ?
-      WHERE id = ? AND version = ?`).run(input.name, input.timezone, input.theme, input.guideHorizonSeconds, input.guideDensity, JSON.stringify(input.placardDefaults), JSON.stringify(input.fallbackMetadata), this.stamp(), id, expectedVersion));
+    this.versioned("deployments", id, expectedVersion, () => this.db.prepare(`UPDATE deployments SET name = ?, timezone = ?, theme = ?, guide_horizon_seconds = ?, guide_density = ?, placard_defaults = ?, fallback_metadata = ?, skin = ?, ui_scale = ?, seek_policy = ?, gallery = ?, bumper_pools = ?, version = version + 1, updated_at = ?
+      WHERE id = ? AND version = ?`).run(...this.deploymentValues(input), this.stamp(), id, expectedVersion));
     return this.deployment(id);
   }
 
@@ -286,8 +345,8 @@ export class Store {
     const id = randomUUID();
     const at = this.stamp();
     try {
-      this.db.prepare(`INSERT INTO channels (id, deployment_id, number, name, callsign, description, accent, artwork_media_id, enabled, standby, version, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`).run(id, deploymentId, input.number, input.name, input.callsign, input.description, input.accent, input.artworkMediaId ?? null, input.enabled ? 1 : 0, input.standby ? 1 : 0, at, at);
+      this.db.prepare(`INSERT INTO channels (id, deployment_id, number, name, callsign, description, accent, artwork_media_id, enabled, standby, audio_bed, version, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`).run(id, deploymentId, input.number, input.name, input.callsign, input.description, input.accent, input.artworkMediaId ?? null, input.enabled ? 1 : 0, input.standby ? 1 : 0, toJson(input.audioBed), at, at);
     } catch (error) {
       if (isUniqueViolation(error)) throw new ConflictError(`channel ${input.number} already exists`);
       throw error;
@@ -297,8 +356,8 @@ export class Store {
 
   updateChannel(id: string, expectedVersion: number, input: ChannelInput): Channel {
     try {
-      this.versioned("channels", id, expectedVersion, () => this.db.prepare(`UPDATE channels SET number = ?, name = ?, callsign = ?, description = ?, accent = ?, artwork_media_id = ?, enabled = ?, standby = ?, version = version + 1, updated_at = ?
-        WHERE id = ? AND version = ?`).run(input.number, input.name, input.callsign, input.description, input.accent, input.artworkMediaId ?? null, input.enabled ? 1 : 0, input.standby ? 1 : 0, this.stamp(), id, expectedVersion));
+      this.versioned("channels", id, expectedVersion, () => this.db.prepare(`UPDATE channels SET number = ?, name = ?, callsign = ?, description = ?, accent = ?, artwork_media_id = ?, enabled = ?, standby = ?, audio_bed = ?, version = version + 1, updated_at = ?
+        WHERE id = ? AND version = ?`).run(input.number, input.name, input.callsign, input.description, input.accent, input.artworkMediaId ?? null, input.enabled ? 1 : 0, input.standby ? 1 : 0, toJson(input.audioBed), this.stamp(), id, expectedVersion));
     } catch (error) {
       if (isUniqueViolation(error)) throw new ConflictError(`channel ${input.number} already exists`);
       throw error;
@@ -312,15 +371,41 @@ export class Store {
 
   // Blocks
 
+  private readBlocks(where: "b.channel_id" | "b.id", id: string): Block[] {
+    const rows = this.db.prepare(`SELECT b.*,
+      (SELECT json_group_array(json_object('playlistId', playlist_id, 'mediaId', media_id, 'durationSeconds', duration_seconds, 'repeat', repeat_count) ORDER BY position)
+        FROM block_segments WHERE block_id = b.id) AS segments
+      FROM blocks b WHERE ${where} = ? ORDER BY starts_at, id`).all(id) as Row[];
+    return rows.map((row) => {
+      const sources = JSON.parse(String(row.segments)) as { playlistId: string | null; mediaId: string | null; durationSeconds: number | null; repeat: number | null }[];
+      return blockRow(row, sources.map((item) => item.playlistId
+        ? { playlistId: item.playlistId, repeat: item.repeat ?? "fill" }
+        : { mediaId: item.mediaId!, durationSeconds: item.durationSeconds ?? undefined, repeat: item.repeat ?? "fill" }));
+    });
+  }
+
   listBlocks(channelId: string): Block[] {
     this.channel(channelId);
-    return (this.db.prepare("SELECT * FROM blocks WHERE channel_id = ? ORDER BY starts_at, id").all(channelId) as Row[]).map(blockRow);
+    return this.readBlocks("b.channel_id", channelId);
   }
 
   block(id: string): Block {
-    const row = this.db.prepare("SELECT * FROM blocks WHERE id = ?").get(id) as Row | undefined;
+    const row = this.readBlocks("b.id", id)[0];
     if (!row) throw new NotFoundError("block");
-    return blockRow(row);
+    return row;
+  }
+
+  private writeSegments(id: string, input: BlockInput) {
+    const segments: BlockSegment[] = "segments" in input ? input.segments : input.playlistId ? [{ playlistId: input.playlistId }] : [{ mediaId: input.mediaId! }];
+    const insert = this.db.prepare("INSERT INTO block_segments (block_id, position, playlist_id, media_id, duration_seconds, repeat_count) VALUES (?, ?, ?, ?, ?, ?)");
+    for (const [position, segment] of segments.entries()) {
+      insert.run(id, position, segment.playlistId ?? null, segment.mediaId ?? null, segment.durationSeconds ?? null, segment.repeat === "fill" ? null : segment.repeat ?? 1);
+    }
+  }
+
+  private assertPool(deploymentId: string, input: BlockInput) {
+    const id = input.padding?.poolId;
+    if (id && !this.deployment(deploymentId).bumperPools.some((pool) => pool.id === id)) throw new ValidationError("poolId", "bumper pool is not in this deployment");
   }
 
   private assertNoBlockOverlap(channelId: string, input: BlockInput, exceptId = "") {
@@ -330,12 +415,14 @@ export class Store {
 
   createBlock(channelId: string, input: BlockInput): Block {
     return this.transaction(() => {
-      this.channel(channelId);
+      const channel = this.channel(channelId);
       this.assertNoBlockOverlap(channelId, input);
+      this.assertPool(channel.deploymentId, input);
       const id = randomUUID();
       const at = this.stamp();
-      this.db.prepare(`INSERT INTO blocks (id, channel_id, playlist_id, media_id, title, starts_at, ends_at, version, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`).run(id, channelId, input.playlistId ?? null, input.mediaId ?? null, input.title, input.startsAt, input.endsAt, at, at);
+      this.db.prepare(`INSERT INTO blocks (id, channel_id, title, starts_at, ends_at, padding, seek_policy, audio_bed, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, channelId, input.title, input.startsAt, input.endsAt, toJson(input.padding), input.seekPolicy ?? null, toJson(input.audioBed), at, at);
+      this.writeSegments(id, input);
       return this.block(id);
     });
   }
@@ -344,8 +431,11 @@ export class Store {
     return this.transaction(() => {
       const current = this.block(id);
       this.assertNoBlockOverlap(current.channelId, input, id);
-      this.versioned("blocks", id, expectedVersion, () => this.db.prepare(`UPDATE blocks SET playlist_id = ?, media_id = ?, title = ?, starts_at = ?, ends_at = ?, version = version + 1, updated_at = ?
-        WHERE id = ? AND version = ?`).run(input.playlistId ?? null, input.mediaId ?? null, input.title, input.startsAt, input.endsAt, this.stamp(), id, expectedVersion));
+      if (input.padding?.poolId) this.assertPool(this.channel(current.channelId).deploymentId, input);
+      this.versioned("blocks", id, expectedVersion, () => this.db.prepare(`UPDATE blocks SET title = ?, starts_at = ?, ends_at = ?, padding = ?, seek_policy = ?, audio_bed = ?, version = version + 1, updated_at = ?
+        WHERE id = ? AND version = ?`).run(input.title, input.startsAt, input.endsAt, toJson(input.padding), input.seekPolicy ?? null, toJson(input.audioBed), this.stamp(), id, expectedVersion));
+      this.db.prepare("DELETE FROM block_segments WHERE block_id = ?").run(id);
+      this.writeSegments(id, input);
       return this.block(id);
     });
   }

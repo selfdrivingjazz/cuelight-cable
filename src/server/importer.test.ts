@@ -40,9 +40,9 @@ describe("importExport", () => {
 
     expect(store.listDeployments()).toEqual([expect.objectContaining({ id: deployment.id, version: 2, guideDensity: "half-hour", placardDefaults: {}, createdAt: "2026-08-28T14:26:33.089Z" })]);
     expect(store.listChannels(deployment.id).map((item) => [item.id, item.number, item.callsign])).toEqual([[channel.id, 7, "SIG1"]]);
-    expect(store.listBlocks(channel.id).map((item) => [item.id, item.playlistId, item.mediaId, item.startsAt])).toEqual([
-      [blocks[0]!.id, "pl-1", undefined, "2026-08-28T13:00:00.000Z"],
-      [blocks[1]!.id, undefined, "media-1", "2026-08-28T14:00:00.000Z"],
+    expect(store.listBlocks(channel.id)).toMatchObject([
+      { id: blocks[0]!.id, segments: [{ playlistId: "pl-1", repeat: 1 }], startsAt: "2026-08-28T13:00:00.000Z" },
+      { id: blocks[1]!.id, segments: [{ mediaId: "media-1", repeat: 1 }], startsAt: "2026-08-28T14:00:00.000Z" },
     ]);
     // Without a media row the asset id is kept: file media created from an asset share its id.
     expect(store.listPrograms(channel.id).map((item) => item.mediaId)).toEqual(["asset-2"]);

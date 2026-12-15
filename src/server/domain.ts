@@ -46,12 +46,30 @@ export function versionFromIfMatch(value: string | undefined): number {
 
 export type Theme = "nebula" | "gallery" | "noir";
 export type GuideDensity = "quarter-hour" | "half-hour" | "hour";
+export type SeekPolicy = "restart" | "live";
+export type UiScale = "auto" | "compact" | "normal" | "large" | "extra-large";
+export interface TimedMedia { mediaId: string; durationSeconds: number }
+export interface AudioBed { tracks: TimedMedia[]; level: number; policy: "mix" | "replace" }
+export interface BumperPool {
+  id: string;
+  name: string;
+  order: "ordered" | "shuffle";
+  items: TimedMedia[];
+  slateMediaId?: string;
+}
+export interface Padding { intervalMinutes: number; poolId?: string; breakSeconds?: number }
+export type BlockSegment = ({ mediaId: string; durationSeconds?: number; playlistId?: never } | { playlistId: string; mediaId?: never; durationSeconds?: never }) & { repeat?: number | "fill" };
 
 export interface Deployment {
   id: string;
   name: string;
   timezone: string;
   theme: Theme;
+  skin: string;
+  uiScale: UiScale;
+  seekPolicy: SeekPolicy;
+  gallery: boolean;
+  bumperPools: BumperPool[];
   guideHorizonSeconds: number;
   guideDensity: GuideDensity;
   placardDefaults: Record<string, string>;
@@ -74,21 +92,16 @@ export interface Channel {
   artworkMediaId?: string;
   enabled: boolean;
   standby: boolean;
+  audioBed?: AudioBed;
   version: number;
   createdAt: string;
   updatedAt: string;
 }
 
-export interface Block {
+export interface Block extends BlockSettings {
   id: string;
   channelId: string;
-  /** Cuelight playlist id; exactly one of playlistId and mediaId is set. */
-  playlistId?: string;
-  /** Cuelight media id. */
-  mediaId?: string;
-  title: string;
-  startsAt: string;
-  endsAt: string;
+  segments: BlockSegment[];
   version: number;
   createdAt: string;
   updatedAt: string;
@@ -124,6 +137,11 @@ export interface DeploymentInput {
   name: string;
   timezone: string;
   theme: Theme;
+  skin?: string;
+  uiScale?: UiScale;
+  seekPolicy?: SeekPolicy;
+  gallery?: boolean;
+  bumperPools?: BumperPool[];
   guideHorizonSeconds: number;
   guideDensity: GuideDensity;
   placardDefaults: Record<string, string>;
@@ -139,15 +157,19 @@ export interface ChannelInput {
   artworkMediaId?: string;
   enabled: boolean;
   standby: boolean;
+  audioBed?: AudioBed;
 }
 
-export interface BlockInput {
-  playlistId?: string;
-  mediaId?: string;
+interface BlockSettings {
   title: string;
   startsAt: string;
   endsAt: string;
+  padding?: Padding;
+  seekPolicy?: SeekPolicy;
+  audioBed?: AudioBed | null;
 }
+
+export type BlockInput = BlockSettings & ({ segments: BlockSegment[] } | { playlistId: string; mediaId?: never } | { mediaId: string; playlistId?: never });
 
 export interface ProgramInput {
   mediaId: string;
@@ -213,7 +235,7 @@ function stringMap(body: Raw, field: string): Record<string, string> {
 export function instant(value: unknown, field: string): string {
   if (typeof value !== "string" || value.trim() === "") throw new ValidationError(field, "is required");
   const ms = Date.parse(value);
-  if (Number.isNaN(ms)) throw new ValidationError(field, "must be an RFC 3339 timestamp");
+  if (Number.isNaN(ms) || !/(?:Z|[+-]\d\d:\d\d)$/i.test(value)) throw new ValidationError(field, "must be an RFC 3339 timestamp with an offset");
   return new Date(ms).toISOString();
 }
 
@@ -254,16 +276,83 @@ export function normalizeAvailabilityPolicy(value: string): AvailabilityPolicy {
 
 const hour = 60 * 60;
 
+function oneOf<const T extends string>(body: Raw, field: string, values: readonly T[], fallback?: T): T {
+  const value = text(body, field, fallback);
+  if (!values.includes(value as T)) throw new ValidationError(field, `must be one of ${values.join(", ")}`);
+  return value as T;
+}
+
+function finite(body: Raw, field: string, min: number, max: number, fallback?: number): number {
+  const value = body[field] ?? fallback;
+  if (typeof value !== "number" || !Number.isFinite(value) || value < min || value > max) throw new ValidationError(field, `must be between ${min} and ${max}`);
+  return value;
+}
+
+function list(value: unknown, field: string, max: number, min = 0): unknown[] {
+  if (!Array.isArray(value) || value.length < min || value.length > max) throw new ValidationError(field, `must be an array with ${min}–${max} items`);
+  return value;
+}
+
+function timedMedia(value: unknown): TimedMedia {
+  const body = record(value);
+  const mediaId = text(body, "mediaId");
+  if (!mediaId) throw new ValidationError("mediaId", "is required");
+  return { mediaId, durationSeconds: finite(body, "durationSeconds", 0.1, 24 * hour) };
+}
+
+function audioBed(value: unknown): AudioBed {
+  const body = record(value);
+  return { tracks: list(body.tracks, "tracks", 100, 1).map(timedMedia), level: finite(body, "level", 0, 1, 1), policy: oneOf(body, "policy", ["mix", "replace"], "mix") };
+}
+
+function bumperPools(value: unknown): BumperPool[] {
+  const ids = new Set<string>();
+  return list(value, "bumperPools", 32).map((item) => {
+    const body = record(item);
+    const id = text(body, "id");
+    const name = text(body, "name", id);
+    if (!id || ids.has(id)) throw new ValidationError("bumperPools", "each pool needs a unique id");
+    ids.add(id);
+    return { id, name, order: oneOf(body, "order", ["ordered", "shuffle"], "ordered"), items: list(body.items, "items", 100).map(timedMedia), slateMediaId: optionalId(body, "slateMediaId") };
+  });
+}
+
+function padding(value: unknown): Padding {
+  const body = record(value);
+  const intervalMinutes = integer(body, "intervalMinutes");
+  if (intervalMinutes < 1 || intervalMinutes > 1440) throw new ValidationError("intervalMinutes", "must be between 1 and 1440");
+  return { intervalMinutes, poolId: optionalId(body, "poolId"), breakSeconds: finite(body, "breakSeconds", 0, hour, 0) };
+}
+
+function blockSegment(value: unknown, single: boolean): BlockSegment {
+  const body = record(value);
+  const mediaId = optionalId(body, "mediaId");
+  const playlistId = optionalId(body, "playlistId");
+  if (Boolean(playlistId) === Boolean(mediaId)) throw new ValidationError("segments", "each segment must contain exactly one playlist or media item");
+  const repeat = body.repeat === "fill" ? "fill" : integer(body, "repeat", 1);
+  if (repeat !== "fill" && (repeat < 1 || repeat > 100)) throw new ValidationError("repeat", "must be between 1 and 100 or fill");
+  if (playlistId) return { playlistId, repeat };
+  const durationSeconds = body.durationSeconds == null && single ? undefined : finite(body, "durationSeconds", 0.1, 24 * hour);
+  return { mediaId: mediaId!, durationSeconds, repeat };
+}
+
 export function parseDeploymentInput(value: unknown): DeploymentInput {
   const body = record(value);
   const name = text(body, "name");
   if (!name) throw new ValidationError("name", "is required");
   const guideHorizonSeconds = integer(body, "guideHorizonSeconds", 24 * hour);
   if (guideHorizonSeconds < hour || guideHorizonSeconds > 31 * 24 * hour) throw new ValidationError("guideHorizonSeconds", "must be between one hour and 31 days");
+  const skin = text(body, "skin", "classic");
+  if (!/^[a-z][a-z0-9-]{0,47}$/.test(skin)) throw new ValidationError("skin", "use a lowercase skin ID (letters, numbers or hyphens)");
   return {
     name,
     timezone: normalizeTimezone(text(body, "timezone")),
     theme: normalizeTheme(text(body, "theme", "nebula")),
+    skin,
+    uiScale: oneOf(body, "uiScale", ["auto", "compact", "normal", "large", "extra-large"], "auto"),
+    seekPolicy: oneOf(body, "seekPolicy", ["restart", "live"], "restart"),
+    gallery: bool(body, "gallery", false),
+    bumperPools: body.bumperPools == null ? [] : bumperPools(body.bumperPools),
     guideHorizonSeconds,
     guideDensity: normalizeGuideDensity(text(body, "guideDensity")),
     placardDefaults: stringMap(body, "placardDefaults"),
@@ -286,18 +375,24 @@ export function parseChannelInput(value: unknown): ChannelInput {
     artworkMediaId: optionalId(body, "artworkMediaId"),
     enabled: bool(body, "enabled", true),
     standby: bool(body, "standby", false),
+    audioBed: body.audioBed == null ? undefined : audioBed(body.audioBed),
   };
 }
 
 export function parseBlockInput(value: unknown): BlockInput {
   const body = record(value);
-  const playlistId = optionalId(body, "playlistId");
-  const mediaId = optionalId(body, "mediaId");
-  if (Boolean(playlistId) === Boolean(mediaId)) throw new ValidationError("source", "must contain exactly one playlist or media item");
   const startsAt = instant(body.startsAt, "startsAt");
   const endsAt = instant(body.endsAt, "endsAt");
   if (endsAt <= startsAt) throw new ValidationError("time", "endsAt must be after startsAt");
-  return { playlistId, mediaId, title: text(body, "title"), startsAt, endsAt };
+  const sources = body.segments === undefined ? [body] : list(body.segments, "segments", 100, 1);
+  const segments = sources.map((source) => blockSegment(source, sources.length === 1));
+  if (segments.slice(0, -1).some((segment) => segment.repeat === "fill")) throw new ValidationError("repeat", "only the last segment can fill");
+  return {
+    segments, title: text(body, "title"), startsAt, endsAt,
+    padding: body.padding == null ? undefined : padding(body.padding),
+    seekPolicy: body.seekPolicy == null ? undefined : oneOf(body, "seekPolicy", ["restart", "live"]),
+    audioBed: body.audioBed == null ? body.audioBed as null | undefined : audioBed(body.audioBed),
+  };
 }
 
 export function parseProgramInput(value: unknown): ProgramInput {

@@ -1,4 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { ConflictError, NotFoundError, OverlapError, ValidationError, parseBlockInput, parseDeploymentInput } from "./domain.ts";
 import { Store } from "./store.ts";
 
@@ -43,12 +47,50 @@ describe("Store", () => {
   });
 });
 
+it("migrates stored direct and playlist blocks without changing their windows or identity", () => {
+  const dir = mkdtempSync(join(tmpdir(), "cable-legacy-"));
+  const path = join(dir, "cable.db");
+  try {
+    const legacy = new DatabaseSync(path);
+    legacy.exec(`
+      CREATE TABLE deployments (id TEXT PRIMARY KEY);
+      CREATE TABLE channels (id TEXT PRIMARY KEY REFERENCES deployments(id));
+      CREATE TABLE blocks (
+        id TEXT PRIMARY KEY,
+        channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+        playlist_id TEXT, media_id TEXT, title TEXT,
+        starts_at TEXT, ends_at TEXT, version INTEGER, created_at TEXT, updated_at TEXT,
+        CHECK ((playlist_id IS NULL) <> (media_id IS NULL))
+      );
+      CREATE INDEX blocks_channel_time_idx ON blocks (channel_id, starts_at, id);
+      INSERT INTO deployments VALUES ('lineup');
+      INSERT INTO channels VALUES ('lineup');
+      INSERT INTO blocks VALUES
+        ('film', 'lineup', NULL, 'm', 'Film', '2026-10-08T10:00:00.000Z', '2026-10-08T11:00:00.000Z', 3, 'created', 'updated'),
+        ('rotation', 'lineup', 'p', NULL, 'Rotation', '2026-10-08T11:00:00.000Z', '2026-10-08T12:00:00.000Z', 2, 'created', 'updated');
+      PRAGMA user_version = 1;
+    `);
+    legacy.close();
+    const store = new Store(path);
+    try {
+      expect(store.block("film")).toMatchObject({ title: "Film", version: 3, startsAt: "2026-10-08T10:00:00.000Z", endsAt: "2026-10-08T11:00:00.000Z", segments: [{ mediaId: "m", repeat: 1 }] });
+      expect(store.block("rotation")).toMatchObject({ version: 2, startsAt: "2026-10-08T11:00:00.000Z", segments: [{ playlistId: "p", repeat: 1 }] });
+      const next = store.updateBlock("rotation", 2, parseBlockInput({
+        startsAt: "2026-10-08T11:00:00Z", endsAt: "2026-10-08T12:00:00Z",
+        segments: [{ mediaId: "m", durationSeconds: 60, repeat: 2 }, { playlistId: "p", repeat: "fill" }],
+        audioBed: null,
+      }));
+      expect(next).toMatchObject({ version: 3, audioBed: null, segments: [{ mediaId: "m", durationSeconds: 60, repeat: 2 }, { playlistId: "p", repeat: "fill" }] });
+    } finally { store.close(); }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 describe("input validation", () => {
   it("requires exactly one block source and a positive window", () => {
     expect(() => parseBlockInput({ playlistId: "p", mediaId: "m", startsAt: "2026-10-08T10:00:00Z", endsAt: "2026-10-08T11:00:00Z" })).toThrow(ValidationError);
     expect(() => parseBlockInput({ startsAt: "2026-10-08T10:00:00Z", endsAt: "2026-10-08T11:00:00Z" })).toThrow(/exactly one/);
     expect(() => parseBlockInput({ mediaId: "m", startsAt: "2026-10-08T11:00:00Z", endsAt: "2026-10-08T11:00:00Z" })).toThrow(/after/);
-    expect(parseBlockInput({ mediaId: "m", startsAt: "2026-10-08T12:00:00+02:00", endsAt: "2026-10-08T11:00:00Z" })).toMatchObject({ startsAt: "2026-10-08T10:00:00.000Z", playlistId: undefined });
+    expect(parseBlockInput({ mediaId: "m", startsAt: "2026-10-08T12:00:00+02:00", endsAt: "2026-10-08T11:00:00Z" })).toMatchObject({ startsAt: "2026-10-08T10:00:00.000Z", segments: [{ mediaId: "m", repeat: 1 }] });
   });
 
   it("normalizes deployment settings", () => {
