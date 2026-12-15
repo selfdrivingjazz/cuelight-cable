@@ -10,6 +10,7 @@ interface LegacyGuideProps {
   /** No Cuelight app token: posters only, no playback. */
   preview: boolean;
   mediaSources(media: OccurrenceMedia): MediaSources;
+  renderPreview?: (occurrence: Occurrence) => React.ReactNode;
   remoteURL?: string;
   showQR?: boolean;
   onSelectChannel(channel: Channel): void;
@@ -21,7 +22,7 @@ const date = (value: Date, timezone: string) => new Intl.DateTimeFormat("en-US",
 const visibleHours = 3;
 const slotMinutesForDensity = (density?: string) => density === "quarter-hour" ? 15 : density === "hour" ? 60 : 30;
 
-export function LegacyGuide({ presentation, selectedChannelId, offline, preview, mediaSources, remoteURL, showQR, onSelectChannel, onTune }: LegacyGuideProps) {
+export function LegacyGuide({ presentation, selectedChannelId, offline, preview, mediaSources, renderPreview, remoteURL, showQR, onSelectChannel, onTune }: LegacyGuideProps) {
   const [now, setNow] = React.useState(() => new Date());
   React.useEffect(() => { const timer = window.setInterval(() => setNow(new Date()), 1_000); return () => window.clearInterval(timer); }, []);
   const channels = presentation.channels.filter((channel) => channel.enabled);
@@ -44,7 +45,7 @@ export function LegacyGuide({ presentation, selectedChannelId, offline, preview,
     <header className="guide-header">
       <div className="header-card">
         <div className="poster">
-          <div className="poster-preview">{selected && sources ? (selected.media.kind === "video" && sources.src ? <video key={selected.id} className="poster-preview-media" src={sources.src} poster={sources.poster} autoPlay muted loop playsInline /> : <img key={selected.id} className="poster-preview-media" src={selected.media.kind === "image" ? sources.src ?? sources.poster : sources.poster} alt="" onError={(event) => { event.currentTarget.style.visibility = "hidden"; }} />) : null}</div>
+          <div className="poster-preview">{selected && renderPreview ? renderPreview(selected) : selected && sources ? (selected.media.kind === "video" && sources.src ? <video key={selected.id} className="poster-preview-media" src={sources.src} poster={sources.poster} autoPlay muted loop playsInline /> : <img key={selected.id} className="poster-preview-media" src={selected.media.kind === "image" ? sources.src ?? sources.poster : sources.poster} alt="" onError={(event) => { event.currentTarget.style.visibility = "hidden"; }} />) : null}</div>
           {!selected && <div className="poster-glow" />}
           {!selected && <div className="poster-label">{selectedChannel?.callsign ?? "CABLE"}</div>}
         </div>
@@ -70,7 +71,7 @@ export function LegacyGuide({ presentation, selectedChannelId, offline, preview,
             const width = ((clippedEnd - clippedStart) / (visibleEndMs - visibleStartMs)) * 100;
             const isActive = selected?.blockId === block.id;
             const currentItem = presentation.occurrences.find((occurrence) => occurrence.blockId === block.id && new Date(occurrence.startsAt).getTime() <= nowMs && nowMs < new Date(occurrence.endsAt).getTime());
-            return <button key={block.id} className={`program-card ${isActive ? "is-active" : ""}`} type="button" aria-current={isActive ? "true" : undefined} style={{ left: `${left}%`, width: `calc(${width}% - 8px)`, borderColor: isActive ? channel.accent : undefined }} onClick={() => onSelectChannel(channel)} onDoubleClick={() => { if (currentItem) onTune(currentItem); }}><span className="program-tag">{time(block.startsAt, presentation.revision.timezone)}–{time(block.endsAt, presentation.revision.timezone)}</span><span className="program-title">{block.title}</span><span className="program-subtitle">{currentItem?.title ?? (block.source === "playlist" ? "Playlist block" : "Media block")}</span></button>;
+            return <button key={block.id} className={`program-card ${isActive ? "is-active" : ""}`} type="button" aria-current={isActive ? "true" : undefined} style={{ left: `${left}%`, width: `calc(${width}% - 8px)`, borderColor: isActive ? channel.accent : undefined }} onClick={() => onSelectChannel(channel)} onDoubleClick={() => { if (currentItem) onTune(currentItem); }}><span className="program-tag">{time(block.startsAt, presentation.revision.timezone)}–{time(block.endsAt, presentation.revision.timezone)}</span><span className="program-title">{block.title}</span>{currentItem && (!currentItem.kind || currentItem.kind === "program") && <span className="program-subtitle">{currentItem.title}</span>}</button>;
           })}{scheduled.length === 0 && <div className="program-card standby"><span className="program-title">Off air</span></div>}</div>
         </div>;
       })}</div></div>
