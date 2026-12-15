@@ -1,0 +1,216 @@
+/* Teleroll: an early-90s cable listings channel off a character generator.
+   Banded gradients with hard steps, bevelled tiles, a hard drop shadow under
+   every line of type, colour plates printed a hair off register, and a grid
+   the shared crawl rolls from bottom to top. */
+.teleroll {
+  position: relative; isolation: isolate; width: 100%; height: 100%; overflow: hidden;
+  display: flex; flex-direction: column; gap: 1.5vh; padding: 2.4vh 2.6vw 2vh;
+  font: 400 var(--skin-text) / 1 var(--skin-font); color: var(--skin-ink); letter-spacing: .01em;
+  --rail: 17.5%; --gap: .6vh; --top: 43vh; --px: max(1px, .13vh); --bevel: max(1px, .3vh);
+  --tab: #a8122d; --plate: #ff2d7a; --promo: #6a1d9a; --ad: #0b6f78; --bar: #070b26;
+  --cg: calc(var(--px) * -1) 0 #ff3d6e99, var(--px) 0 #3de0ff88, .24vh .28vh 0 #000000e0;
+  --cg-dark: var(--px) 0 #ff3d6e55, .16vh .18vh 0 #ffffff70;
+  --hard: .45vh .5vh 0 #000000b0;
+  /* Copper bars: the screen behind the tiles is banded, not flat. */
+  background:
+    linear-gradient(180deg,
+      color-mix(in srgb, var(--skin-bg), #fff 7%) 0 14%, color-mix(in srgb, var(--skin-bg), #fff 4%) 14% 30%,
+      var(--skin-bg) 30% 70%, color-mix(in srgb, var(--skin-bg), #000 22%) 70% 86%, color-mix(in srgb, var(--skin-bg), #000 36%) 86%)
+    0 0 / 100% 10.8vh repeat-y var(--skin-bg);
+}
+:where(.teleroll) :where(button) { font: inherit; color: inherit; border: 0; padding: 0; margin: 0; text-align: left; cursor: pointer; }
+:where(.teleroll) :where(h1, h2, p, figure) { margin: 0; font: inherit; }
+.teleroll :is(.tr-title, .tr-sub, .tr-channel span, .tr-tab span, .tr-caption :is(h1, p), .tr-flags span) {
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+
+/* One banded fill for every tile; each tile only picks its --tone. Seven hard
+   steps, lit from above, the way a 32-colour palette rendered a gradient. */
+.teleroll :is(.tr-cell, .tr-channel, .tr-slot, .tr-clock, .tr-tab, .tr-promo, .tr-ad),
+.tr-banner :is(.tr-tab, .tr-banner-body) {
+  --t: var(--tone, var(--skin-panel));
+  background: linear-gradient(180deg,
+    color-mix(in srgb, var(--t), #fff 30%) 0 8%, color-mix(in srgb, var(--t), #fff 18%) 8% 20%,
+    color-mix(in srgb, var(--t), #fff 8%) 20% 36%, var(--t) 36% 60%,
+    color-mix(in srgb, var(--t), #000 12%) 60% 76%, color-mix(in srgb, var(--t), #000 24%) 76% 90%,
+    color-mix(in srgb, var(--t), #000 38%) 90%);
+  box-shadow: inset var(--bevel) var(--bevel) 0 #ffffff38, inset calc(var(--bevel) * -1) calc(var(--bevel) * -1) 0 #00000059;
+  text-shadow: var(--cg);
+}
+
+/* Top half: promo card, live window, ad card. */
+.tr-top { flex: none; height: var(--top); display: grid; grid-template-columns: minmax(0, 1fr) min(calc(var(--top) * 16 / 9), 52vw) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 1.8vw; }
+.tr-side { position: relative; min-width: 0; display: flex; flex-direction: column; gap: 1.6vh; }
+
+.tr-wordmark {
+  flex: none; display: flex; align-items: baseline; padding: .4vh 0 1.6vh .4vw; position: relative;
+  font-size: 3.7em; line-height: .9; transform: skewX(-9deg); text-transform: uppercase; letter-spacing: .02em;
+  text-shadow: calc(var(--px) * -2) 0 #ff3d6eaa, calc(var(--px) * 2) var(--px) #3de0ffaa, .5vh .55vh 0 #000;
+}
+.tr-wordmark span + span { color: var(--skin-focus); }
+/* Three printed rules under the mark, each a little off the one above. */
+.tr-wordmark::after {
+  content: ""; position: absolute; left: .5vw; right: 8%; bottom: 0; height: 1.1vh;
+  background: linear-gradient(180deg, var(--plate) 0 30%, transparent 30% 36%, var(--skin-focus) 36% 64%, transparent 64% 70%, var(--skin-accent) 70%);
+  clip-path: polygon(0 0, 100% 0, 98.5% 34%, 99.4% 34%, 97.6% 70%, 98.8% 70%, 97% 100%, .6% 100%, .2% 70%, 1.2% 66%, 0 34%);
+}
+
+.tr-promo {
+  --tone: var(--promo); flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; justify-content: center; gap: 1.1vh;
+  padding: 1.8vh 1.4vw; transform: rotate(-1.1deg); filter: drop-shadow(var(--hard));
+}
+.tr-promo-when { display: flex; align-items: baseline; gap: .5em; }
+.tr-promo-when b { font-weight: 400; font-size: 1.5em; color: var(--skin-accent); text-transform: uppercase; letter-spacing: .06em; }
+.tr-promo-when time { font-size: 2.5em; color: var(--skin-focus); white-space: nowrap; }
+.tr-promo .tr-tab { align-self: flex-start; }
+.tr-promo h2 { font-size: 2.1em; line-height: 1.02; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+
+.tr-ad {
+  --tone: var(--ad); position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 1.2vh;
+  padding: 1.5vh .9vw 1.7vh; transform: rotate(1.3deg); filter: drop-shadow(var(--hard));
+}
+/* Paste-up tape at two corners. */
+.tr-ad::before, .tr-ad::after {
+  content: ""; position: absolute; z-index: 1; width: 4.6vw; height: 2.4vh; background: #f4e9c4b8;
+  box-shadow: 0 0 0 1px #c9b98a66;
+}
+.tr-ad::before { top: -1vh; left: -1.1vw; transform: rotate(-34deg); }
+.tr-ad::after { bottom: -.9vh; right: -1vw; transform: rotate(-28deg); }
+.tr-ad-art { position: relative; flex: 1; min-height: 0; overflow: hidden; background: #000; box-shadow: inset 0 0 0 var(--bevel) #00000080; }
+.tr-ad-art img { display: block; width: 100%; height: 100%; object-fit: cover; filter: saturate(1.35) contrast(1.12); }
+.tr-ad figcaption { flex: none; font-size: 2.1em; line-height: 1.02; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.tr-right .qr-card { position: absolute; right: 0; bottom: 0; z-index: 2; padding: .8vh; background: var(--bar); color: var(--skin-muted); text-shadow: var(--cg); }
+.tr-right .qr-card img { width: 12vh; height: 12vh; border-radius: 0; }
+
+/* The live window: a black monitor with a printed frame that sits a pixel or
+   two off its plate. */
+.tr-window { position: relative; min-width: 0; height: 100%; }
+.tr-window::before {
+  content: ""; position: absolute; inset: -.7vh; z-index: -1; background: var(--plate); opacity: .75;
+  transform: translate(.45vh, .4vh); animation: tr-register 3.7s steps(1) infinite;
+}
+.tr-screen {
+  position: absolute; inset: 0; overflow: hidden; background: #000;
+  border: .7vh solid color-mix(in srgb, var(--skin-ink) 88%, var(--skin-accent));
+  box-shadow: .7vh .8vh 0 #000000c0;
+}
+.tr-screen :is(img, video, iframe) { display: block; width: 100%; height: 100%; object-fit: cover; border: 0; }
+.tr-caption {
+  position: absolute; left: .7vh; right: .7vh; bottom: .7vh; display: flex; align-items: stretch; gap: 1vw;
+  padding: 1.2vh 1vw 1.3vh; text-shadow: var(--cg);
+  background: linear-gradient(180deg, #0a124000 0 6%, #0a1240a8 6% 22%, #0a1240cc 22% 54%, #0a1240e6 54%);
+}
+.tr-caption .tr-tab { align-self: center; }
+.tr-caption-text { display: flex; flex-direction: column; justify-content: center; gap: .55vh; min-width: 0; }
+.tr-caption h1 { font-size: 2.45em; line-height: 1; }
+.tr-caption p { display: flex; gap: 1.1em; font-size: 1.3em; color: var(--skin-muted); }
+.tr-caption p span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tr-caption time { color: var(--skin-accent); }
+.tr-caption b, .tr-banner b { font-weight: 400; color: var(--skin-focus); text-transform: uppercase; letter-spacing: .06em; }
+.tr-flags { position: absolute; top: 1.6vh; left: 1.6vh; display: flex; gap: .6vw; }
+.tr-flags span { padding: .3vh .5vw; font-size: 1.15em; background: var(--tab); text-shadow: var(--cg); animation: tr-blink 1.6s steps(1) infinite; }
+
+/* Channel tab: number and call letters, the guide's one constant mark. */
+.tr-tab { --tone: var(--tab); display: inline-flex; align-items: baseline; gap: .35em; padding: .5vh .7vw .6vh; white-space: nowrap; max-width: 100%; }
+.tr-tab b { font-weight: 400; font-size: 1.9em; color: var(--skin-focus); }
+.tr-tab span { font-size: 1.5em; text-transform: uppercase; }
+
+/* Bottom half: the time bar with the clock, then the rolling grid. */
+.tr-listings { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(--gap); }
+.tr-timebar { flex: none; height: 6.6vh; display: grid; grid-template-columns: var(--rail) minmax(0, 1fr); gap: var(--gap); }
+.tr-clock { --tone: var(--tab); display: flex; align-items: center; justify-content: center; font-size: 2.15em; }
+.tr-slots { display: grid; grid-template-columns: repeat(var(--slots), minmax(0, 1fr)); gap: var(--gap); }
+.tr-slot { --tone: var(--bar); display: flex; align-items: center; padding-inline: 1vw; font-size: 1.75em; color: var(--skin-accent); text-transform: uppercase; }
+
+.tr-viewport {
+  flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; scrollbar-width: none; scroll-behavior: auto;
+  container-type: size;
+}
+.tr-viewport::-webkit-scrollbar { display: none; }
+.tr-track { display: flex; flex-direction: column; gap: var(--gap); }
+.tr-row {
+  flex: none; height: calc((100cqh + var(--gap)) / var(--skin-rows) - var(--gap));
+  display: grid; grid-template-columns: var(--rail) minmax(0, 1fr); gap: var(--gap);
+}
+.tr-channel { --tone: var(--tab); display: flex; align-items: center; gap: .4em; min-width: 0; padding: 0 .9vw; }
+.tr-channel b { flex: none; min-width: 1.3em; font-weight: 400; font-size: 2.3em; color: var(--skin-focus); text-align: right; }
+.tr-channel span { font-size: 1.6em; text-transform: uppercase; }
+
+.tr-cells { position: relative; min-width: 0; }
+.tr-cell {
+  position: absolute; inset-block: 0; display: flex; flex-direction: column; justify-content: center; gap: .35vh;
+  min-width: 0; overflow: hidden; padding: 0 1.1vw; margin-right: var(--gap);
+}
+.tr-cell:last-child { margin-right: 0; }
+[data-odd] .tr-cell { --tone: color-mix(in srgb, var(--skin-panel) 86%, var(--skin-bg)); }
+.tr-standby { inset-inline: 0; color: var(--skin-muted); }
+.tr-title { font-size: 1.8em; line-height: .95; }
+.tr-sub { font-size: 1.15em; line-height: 1; color: var(--skin-muted); }
+/* Hard-edged pointers where a programme runs past the window. */
+.tr-cell[data-earlier] { padding-left: 1.35em; }
+.tr-cell[data-later] { padding-right: 1.35em; }
+.tr-cell[data-earlier]::before, .tr-cell[data-later]::after {
+  content: ""; position: absolute; top: 50%; width: .5em; height: .9em; margin-top: -.45em; background: var(--skin-accent);
+  filter: drop-shadow(.2vh .2vh 0 #000);
+}
+.tr-cell[data-earlier]::before { left: .4em; clip-path: polygon(100% 0, 0 50%, 100% 100%); }
+.tr-cell[data-later]::after { right: .4em; clip-path: polygon(0 0, 100% 50%, 0 100%); }
+.teleroll[data-view="now-next"] .tr-cells { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); }
+.teleroll[data-view="now-next"] .tr-cell { position: relative; margin: 0; flex-direction: row; justify-content: flex-start; align-items: center; gap: .55em; }
+.tr-cell time { flex: none; font-size: 1.45em; color: var(--skin-accent); }
+
+/* Selected channel: the tab and its on-air cell turn yellow, printed with a
+   magenta plate a touch out of register. */
+[data-active] :is(.tr-channel, .tr-cell[data-live]) {
+  --tone: var(--skin-focus); color: var(--skin-on-focus); text-shadow: var(--cg-dark);
+  box-shadow: inset var(--bevel) var(--bevel) 0 #ffffff70, inset calc(var(--bevel) * -1) calc(var(--bevel) * -1) 0 #0000004d, .35vh .35vh 0 var(--plate);
+}
+[data-active] .tr-channel b, [data-active] .tr-cell[data-live] .tr-sub { color: inherit; }
+[data-active] .tr-cell[data-live]::before, [data-active] .tr-cell[data-live]::after { background: var(--skin-on-focus); filter: none; }
+[data-active] .tr-cell:not([data-live]) { --tone: color-mix(in srgb, var(--skin-panel), #fff 14%); }
+.teleroll button:focus-visible { outline: .4vh solid var(--skin-ink); outline-offset: -.5vh; }
+
+/* Scanlines and grain over the whole picture, never over the live window. */
+.tr-grain {
+  position: absolute; inset: 0; z-index: 4; pointer-events: none; opacity: .5;
+  background:
+    repeating-linear-gradient(180deg, #0000 0 .2vh, #00000030 .2vh .3vh),
+    url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='240' height='240'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 .22 0'/></filter><rect width='240' height='240' filter='url(%23n)'/></svg>");
+  mix-blend-mode: overlay;
+}
+
+/* Card cuts: a stepped character-generator wipe, left to right. */
+.tr-wipe { animation: tr-wipe .42s steps(6) both; }
+@keyframes tr-wipe { from { clip-path: inset(-3vh 100% -3vh -3vh); } to { clip-path: inset(-3vh -3vh -3vh -3vh); } }
+@keyframes tr-register { 0%, 100% { transform: translate(.45vh, .4vh); } 47% { transform: translate(.6vh, .33vh); } 52% { transform: translate(.38vh, .46vh); } }
+@keyframes tr-blink { 0%, 70% { opacity: 1; } 71%, 100% { opacity: .35; } }
+
+/* Tune banner over the programme: the same tab and banded tile. */
+.tr-banner {
+  position: fixed; left: 6vw; right: 6vw; bottom: 6vh; z-index: 8; display: flex; gap: .8vw; pointer-events: none;
+  font: 400 var(--skin-text) / 1 var(--skin-font); color: var(--skin-ink); letter-spacing: .01em;
+  --tab: #a8122d; --plate: #ff2d7a; --bevel: max(1px, .3vh); --px: max(1px, .13vh);
+  --cg: calc(var(--px) * -1) 0 #ff3d6e99, var(--px) 0 #3de0ff88, .24vh .28vh 0 #000000e0;
+  filter: drop-shadow(.6vh .7vh 0 #000000b0); animation: tr-wipe .42s steps(6) both;
+}
+.tr-banner .tr-tab { flex: none; flex-direction: column; align-items: center; justify-content: center; gap: .6vh; min-width: 15vw; padding: 1.6vh 1.2vw; }
+.tr-banner .tr-tab b { font-size: 4em; }
+.tr-banner .tr-tab span { font-size: 1.6em; }
+.tr-banner-body { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 1vh; padding: 2vh 1.6vw; }
+.tr-banner .tr-banner-body { box-shadow: inset var(--bevel) var(--bevel) 0 #ffffff38, inset calc(var(--bevel) * -1) calc(var(--bevel) * -1) 0 #00000059, .45vh .45vh 0 var(--plate); }
+.tr-banner-body h1 { margin: 0; font: inherit; font-size: 2.9em; line-height: 1; }
+.tr-banner-body p { display: flex; gap: 1em; margin: 0; font-size: 1.45em; color: var(--skin-muted); }
+.tr-banner-body time { color: var(--skin-accent); }
+.tr-banner :is(h1, span) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+[data-narrow="true"] .teleroll { --rail: 22%; }
+[data-narrow="true"] .tr-wordmark { font-size: 3.2em; }
+@media (max-aspect-ratio: 6/5) {
+  .tr-top { height: auto; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; }
+  .tr-side { display: none; }
+  .tr-window { height: auto; aspect-ratio: 16 / 9; }
+  .teleroll { --rail: 30%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tr-wipe, .tr-banner, .tr-window::before, .tr-flags span { animation: none; }
+}
