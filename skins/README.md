@@ -2,6 +2,12 @@
 
 Choose `classic` for Chiba, `mars-cable` for Mars College or `digibox` for a late-90s satellite guide: indigo bands, a cloudy sky, royal-blue listings and a yellow selection. Digibox is an ordinary package in [public/skins/digibox.json](../public/skins/digibox.json), so every build serves it; its embedded font is Archivo ([SIL Open Font License](../public/skins/digibox-font-OFL.txt)). The deployment sets `skin` and `uiScale`. For one screen, assign a separate Cable guide link, for example `/guide/?deployment=…&skin=mars-cable&uiScale=large`. Put the query before the Cuelight token fragment. Use Left for the time grid, Right for Now & next, Up/Down for channels and OK to watch. A six-second tune banner gives way to the programme. Turning on gallery mode uses the persistent attribution instead.
 
+- `teleroll`: early-90s listings with a live window and rotating promo cards. Jersey 15 ([SIL Open Font License](../public/skins/teleroll-font-OFL.txt)).
+- `public-access`: typewritten listings on photocopied paper strips, with a hand-drawn selection.
+- `teletext` (Cabletext): eight channels per page, drawn one line at a time.
+- `vhs` (Mars Cable VHS): a taped sunset, bevelled type and a crawl of upcoming programmes. Saira ([SIL Open Font License](../public/skins/vhs-font-OFL.txt)) and VT323 ([SIL Open Font License](../src/guide/skins/vhs/vt323-OFL.txt)).
+- `desert-radio`: a Horizon package you can adapt for your own station.
+
 ## Switch skins and scroll the lineup
 
 Pick a thumbnail in the deployment settings. While the guide is open, use **Skin** on the phone's App tab or press **Info** (keyboard: **I**) to cycle. These changes and the phone's **Auto-scroll** switch apply only to this screen and deployment. Choose **Use guide defaults** to clear them.
@@ -21,7 +27,7 @@ The installer writes `public/skins/<id>.json` for Vite and future builds, and `d
 Each skin is one UTF-8 JSON document up to 2 MiB. Version 1 supports:
 
 - `id`: lowercase letter followed by up to 47 lowercase letters, digits or hyphens. Built-in IDs are reserved. `name`: 1–48 characters.
-- `layout`: `classic` (compact Chiba guide), `horizon` (wide preview, tall rows, station masthead) or `digibox` (indigo header, 90-minute grid, inset Now & next banner over the programme). All support the time grid and Now & next.
+- `layout`: `classic`, `horizon`, `digibox`, `teleroll`, `pasteup` (Public Access), `teletext` or `vhs`. All support the time grid and Now & next.
 - `tokens`: the seven `#RRGGBB` colors in the example. Keep `ink`, `muted` and `accent` at least 4.5:1 against both `bg` and `panel`, and `onFocus` at least 4.5:1 against `focus`.
 - `readability`: `rows` is an integer ceiling from 3 to 6; `minTextVh` sets the normal-size text floor to 2–3.2 percent of the short viewport edge. Use 2.5 or more for TV viewing.
 - Optional `assets`: `logo` and `art` accept embedded PNG or WebP images, e.g. `data:image/png;base64,` followed by the Base64 file. `font` accepts `data:font/woff2;base64,` followed by a WOFF2 font. Use a wide logo and keep the outer quarters of a Horizon panorama quiet for the name and clock. Digibox shows `art` behind the listings and sets the time headings in the `bg` color across its upper fifth, so keep that band pale. It sets a variable font's width and weight axes directly.
