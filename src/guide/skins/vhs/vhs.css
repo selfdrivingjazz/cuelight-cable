@@ -1,0 +1,270 @@
+/* VHS: a local cable system's character-generator channel, taped off air.
+   Bevelled CG type with hard drop shadows on an over-saturated blue field,
+   over a desert sunset slide. The tape (wobble, tracking band, grain, head
+   switching) and the tube (scanlines, vignette, rounded glass) stay in the
+   background and at the edges; listings text never moves except in the crawl.
+   A package's variable font sets weight and width directly; synthesis is off. */
+@font-face { font-family: "VHS OSD"; src: url("./vt323.woff2") format("woff2"); font-display: block; }
+
+.vhs, .vhs-banner {
+  --gutter: 5.5vw; --rail: 25%; --gap: .55vh; --bevel: max(2px, .42vh);
+  --osd: "VHS OSD", ui-monospace, monospace;
+  --shadow: #03041a;
+  --drop: .07em .08em 0 color-mix(in srgb, var(--shadow) 82%, transparent);
+  --cg: -.022em -.022em 0 #ffffffb8, .02em .02em 0 #c99d66, .04em .045em 0 #6d4a2c, 0 0 .03em #000,
+    .085em .1em 0 color-mix(in srgb, var(--shadow) 85%, transparent),
+    -.05em 0 .03em #ff2a6a5c, .05em 0 .03em #2ad8ff52;
+  --field: color-mix(in srgb, var(--skin-panel) 90%, transparent);
+  --lit: color-mix(in srgb, var(--skin-panel) 50%, #fff);
+  --dim: color-mix(in srgb, var(--skin-panel) 45%, #000);
+  --noise: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9 .35' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 1.4 -.45'/%3E%3C/filter%3E%3Crect width='240' height='240' filter='url(%23n)'/%3E%3C/svg%3E");
+  color: var(--skin-ink); font-family: var(--skin-font); font-size: var(--skin-text);
+  font-synthesis: none; font-variation-settings: "wght" 640, "wdth" 100; letter-spacing: .005em;
+}
+.vhs {
+  position: relative; isolation: isolate; width: 100%; height: 100%; overflow: hidden;
+  display: grid; grid-template-rows: 10.5vh auto minmax(0, 1fr) 6.2vh; row-gap: 2.3vh;
+  padding: 4.2vh var(--gutter) 3.6vh; box-sizing: border-box; background: var(--skin-bg);
+}
+.vhs > :is(header, section, footer) { position: relative; z-index: 1; min-width: 0; min-height: 0; }
+
+/* Tape: the slide, its grain, and a tracking band rolling up behind the text. */
+.vhs-tape { position: absolute; inset: 0; z-index: 0; overflow: hidden; }
+.vhs-photo {
+  position: absolute; inset: -1%; width: 102%; height: 102%; object-fit: cover;
+  filter: saturate(1.25) contrast(1.05); animation: vhs-wobble 9s steps(1, end) infinite;
+}
+.vhs-tape::after {
+  content: ""; position: absolute; inset: -20%; background: var(--noise) 0 0 / 240px 240px;
+  opacity: .16; mix-blend-mode: screen; animation: vhs-grain .48s steps(4) infinite;
+}
+.vhs-tracking {
+  position: absolute; left: -2%; right: -2%; top: 0; height: 7vh; z-index: 1;
+  background: linear-gradient(180deg, #0000, #ffffff14 35%, #c8d4ff38 50%, #ffffff10 62%, #0000), var(--noise) 0 0 / 240px 60px;
+  mix-blend-mode: screen; backdrop-filter: blur(.25vh) saturate(1.7);
+  animation: vhs-tracking 13s linear infinite;
+}
+/* Dropouts: a few oxide flecks flash across the slide, never over the listings text. */
+.vhs-tape::before {
+  content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none; opacity: 0;
+  background:
+    linear-gradient(90deg, #0000, #fffffff0 20%, #fff 70%, #0000) 8% 63% / 7vw max(1px, .18vh) no-repeat,
+    linear-gradient(90deg, #0000, #ffffffd0 40%, #0000) 91% 22% / 4vw max(1px, .14vh) no-repeat,
+    linear-gradient(90deg, #0000, #fffffff0 30%, #0000) 95% 81% / 9vw max(1px, .2vh) no-repeat;
+  animation: vhs-dropout 7.3s steps(1, end) infinite;
+}
+@keyframes vhs-dropout {
+  0%, 100% { opacity: 0; }
+  23% { opacity: 1; } 24% { opacity: 0; }
+  58% { opacity: .8; background-position: 4% 41%, 93% 9%, 97% 92%; } 59% { opacity: 0; }
+  83% { opacity: 1; background-position: 2% 88%, 96% 30%, 90% 57%; } 84% { opacity: 0; }
+}
+@keyframes vhs-wobble {
+  0%, 100% { transform: none; }
+  37% { transform: translateX(.12vw); }
+  38% { transform: none; }
+  61% { transform: translateX(-.22vw) skewX(.35deg); }
+  62% { transform: translateX(.1vw); }
+  63% { transform: none; }
+  88% { transform: translateX(.08vw); }
+  89% { transform: none; }
+}
+@keyframes vhs-grain {
+  0% { transform: translate(0, 0); } 25% { transform: translate(-7%, 4%); }
+  50% { transform: translate(5%, -6%); } 75% { transform: translate(-3%, -9%); }
+}
+@keyframes vhs-tracking { 0% { transform: translateY(104vh); } 55%, 100% { transform: translateY(-10vh); } }
+
+/* Masthead: package logo or CG name, and the deck's clock readout. */
+.vhs-top { display: flex; align-items: center; justify-content: space-between; gap: 3vw; }
+.vhs-mark { display: block; height: 100%; max-width: 42vw; object-fit: contain; object-position: left center; }
+strong.vhs-mark { height: auto; font-size: 2.3em; line-height: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-transform: uppercase; font-variation-settings: "wght" 900, "wdth" 125; }
+.vhs-osd {
+  display: flex; flex-direction: column; align-items: flex-end; font-family: var(--osd); line-height: .82;
+  color: #f2fff0; text-transform: uppercase; letter-spacing: .04em; text-shadow: .06em .07em 0 #000000c0, 0 0 .2em #b8ffc855;
+}
+.vhs-osd-time { font-size: 3.1em; }
+.vhs-osd span:not(.vhs-osd-time) { font-size: 1.65em; }
+.vhs-osd .vhs-flag { margin-top: .35em; color: var(--skin-focus); }
+
+/* CG boxes: bevelled, slightly see-through blue with a hard shadow and the
+   colour fringing of a second-generation dub on the left and right edges. */
+.vhs-box {
+  position: relative; isolation: isolate; box-sizing: border-box;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--field) 84%, #6f86ff) 0, var(--field) 18%, color-mix(in srgb, var(--field) 78%, #000) 100%);
+  border: var(--bevel) solid; border-color: var(--lit) var(--dim) var(--dim) var(--lit);
+  box-shadow: -.3vw 0 .5vh -.1vh #ff2a7a60, .3vw 0 .5vh -.1vh #2ad8ff52, 1vh 1.25vh 0 color-mix(in srgb, var(--shadow) 72%, transparent);
+}
+.vhs-box::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background: repeating-linear-gradient(180deg, #ffffff0a 0 1px, #0000 1px calc(100vh / 270)), var(--noise) 0 0 / 240px 240px;
+  opacity: .5; mix-blend-mode: overlay;
+}
+.vhs-cg { margin: 0; color: var(--skin-ink); text-shadow: var(--cg); font-variation-settings: "wght" 800, "wdth" 104; letter-spacing: -.005em; }
+
+/* Selected channel: picture-in-picture, the programme title as a CG page. */
+.vhs-now {
+  justify-self: start; width: min(100%, 64vw); display: grid; grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: stretch; gap: 1.5vw; min-height: 21.5vh; padding: 1.5vh 1.4vw 1.6vh 1.5vh;
+}
+.vhs-poster {
+  position: relative; overflow: hidden; display: grid; place-items: center; align-self: center; width: 31vh; aspect-ratio: 16 / 9;
+  box-sizing: border-box; background: #05061a; border: var(--bevel) solid; border-color: var(--dim) var(--lit) var(--lit) var(--dim);
+}
+.vhs-poster-label { position: absolute; font-family: var(--osd); font-size: 1.6em; color: #f2fff0; letter-spacing: .1em; }
+.vhs-poster .poster-preview { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.vhs-poster .poster-preview :is(img, video, iframe) { display: block; width: 100%; height: 100%; object-fit: cover; border: 0; }
+.vhs-now-text { display: flex; flex-direction: column; justify-content: space-between; min-width: 0; gap: .4vh; }
+.vhs-now-channel, .vhs-now-next { display: flex; align-items: baseline; gap: .6em; min-width: 0; white-space: nowrap; text-shadow: var(--drop); }
+.vhs-now-channel { font-size: 1.12em; }
+.vhs-now-channel b {
+  flex: none; padding: 0 .35em; background: var(--skin-focus); color: var(--skin-on-focus); text-shadow: none;
+  font-variation-settings: "wght" 860, "wdth" 110; box-shadow: .12em .14em 0 var(--shadow);
+}
+.vhs-now-channel span { font-variation-settings: "wght" 720, "wdth" 100; overflow: hidden; text-overflow: ellipsis; }
+.vhs-now-channel time { margin-left: auto; flex: none; color: var(--skin-muted); }
+.vhs-now h1 { font-size: min(2.2em, 6vh); font-variation-settings: "wght" 800, "wdth" 96; line-height: 1.12; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-bottom: .12em; }
+.vhs-now-next { font-size: 1.08em; color: var(--skin-muted); }
+.vhs-now-next b { flex: none; color: var(--skin-accent); text-transform: uppercase; letter-spacing: .08em; font-variation-settings: "wght" 820, "wdth" 112; }
+.vhs-now-next time { flex: none; color: var(--skin-ink); }
+.vhs-now-next span { overflow: hidden; text-overflow: ellipsis; font-variation-settings: "wght" 700, "wdth" 100; }
+.vhs-meter { height: 1vh; background: #03041a99; box-shadow: inset 0 0 0 max(1px, .14vh) #ffffff26; }
+.vhs-meter i {
+  display: block; height: 100%;
+  background: repeating-linear-gradient(90deg, var(--skin-accent) 0 1.1vw, #0000 1.1vw 1.4vw);
+}
+.vhs-now .qr-card { color: var(--skin-muted); }
+.vhs-now .qr-card img { width: 14vh; height: 14vh; }
+
+/* Listings: the blue field. One row pitch; the shared crawl moves the track. */
+.vhs-board { display: flex; flex-direction: column; gap: .8vh; padding: 1vh 1vw 1.2vh; }
+.vhs-ruler, .vhs-row { display: grid; grid-template-columns: var(--rail) minmax(0, 1fr); gap: .5vw; }
+.vhs-ruler { flex: none; height: 5vh; font-size: 1.1em; }
+.vhs-views { display: flex; gap: .3vw; min-width: 0; }
+.vhs-views button {
+  flex: auto; padding: 0 .4em; border: 0; background: #03041a66; color: var(--skin-muted); font: inherit;
+  font-variation-settings: "wght" 700, "wdth" 92; text-shadow: var(--drop); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.vhs-views [aria-pressed="true"] { background: var(--skin-accent); color: var(--skin-on-focus); text-shadow: none; box-shadow: .14em .16em 0 var(--shadow); }
+.vhs-slots { position: relative; display: grid; grid-template-columns: repeat(var(--slots), minmax(0, 1fr)); align-items: center; }
+.vhs-slots span {
+  padding-left: .7vw; color: var(--skin-accent); text-shadow: var(--drop); white-space: nowrap;
+  border-left: max(2px, .3vh) solid color-mix(in srgb, var(--skin-accent) 70%, transparent); font-variation-settings: "wght" 760, "wdth" 104;
+}
+.vhs-needle { position: absolute; bottom: -.8vh; width: 1.5vh; height: 1.1vh; background: var(--skin-focus); transform: translateX(-50%); clip-path: polygon(0 0, 100% 0, 50% 100%); }
+
+.vhs-viewport {
+  flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; scrollbar-width: none; scroll-behavior: auto;
+  container-type: size;
+}
+.vhs-viewport::-webkit-scrollbar { display: none; }
+.vhs-track { display: grid; gap: var(--gap); }
+.vhs-row { height: calc((100cqh + var(--gap)) / var(--skin-rows) - var(--gap)); }
+.vhs-channel, .vhs-program {
+  display: flex; min-width: 0; overflow: hidden; padding: 0; border: 0; color: inherit; font: inherit; text-align: left;
+  border-top: max(1px, .2vh) solid color-mix(in srgb, var(--lit) 60%, transparent);
+  border-bottom: max(1px, .2vh) solid color-mix(in srgb, var(--dim) 80%, transparent);
+  text-shadow: var(--drop);
+}
+.vhs-channel { align-items: center; gap: .55em; padding: 0 .7vw; background: color-mix(in srgb, var(--skin-panel) 70%, #000); }
+.vhs-number { flex: none; color: var(--skin-accent); font-size: 1.45em; font-variation-settings: "wght" 860, "wdth" 108; }
+.vhs-name { font-size: 1.16em; font-variation-settings: "wght" 720, "wdth" 96; }
+.vhs-programs { position: relative; min-width: 0; }
+.vhs-program {
+  position: absolute; inset-block: 0; flex-direction: column; justify-content: center; gap: .3vh; margin-right: .5vw;
+  background: color-mix(in srgb, var(--skin-panel) 82%, #5a78ff);
+}
+.vhs-program:last-child { margin-right: 0; }
+.vhs-row:nth-child(even) .vhs-program { background: color-mix(in srgb, var(--skin-panel) 90%, #000); }
+.vhs-row:nth-child(even) .vhs-channel { background: color-mix(in srgb, var(--skin-panel) 60%, #000); }
+.vhs-program > span { max-width: 100%; box-sizing: border-box; padding-inline: .9vw; }
+.vhs-title { font-size: 1.16em; line-height: 1.12; font-variation-settings: "wght" 720, "wdth" 98; }
+.vhs-subtitle { color: var(--skin-muted); font-size: .94em; }
+.vhs-standby { inset-inline: 0; color: var(--skin-muted); }
+.vhs :is(.vhs-name, .vhs-title, .vhs-subtitle) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vhs-row[data-guide-selected] .vhs-channel, .vhs-track .vhs-program[aria-current] {
+  background: var(--skin-focus); color: var(--skin-on-focus); text-shadow: 0 .05em 0 #ffffff55;
+  border-top-color: color-mix(in srgb, var(--skin-focus) 45%, #fff); border-bottom-color: color-mix(in srgb, var(--skin-focus) 55%, #000);
+}
+.vhs-row[data-guide-selected] .vhs-number, .vhs-track .vhs-program[aria-current] .vhs-subtitle { color: inherit; }
+.vhs-row[data-guide-selected] .vhs-channel { box-shadow: -.5vw 0 0 var(--skin-accent); }
+.vhs[data-view="now-next"] .vhs-programs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5vw; }
+.vhs[data-view="now-next"] .vhs-program { position: static; margin: 0; }
+.vhs button:focus-visible { outline: max(2px, .36vh) solid var(--skin-accent); outline-offset: -.45vh; }
+
+/* Chyron crawl: every channel's next programme. */
+.vhs-crawl {
+  display: flex; align-items: stretch; overflow: hidden; font-size: 1.14em;
+  background: color-mix(in srgb, var(--skin-bg) 88%, transparent); box-shadow: 1vh 1.1vh 0 color-mix(in srgb, var(--shadow) 70%, transparent), -.3vw 0 .5vh -.1vh #ff2a7a50;
+  border-top: max(2px, .3vh) solid var(--skin-focus);
+}
+.vhs-crawl-tab {
+  flex: none; display: flex; align-items: center; padding: 0 1.2vw 0 1vw; z-index: 1;
+  background: var(--skin-focus); color: var(--skin-on-focus); text-transform: uppercase; letter-spacing: .08em;
+  font-variation-settings: "wght" 860, "wdth" 112; clip-path: polygon(0 0, 100% 0, calc(100% - 1.1vh) 100%, 0 100%);
+}
+.vhs-crawl-window { position: relative; flex: 1; min-width: 0; overflow: hidden; }
+.vhs-crawl-track {
+  position: absolute; inset-block: 0; left: 0; display: flex; width: max-content; will-change: transform;
+  animation: vhs-crawl calc(var(--crawl-items) * 6.5s) linear infinite;
+}
+.vhs-crawl-track > div { display: flex; align-items: center; }
+.vhs-crawl-item { display: flex; align-items: baseline; gap: .5em; padding-left: 1.6vw; white-space: nowrap; text-shadow: var(--drop); }
+.vhs-crawl-item::before {
+  content: ""; align-self: center; width: .62em; height: .62em; margin-right: .5vw; border-radius: 50%;
+  background: var(--skin-focus);
+  -webkit-mask: linear-gradient(#000 0 50%, #0000 50%), repeating-linear-gradient(180deg, #000 0 .13em, #0000 .13em .19em);
+  mask: linear-gradient(#000 0 50%, #0000 50%), repeating-linear-gradient(180deg, #000 0 .13em, #0000 .13em .19em);
+}
+.vhs-crawl-item time { color: var(--skin-accent); font-variation-settings: "wght" 760, "wdth" 100; }
+.vhs-crawl-item b { color: var(--skin-focus); font-variation-settings: "wght" 860, "wdth" 104; }
+.vhs-crawl-item span { color: var(--skin-muted); }
+.vhs-crawl-item em { font-style: normal; font-variation-settings: "wght" 760, "wdth" 100; }
+@keyframes vhs-crawl { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+
+/* Head switching at the foot of the picture; the glass over everything. */
+.vhs-headswitch {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 1.3vh; z-index: 2; pointer-events: none;
+  background: linear-gradient(90deg, #0000 0 4%, #ffffff30 4% 31%, #0000 31% 47%, #ffffff22 47% 83%, #0000 83%), var(--noise) 0 0 / 240px 40px;
+  mix-blend-mode: screen; opacity: .8; animation: vhs-switch .3s steps(3) infinite;
+}
+@keyframes vhs-switch { 0% { transform: translateX(-.6vw); } 33% { transform: translateX(.9vw) scaleY(.7); } 66% { transform: translateX(.2vw); } }
+.vhs-glass {
+  position: absolute; inset: 0; z-index: 3; pointer-events: none; border-radius: 3.4vh / 4.6vh;
+  background:
+    repeating-linear-gradient(180deg, #0000 0 calc(100vh / 540), #0000002e calc(100vh / 540) calc(100vh / 270)),
+    radial-gradient(130% 125% at 50% 46%, #0000 58%, #00000070 100%),
+    linear-gradient(160deg, #ffffff12, #0000 32%);
+  box-shadow: 0 0 0 8vh #020207, inset 0 0 7vh .5vh #000000a0;
+}
+
+/* Tuning: the deck's channel readout, then a CG lower third over the programme. */
+.vhs-banner { position: fixed; inset: 0; z-index: 8; pointer-events: none; }
+.vhs-banner-osd {
+  position: absolute; top: 6.5vh; right: 6.5vw; font-family: var(--osd); font-size: 4.6em; line-height: .8;
+  color: #f2fff0; text-shadow: .05em .06em 0 #000000c0, 0 0 .15em #b8ffc866;
+}
+.vhs-banner-third { position: absolute; left: 6.5vw; right: 6.5vw; bottom: 7vh; display: flex; flex-direction: column; gap: .6vh; padding: 1.8vh 1.6vw 2vh; }
+.vhs-banner-head { display: flex; align-items: center; gap: .8em; height: 4.6vh; font-size: 1.1em; white-space: nowrap; text-shadow: var(--drop); }
+.vhs-banner-head span {
+  padding: 0 .4em; background: var(--skin-focus); color: var(--skin-on-focus); text-shadow: none; box-shadow: .12em .14em 0 var(--shadow);
+  font-variation-settings: "wght" 820, "wdth" 104; overflow: hidden; text-overflow: ellipsis;
+}
+.vhs-banner-head time { flex: none; color: var(--skin-muted); }
+.vhs-banner-head .vhs-mark { margin-left: auto; height: 100%; max-width: 28vw; object-position: right center; }
+.vhs-banner-head strong.vhs-mark { font-size: 1.2em; }
+.vhs-banner h1 { font-size: 2.3em; line-height: 1.14; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-bottom: .1em; }
+.vhs-banner .vhs-meter { margin-top: .6vh; }
+
+[data-narrow="true"] :is(.vhs, .vhs-banner) { --rail: 31%; }
+[data-narrow="true"] .vhs-name { font-size: 1em; }
+@media (max-aspect-ratio: 6/5) {
+  .vhs-poster { display: none; }
+  .vhs-now { width: 100%; }
+  .vhs-mark { max-width: 50vw; }
+  .vhs-banner-head .vhs-mark { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .vhs-photo, .vhs-tape::before, .vhs-tape::after, .vhs-tracking, .vhs-headswitch, .vhs-crawl-track { animation: none; }
+  .vhs-tracking { display: none; }
+}

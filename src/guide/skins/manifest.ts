@@ -25,7 +25,7 @@ const manifest = z.strictObject({
   id: skinId,
   name: z.string().trim().min(1).max(48),
   version: z.literal(1),
-  layout: z.enum(["classic", "horizon", "digibox"]),
+  layout: z.enum(["classic", "horizon", "digibox", "vhs"]),
   tokens: z.strictObject({ bg: color, panel: color, ink: color, muted: color, focus: color, onFocus: color, accent: color })
     .refine((t) => readable(t.focus, t.onFocus) && [t.ink, t.muted, t.accent].every((fg) => readable(fg, t.bg) && readable(fg, t.panel)),
       "Use at least 4.5:1 contrast for text on background, panel and focus colors."),

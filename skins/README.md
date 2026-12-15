@@ -2,6 +2,8 @@
 
 Choose `classic` for Chiba, `mars-cable` for Mars College or `digibox` for a late-90s satellite guide: indigo bands, a cloudy sky, royal-blue listings and a yellow selection. Digibox is an ordinary package in [public/skins/digibox.json](../public/skins/digibox.json), so every build serves it; its embedded font is Archivo ([SIL Open Font License](../public/skins/digibox-font-OFL.txt)). The deployment sets `skin` and `uiScale`. For one screen, assign a separate Cable guide link, for example `/guide/?deployment=…&skin=mars-cable&uiScale=large`. Put the query before the Cuelight token fragment. Use Left for the time grid, Right for Now & next, Up/Down for channels and OK to watch. A six-second tune banner gives way to the programme. Turning on gallery mode uses the persistent attribution instead.
 
+`vhs` is Mars Cable as a local character-generator channel taped off air: bevelled type on a saturated blue field over a desert sunset, a crawl of every channel's next programme, and tape wear and scanlines around the edges. Its package [public/skins/vhs.json](../public/skins/vhs.json) embeds Saira ([SIL Open Font License](../public/skins/vhs-font-OFL.txt)); the clock uses VT323 ([SIL Open Font License](../src/guide/skins/vhs/vt323-OFL.txt)).
+
 ## Install a skin
 
 Edit [desert-radio.json](desert-radio.json) and give the copy a new ID. From the Cable checkout:
