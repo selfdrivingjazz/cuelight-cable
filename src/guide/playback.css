@@ -23,3 +23,29 @@
 .cable-gallery h1 { margin: 0; font-size: 1.25em; line-height: 1.2; }
 .cable-gallery p { margin: .2em 0 0; color: var(--skin-muted, #d6e5f4); }
 .player-surface .cable-enable-audio { position: absolute; z-index: 3; inset: 1rem 1rem auto auto; }
+
+/* Interactive web programmes: the credit reserves its own strip and the app is
+   framed in what remains, so nothing of the app is ever covered. */
+.player-surface[data-band] { display: flex; flex-direction: column; }
+.player-surface[data-band] .player-viewport { position: relative; flex: 1 1 0; min-block-size: 0; inset: auto; }
+.cable-gallery.cable-gallery-band {
+  position: relative;
+  order: 2;
+  flex: none;
+  inset: auto;
+  max-inline-size: none;
+  inline-size: 100%;
+  box-sizing: border-box;
+  display: flex;
+  align-items: baseline;
+  gap: .9em;
+  padding: .45em max(4vw, env(safe-area-inset-left)) max(.45em, env(safe-area-inset-bottom));
+  border-inline-start: 0;
+  border-block-start: .16em solid var(--skin-focus, #5eead4);
+  font-size: max(var(--skin-text, 0px), clamp(1rem, 3vh, 2.25rem));
+  white-space: nowrap;
+  overflow: hidden;
+}
+.cable-gallery-band h1, .cable-gallery-band p { margin: 0; font-size: 1em; overflow: hidden; text-overflow: ellipsis; }
+.cable-gallery-band h1 { flex: 0 1 auto; font-weight: 750; }
+.cable-gallery-band p { flex: 1 1 0; min-inline-size: 0; }
