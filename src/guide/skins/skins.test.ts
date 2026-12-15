@@ -49,6 +49,15 @@ describe("display-aware guide", () => {
     expect(automatic.rows).toBeLessThan(compact.rows);
   });
 
+  it("yields the remote corner only to a valid player QR", () => {
+    const remoteQr = { drawnByPlayer: true, corner: "bottom-right", sizePx: 151, marginPx: 24 };
+    const screen = (qr: unknown) => initialScreen(new URLSearchParams({ cuelightScreenContext: JSON.stringify({ version: 1, uiScale: "compact", remoteQr: qr }) }));
+    expect(screen(remoteQr).remoteQr).toEqual(remoteQr);
+    const invalid = screen({ ...remoteQr, sizePx: -1 });
+    expect(invalid.remoteQr).toBeUndefined();
+    expect(invalid.uiScale).toBe("compact");
+  });
+
   it("distinguishes gallery off from a missing preference and isolates bad metrics", () => {
     const query = new URLSearchParams({ cuelightScreenContext: JSON.stringify({ version: 1, galleryMode: false, uiScale: "large", display: { devicePixelRatio: -1 } }) });
     expect(initialScreen(query)).toEqual({ version: 1, galleryMode: false, uiScale: "large" });

@@ -6,9 +6,14 @@ type ScreenPreferences = components["schemas"]["ScreenPreferences"];
 export const scaleSchema = z.enum(["auto", "compact", "normal", "large", "extra-large"] satisfies ScreenPreferences["uiScale"][]);
 export type Scale = z.infer<typeof scaleSchema>;
 const pixels = z.number().positive().max(65536);
+const remoteQr = z.object({
+  drawnByPlayer: z.literal(true), corner: z.literal("bottom-right"),
+  sizePx: pixels, marginPx: z.number().nonnegative().max(65536),
+});
 const screenSchema = z.object({
   version: z.literal(1),
   galleryMode: z.boolean().optional().catch(undefined),
+  remoteQr: remoteQr.optional().catch(undefined),
   uiScale: scaleSchema.catch("auto"),
   display: z.object({
     viewportWidth: pixels, viewportHeight: pixels,
@@ -20,6 +25,7 @@ const screenSchema = z.object({
 export type ScreenContext = Omit<ScreenPreferences, "galleryMode"> & {
   version: 1;
   galleryMode?: ScreenPreferences["galleryMode"];
+  remoteQr?: z.infer<typeof remoteQr>;
   display?: components["schemas"]["DisplayMetrics"];
 };
 const defaults: ScreenContext = { version: 1, uiScale: "auto" };

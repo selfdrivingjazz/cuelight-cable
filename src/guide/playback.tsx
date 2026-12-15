@@ -2,7 +2,6 @@ import * as React from "react";
 import { mediaSources, type CuelightApp } from "./cuelightApp";
 import { bedSlot, joinOffset, liveOccurrence, playbackKey, type BedSlot } from "./playout";
 import type { Occurrence, OccurrenceBed, Presentation } from "./presentation";
-import { useScreenContext } from "./skins/screen";
 import "./playback.css";
 
 /** Schedules against wall clock (long blocks can exceed the browser timer limit). */
@@ -114,20 +113,14 @@ export function LivePreview({ app, occurrence, presentation }: { app?: CuelightA
   return current ? <FileSurface key={`${playbackKey(current)}:${Boolean(app)}`} app={app} occurrence={current} onExpired={redraw} preview /> : null;
 }
 
-export function GalleryOverlay({ occurrence, byDefault }: { occurrence: Occurrence; byDefault: boolean }) {
-  const { galleryMode } = useScreenContext();
-  if (!(galleryMode ?? byDefault)) return null;
+export function GalleryOverlay({ occurrence, children }: { occurrence: Occurrence; children?: React.ReactNode }) {
   const attribution = [occurrence.artist, occurrence.credit !== occurrence.artist ? occurrence.credit : undefined].filter(Boolean).join(" · ");
   // Web programmes are interactive and have no safe corner: the credit is a
   // band that takes its own space (see .player-surface[data-band]) instead of
   // covering the app. Media keeps the corner overlay.
-  return <aside className={occurrence.media.kind === "web" ? "cable-gallery cable-gallery-band" : "cable-gallery"} aria-label="Now playing"><h1>{occurrence.title}</h1>{attribution && <p>{attribution}</p>}</aside>;
-}
-
-/** True when the gallery credit renders as a space-reserving band. */
-export function useGalleryBand(occurrence: Occurrence, byDefault: boolean) {
-  const { galleryMode } = useScreenContext();
-  return occurrence.media.kind === "web" && Boolean(galleryMode ?? byDefault);
+  return <aside className={occurrence.media.kind === "web" ? "cable-gallery cable-gallery-band" : "cable-gallery"} aria-label="Now playing">
+    {children}<h1>{occurrence.title}</h1>{attribution && <p>{attribution}</p>}
+  </aside>;
 }
 
 export function useAudioBed(ref: React.RefObject<HTMLAudioElement | null>, bed: OccurrenceBed | undefined, app: CuelightApp | undefined, volume: number, onBlocked: (blocked: boolean) => void) {

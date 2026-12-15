@@ -1,0 +1,111 @@
+/* An opaque field while the new source opens. Only transforms move; no
+   per-frame video copies, scripts, animated gradients or generated noise. */
+.tune-transition {
+  position: absolute; inset: 0; z-index: 9; overflow: hidden; isolation: isolate;
+  display: grid; place-items: center; pointer-events: none; background: var(--skin-bg);
+}
+.tune-transition::before, .tune-transition::after {
+  content: ""; position: absolute; z-index: -1; inset: 0;
+}
+.tune-ident {
+  display: flex; align-items: center; gap: 3vmin; max-width: 84vw; white-space: nowrap;
+  font: 700 5vmin/1 var(--skin-font); color: var(--skin-ink);
+}
+.tune-ident b { flex: none; font-size: 2.6em; letter-spacing: -.05em; color: var(--skin-accent); }
+.tune-ident span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+/* Chiba: the receiver's blue trace scans behind the station ID. */
+[data-layout="classic"] .tune-transition {
+  background: repeating-linear-gradient(#0000 0 .32vmin, #030e2166 .32vmin .48vmin), radial-gradient(ellipse, var(--skin-focus), var(--skin-bg) 70%);
+}
+[data-layout="classic"] .tune-transition::after {
+  height: 14%; background: linear-gradient(transparent, #7ed7ff18 96%, #7ed7ff88);
+  animation: tune-scan 1.2s linear infinite;
+}
+@keyframes tune-scan { from { transform: translateY(-100%); } to { transform: translateY(750%); } }
+
+/* Horizon: a rising sun behind the ridge; Desert Radio uses its own palette. */
+[data-layout="horizon"] .tune-transition { background: linear-gradient(var(--skin-bg), var(--skin-panel) 37%, var(--skin-accent) 56%, var(--skin-bg) 56%); }
+[data-layout="horizon"] .tune-transition::before {
+  margin: auto; width: 38vmin; height: 38vmin; border-radius: 50%; background: var(--skin-focus);
+  animation: tune-rise 1.8s ease-out both;
+}
+[data-layout="horizon"] .tune-transition::after { top: 56%; background: var(--skin-bg); }
+[data-layout="horizon"] .tune-ident { transform: translateY(15vmin); }
+@keyframes tune-rise { from { transform: translateY(23vmin); } to { transform: translateY(-5vmin); } }
+
+/* Digibox: royal-blue bars park behind the yellow pointer. */
+[data-layout="digibox"] .tune-transition::before {
+  inset: 35% 0; background: var(--skin-panel); border-block: .4vmin solid var(--skin-accent);
+  animation: tune-sweep .32s ease-out both;
+}
+[data-layout="digibox"] .tune-ident { font-variation-settings: "wdth" 112, "wght" 760; }
+[data-layout="digibox"] .tune-ident::before {
+  content: ""; border-block: 3vmin solid transparent; border-left: 4vmin solid var(--skin-focus);
+  animation: tune-nudge .7s ease-in-out infinite alternate;
+}
+@keyframes tune-nudge { to { transform: translateX(1vmin); } }
+
+/* A stepped CG wipe with a trailing stack of coloured plates. */
+[data-layout="teleroll"] .tune-transition::before {
+  inset: 23% 0; background: linear-gradient(#ff2d7a 0 3%, #a8122d 3% 10%, #602597 10% 23%, var(--skin-panel) 23% 77%, #602597 77% 90%, #a8122d 90% 97%, #ff2d7a 97%);
+  animation: tune-sweep .36s steps(8) both;
+}
+[data-layout="teleroll"] .tune-transition::after {
+  background: repeating-linear-gradient(#0000 0 .32vmin, #0003 .32vmin .5vmin);
+}
+[data-layout="teleroll"] .tune-ident { font-size: 8vmin; font-weight: 400; text-shadow: .35vmin .4vmin #000c; }
+[data-layout="teleroll"] .tune-ident b { color: var(--skin-focus); font-weight: 400; }
+@keyframes tune-sweep { from { transform: translateX(-100%); } }
+
+/* Public Access: a fresh photocopy folds down onto the board. */
+[data-layout="pasteup"] .tune-transition { background: url("./pasteup/board.webp") center / cover var(--skin-ink); }
+[data-layout="pasteup"] .tune-ident {
+  padding: 4vmin 6vmin; background: url("./pasteup/grain.png") 0 0 / 22vmin var(--skin-panel);
+  box-shadow: 0 1vmin 2vmin #0009; font: 6vmin/1.25 "PA Rubdown", sans-serif;
+  transform: rotate(-2deg); transform-origin: top; animation: tune-flip .36s ease-out both;
+}
+[data-layout="pasteup"] .tune-ident::before {
+  content: ""; position: absolute; left: 39%; top: -1.8vmin; width: 22%; height: 4.5vmin; background: #d5c292eb; transform: rotate(4deg);
+}
+[data-layout="pasteup"] .tune-ident b { font: 10vmin/1 "PA Marker", sans-serif; }
+@keyframes tune-flip { from { transform: perspective(70vmin) rotateX(-95deg) rotate(-9deg); } }
+
+/* Cabletext: the page header, a scan of mosaic cells and the station row. */
+[data-layout="teletext"] .tune-ident {
+  display: grid; gap: 0; width: 80vw; font: 6vmin/1 "Cabletext", monospace;
+}
+[data-layout="teletext"] .tune-ident b { padding: 1vmin 2vmin; background: var(--skin-panel); color: var(--skin-focus); font-weight: 400; }
+[data-layout="teletext"] .tune-ident b::before { content: "P"; }
+[data-layout="teletext"] .tune-ident span { padding: 2vmin; color: var(--skin-muted); animation: tt-arrive-a 1ms 90ms both; }
+[data-layout="teletext"] .tune-ident::after {
+  content: ""; height: 3vmin; background: repeating-linear-gradient(90deg, var(--skin-accent) 0 1.8vw, transparent 1.8vw 2vw);
+  transform-origin: left; animation: tune-page 1s steps(40) infinite;
+}
+@keyframes tune-page { from { transform: scaleX(.025); } }
+
+/* VHS: move a cached noise tile in short jumps. The deck's OSD stays locked. */
+[data-layout="vhs"] .tune-transition { background: #202338; place-items: start end; }
+[data-layout="vhs"] .tune-transition::before {
+  inset: -5%; background: var(--noise) 0 0 / 35vmin 44vmin; animation: tune-snow .32s steps(1) infinite;
+}
+[data-layout="vhs"] .tune-transition::after {
+  background: repeating-linear-gradient(#0000 0 .25vmin, #09072b42 .25vmin .4vmin),
+    linear-gradient(#0000 58%, #d8ebff33 61%, #11122a7d 61.2%, #0000 63%), radial-gradient(ellipse, transparent 50%, #0008);
+}
+[data-layout="vhs"] .tune-ident {
+  margin: 7vh 7vw; flex-direction: column; align-items: end; gap: .5vmin;
+  color: #effff3; font: 5vmin/.85 var(--osd); text-transform: uppercase;
+  text-shadow: .055em .06em #08081c, 0 0 .16em #63ff92;
+}
+[data-layout="vhs"] .tune-ident b { font-weight: 400; color: inherit; letter-spacing: .04em; }
+[data-layout="vhs"] .tune-ident b::before { content: "CH "; }
+[data-layout="vhs"] .tune-ident span { max-width: 84vw; }
+@keyframes tune-snow {
+  20% { transform: translate(3%, 4%); } 40% { transform: translate(-3%, 1%); }
+  60% { transform: translate(1%, -4%); } 80% { transform: translate(-1%, 3%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tune-transition *, .tune-transition::before, .tune-transition::after,
+  .tune-ident::before, .tune-ident::after { animation: none !important; }
+}

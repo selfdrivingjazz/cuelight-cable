@@ -11,7 +11,8 @@
   z-index: 2;
   inset-inline-start: max(4vw, env(safe-area-inset-left));
   inset-block-end: max(5vh, env(safe-area-inset-bottom));
-  max-inline-size: min(86vw, 50ch);
+  box-sizing: border-box;
+  max-inline-size: min(86vw, 50ch, calc(96vw - var(--qr-clear)));
   padding: .65em 1em;
   color: var(--skin-ink, #fff);
   background: var(--skin-panel, #111827);
@@ -20,6 +21,7 @@
   overflow-wrap: anywhere;
   pointer-events: none;
 }
+.cable-gallery-channel { display: block; color: var(--skin-accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cable-gallery h1 { margin: 0; font-size: 1.25em; line-height: 1.2; }
 .cable-gallery p { margin: .2em 0 0; color: var(--skin-muted, #d6e5f4); }
 .player-surface .cable-enable-audio { position: absolute; z-index: 3; inset: 1rem 1rem auto auto; }
@@ -34,7 +36,7 @@
   flex: none;
   inset: auto;
   max-inline-size: none;
-  inline-size: 100%;
+  inline-size: calc(100% - var(--qr-clear));
   box-sizing: border-box;
   display: flex;
   align-items: baseline;

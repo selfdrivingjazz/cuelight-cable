@@ -154,14 +154,12 @@ export function TelerollGuide({ presentation, selectedChannelId, offline, mediaS
 
 export function TelerollBanner({ occurrence, presentation }: { occurrence: Occurrence; presentation: Presentation; skin: Skin }) {
   const channel = presentation.channels.find((c) => c.id === occurrence.channelId);
-  const next = presentation.occurrences.find((item) => item.channelId === occurrence.channelId && item.startsAt >= occurrence.endsAt && isProgram(item));
   const { time } = clockFor(presentation.revision.timezone);
-  return <aside className="tr-banner" aria-live="polite">
+  return <aside className="tune-banner tr-banner" aria-live="polite">
     <Tab channel={channel} />
     <div className="tr-banner-body">
-      <p><time>{time(occurrence.startsAt)}–{time(occurrence.endsAt)}</time><span>{channel?.name}</span></p>
+      <p><span>{channel?.name}</span><time>{time(Date.now())}</time></p>
       <h1>{occurrence.title}</h1>
-      {next && <p className="tr-banner-next"><b>Next</b><time>{time(next.startsAt)}</time><span>{next.title}</span></p>}
     </div>
   </aside>;
 }

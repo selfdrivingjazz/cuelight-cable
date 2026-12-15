@@ -1,6 +1,6 @@
 # Cable skins
 
-Choose `classic` for Chiba, `mars-cable` for Mars College or `digibox` for a late-90s satellite guide: indigo bands, a cloudy sky, royal-blue listings and a yellow selection. Digibox is an ordinary package in [public/skins/digibox.json](../public/skins/digibox.json), so every build serves it; its embedded font is Archivo ([SIL Open Font License](../public/skins/digibox-font-OFL.txt)). The deployment sets `skin` and `uiScale`. For one screen, assign a separate Cable guide link, for example `/guide/?deployment=…&skin=mars-cable&uiScale=large`. Put the query before the Cuelight token fragment. Use Left for the time grid, Right for Now & next, Up/Down for channels and OK to watch. A six-second tune banner gives way to the programme. Turning on gallery mode uses the persistent attribution instead.
+Choose `classic` for Chiba, `mars-cable` for Mars College or `digibox` for a late-90s satellite guide: indigo bands, a cloudy sky, royal-blue listings and a yellow selection. Digibox is an ordinary package in [public/skins/digibox.json](../public/skins/digibox.json), so every build serves it; its embedded font is Archivo ([SIL Open Font License](../public/skins/digibox-font-OFL.txt)). The deployment sets `skin` and `uiScale`. For one screen, assign a separate Cable guide link, for example `/guide/?deployment=…&skin=mars-cable&uiScale=large`. Put the query before the Cuelight token fragment. Use Left for the time grid, Right for Now & next, Up/Down for channels and OK to watch. The info bar appears for four seconds after a channel change. Gallery mode keeps the programme credit on screen.
 
 - `teleroll`: early-90s listings with a live window and rotating promo cards. Jersey 15 ([SIL Open Font License](../public/skins/teleroll-font-OFL.txt)).
 - `public-access`: typewritten listings on photocopied paper strips, with a hand-drawn selection.
@@ -10,7 +10,9 @@ Choose `classic` for Chiba, `mars-cable` for Mars College or `digibox` for a lat
 
 ## Switch skins and scroll the lineup
 
-Pick a thumbnail in the deployment settings. While the guide is open, use **Skin** on the phone's App tab or press **Info** (keyboard: **I**) to cycle. These changes and the phone's **Auto-scroll** switch apply only to this screen and deployment. Choose **Use guide defaults** to clear them.
+Pick a thumbnail in the deployment settings. While the guide is open, use **Skin** on the phone's App tab or press **Info** (keyboard: **I**) to cycle. These changes and the phone's **Auto-scroll** and **Info bar** settings apply only to this screen and deployment. Choose **Use guide defaults** to clear them.
+
+Set `banner` to `on-tune`, `on-every-item` or `off` and `bannerSeconds` to 1–30 seconds in the deployment or screen settings. A guide link can override the deployment, for example `&banner=on-every-item&bannerSeconds=3`. Saved phone choices take precedence.
 
 Auto-scroll starts at 15 rows per minute, with a five-second hold at the top and three at the bottom. The list then cuts back to the first row. Input pauses it for 12 seconds. Reduced motion disables it. Set the speed and both holds in deployment settings or override them on a guide URL: `&autoScroll=true&rowsPerMinute=12&topHoldSeconds=4&bottomHoldSeconds=2`. Saved phone choices take precedence over this link.
 

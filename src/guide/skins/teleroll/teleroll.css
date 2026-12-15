@@ -116,7 +116,7 @@
 .tr-tab span { font-size: 1.5em; text-transform: uppercase; }
 
 /* Bottom half: the time bar with the clock, then the rolling grid. */
-.tr-listings { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(--gap); }
+.tr-listings { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(--gap); margin-right: max(0px, calc(var(--qr-clear) - 2.6vw)); }
 .tr-timebar { flex: none; height: 6.6vh; display: grid; grid-template-columns: var(--rail) minmax(0, 1fr); gap: var(--gap); }
 .tr-clock { --tone: var(--tab); display: flex; align-items: center; justify-content: center; font-size: 2.15em; }
 .tr-slots { display: grid; grid-template-columns: repeat(var(--slots), minmax(0, 1fr)); gap: var(--gap); }
@@ -187,21 +187,20 @@
 
 /* Tune banner over the programme: the same tab and banded tile. */
 .tr-banner {
-  position: fixed; left: 6vw; right: 6vw; bottom: 6vh; z-index: 8; display: flex; gap: .8vw; pointer-events: none;
+  gap: .45vw;
   font: 400 var(--skin-text) / 1 var(--skin-font); color: var(--skin-ink); letter-spacing: .01em;
   --tab: #a8122d; --plate: #ff2d7a; --bevel: max(1px, .3vh); --px: max(1px, .13vh);
   --cg: calc(var(--px) * -1) 0 #ff3d6e99, var(--px) 0 #3de0ff88, .24vh .28vh 0 #000000e0;
   filter: drop-shadow(.6vh .7vh 0 #000000b0); animation: tr-wipe .42s steps(6) both;
 }
-.tr-banner .tr-tab { flex: none; flex-direction: column; align-items: center; justify-content: center; gap: .6vh; min-width: 15vw; padding: 1.6vh 1.2vw; }
-.tr-banner .tr-tab b { font-size: 4em; }
-.tr-banner .tr-tab span { font-size: 1.6em; }
-.tr-banner-body { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 1vh; padding: 2vh 1.6vw; }
+.tr-banner .tr-tab { flex: none; align-items: center; justify-content: center; gap: .8vw; max-width: 30%; padding: 0 1.2vw; }
+.tr-banner .tr-tab b { font-size: min(2.8em, 7vmin); }
+.tr-banner .tr-tab span { font-size: min(1.6em, 4.2vmin); }
+.tr-banner-body { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; padding: 0 1.2vw; }
 .tr-banner .tr-banner-body { box-shadow: inset var(--bevel) var(--bevel) 0 #ffffff38, inset calc(var(--bevel) * -1) calc(var(--bevel) * -1) 0 #00000059, .45vh .45vh 0 var(--plate); }
-.tr-banner-body h1 { margin: 0; font: inherit; font-size: 2.9em; line-height: 1; }
-.tr-banner-body p { display: flex; gap: 1em; margin: 0; font-size: 1.45em; color: var(--skin-muted); }
-.tr-banner-body time { color: var(--skin-accent); }
-.tr-banner :is(h1, span) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tr-banner-body h1 { margin: 0; font: inherit; font-size: min(1.95em, 5.3vmin); }
+.tr-banner-body p { display: flex; justify-content: space-between; gap: 1em; margin: 0; font-size: min(1.3em, 3.5vmin); color: var(--skin-muted); }
+.tr-banner-body time { white-space: nowrap; color: var(--skin-accent); }
 
 [data-narrow="true"] .teleroll { --rail: 22%; }
 [data-narrow="true"] .tr-wordmark { font-size: 3.2em; }

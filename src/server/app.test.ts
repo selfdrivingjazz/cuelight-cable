@@ -66,17 +66,19 @@ describe("Cable server", () => {
     const { call, store, fake } = await harness();
     try {
       const scroll = { autoScroll: false, rowsPerMinute: 9, topHoldSeconds: 0, bottomHoldSeconds: 2.5 };
-      const input = { name: "Lineup", timezone: "UTC", skin: "mars-cable", ...scroll };
+      const input = { name: "Lineup", timezone: "UTC", skin: "mars-cable", banner: "on-every-item", bannerSeconds: 3.5, ...scroll };
       const created = await call("POST", "/api/deployments", input);
       const base = `/api/deployments/${created.body.id}`;
       const headers = { Authorization: `Bearer ${fake.appToken}` };
-      const patch = { autoScroll: true, skin: "digibox" };
+      const patch = { autoScroll: true, skin: "digibox", banner: "off" };
+      expect((await call("PUT", `${base}/screen`, { banner: "unknown" }, headers)).status).toBe(400);
       expect((await call("PUT", `${base}/screen`, patch)).status).toBe(401);
       expect((await call("PUT", `${base}/screen`, { ...patch, nodeId: "another" }, headers)).status).toBe(400);
       expect((await call("PUT", `${base}/screen`, patch, headers)).status).toBe(204);
       expect((await call("GET", `${base}/screen`, undefined, headers)).body).toEqual(patch);
       expect(store.screenOverrides(created.body.id, "another")).toEqual({});
-      expect((await call("GET", `${base}/presentation`)).body).toMatchObject({ skin: "mars-cable", ...scroll });
+      expect((await call("GET", `${base}/presentation`)).body).toMatchObject({ skin: "mars-cable", banner: "on-every-item", bannerSeconds: 3.5, ...scroll });
+      expect((await call("PATCH", base, { ...input, bannerSeconds: 0 }, { "If-Match": created.etag! })).status).toBe(400);
       expect((await call("PATCH", base, { ...input, rowsPerMinute: 0 }, { "If-Match": created.etag! })).status).toBe(400);
       await call("PUT", `${base}/screen`, {}, headers);
       expect((await call("GET", `${base}/screen`, undefined, headers)).body).toEqual({});

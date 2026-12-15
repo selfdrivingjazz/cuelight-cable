@@ -4,7 +4,7 @@ import { clockFor, indexListings, isProgram, onAir } from "../../components/list
 import type { Occurrence, Presentation } from "../../presentation";
 import type { Skin } from "../../../server/shared/manifest";
 import { GuideStyle } from "../SkinRoot";
-import { useViewport } from "../screen";
+import { useScreenContext, useViewport } from "../screen";
 import { broadcastColour, COLUMNS, fit, headerClock, LINES, listingTime, meter, mosaic, placeBlocks, sextant, wrap, type Colour } from "./cells";
 
 type GuideProps = React.ComponentProps<typeof LegacyGuide>;
@@ -33,7 +33,9 @@ const CURSOR = sextant(1 | 4 | 8 | 16);
 function useCells(page: React.RefObject<HTMLDivElement | null>) {
   const { width, height } = useViewport();
   const ch = Math.max(8, Math.floor(height / LINES));
-  const cw = Math.min(width / COLUMNS, ch * 1.4);
+  const { remoteQr } = useScreenContext();
+  const reserve = remoteQr ? remoteQr.sizePx + remoteQr.marginPx + Math.min(width, height) * .02 : 0;
+  const cw = Math.min((width - reserve) / COLUMNS, ch * 1.4);
   const [laidOut, setLaidOut] = React.useState(0.6 * ch * COLUMNS);
   React.useLayoutEffect(() => {
     const element = page.current;
@@ -218,34 +220,13 @@ export function TeletextGuide({ presentation, selectedChannelId, offline, mediaS
 
 /** Tune banner: boxed lines over the picture, like a newsflash page. */
 export function TeletextBanner({ occurrence, presentation }: { occurrence: Occurrence; presentation: Presentation; skin: Skin }) {
-  const page = React.useRef<HTMLDivElement>(null);
-  const cells = useCells(page);
-  const now = useNow();
-  const { timezone } = presentation.revision;
-  const time = React.useMemo(() => listingTime(timezone), [timezone]);
-  const channel = presentation.channels.find((c) => c.id === occurrence.channelId);
-  const next = presentation.occurrences.find((item) => item.channelId === occurrence.channelId && item.startsAt >= occurrence.endsAt && isProgram(item));
-  const block = presentation.blocks.find((item) => item.id === occurrence.blockId) ?? occurrence;
-  const startsAt = Date.parse(block.startsAt), endsAt = Date.parse(block.endsAt);
-  const bar = meter(100 * (now - startsAt) / (endsAt - startsAt), 12);
-  return <aside className="tt-banner" style={cells} aria-live="polite">
-    <div className="tt-screen">
-      <div className="tt-page" ref={page}>
-        <div className="tt-line">
-          <Cells text={` ${String(channel?.number ?? "").padStart(2, "0")} `} fg={broadcastColour(channel?.accent ?? "")} bg="blue" />
-          <Cells text={`${channel?.name ?? ""} `} bg="blue" />
-          <Cells text={` ${time(startsAt)}-${time(endsAt)} `} fg="cyan" className="tt-box" />
-        </div>
-        <div className="tt-line tt-tall"><Cells text={` ${fit(occurrence.title, COLUMNS - 3).trimEnd()} `} className="tt-double tt-box" /></div>
-        {next && <div className="tt-line">
-          <Cells text={` ${time(next.startsAt)} `} fg="yellow" className="tt-box" />
-          <Cells text={`${fit(next.title, COLUMNS - 9).trimEnd()} `} fg="cyan" className="tt-box" />
-        </div>}
-        <div className="tt-line">
-          <Cells text={` ${bar.on}`} fg="green" className="tt-box" />
-          <Cells text={`${sextant(63, true).repeat(bar.cells)} `} fg="blue" className="tt-box" />
-        </div>
-      </div>
+  const channel = presentation.channels.find(c => c.id === occurrence.channelId);
+  const time = listingTime(presentation.revision.timezone);
+  return <aside className="tune-banner tt-banner" aria-live="polite">
+    <b>{String(channel?.number ?? "").padStart(2, "0")}</b>
+    <div>
+      <div className="tt-banner-head"><span>{channel?.name}</span><time>{time(Date.now(), true)}</time></div>
+      <h1>{occurrence.title}</h1>
     </div>
   </aside>;
 }

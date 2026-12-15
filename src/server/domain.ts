@@ -1,4 +1,5 @@
 import { defaultScroll, scrollSchema, type ScrollSettings } from "./shared/scroll.ts";
+import { bannerSchema, defaultBanner, type BannerSettings } from "./shared/banner.ts";
 
 // Authored Cable schedule: deployments → channels → blocks (and program
 // entries). Blocks reference Cuelight playlists or media by id; Cable stores
@@ -62,7 +63,7 @@ export interface BumperPool {
 export interface Padding { intervalMinutes: number; poolId?: string; breakSeconds?: number }
 export type BlockSegment = ({ mediaId: string; durationSeconds?: number; playlistId?: never } | { playlistId: string; mediaId?: never; durationSeconds?: never }) & { repeat?: number | "fill" };
 
-export interface Deployment extends ScrollSettings {
+export interface Deployment extends ScrollSettings, BannerSettings {
   id: string;
   name: string;
   timezone: string;
@@ -135,7 +136,7 @@ export interface ProgramEntry {
   updatedAt: string;
 }
 
-export interface DeploymentInput extends Partial<ScrollSettings> {
+export interface DeploymentInput extends Partial<ScrollSettings>, Partial<BannerSettings> {
   name: string;
   timezone: string;
   theme: Theme;
@@ -341,15 +342,17 @@ function blockSegment(value: unknown): BlockSegment {
   return { mediaId: mediaId!, durationSeconds: optionalDuration(body), repeat };
 }
 
+const guideSettings = scrollSchema.extend(bannerSchema.shape);
+
 export function parseDeploymentInput(value: unknown): DeploymentInput {
   const body = record(value);
   const name = text(body, "name");
   if (!name) throw new ValidationError("name", "is required");
   const guideHorizonSeconds = integer(body, "guideHorizonSeconds", 24 * hour);
   if (guideHorizonSeconds < hour || guideHorizonSeconds > 31 * 24 * hour) throw new ValidationError("guideHorizonSeconds", "must be between one hour and 31 days");
-  const scroll = scrollSchema.safeParse({ ...defaultScroll, ...body });
-  if (!scroll.success) {
-    const issue = scroll.error.issues[0]!;
+  const settings = guideSettings.safeParse({ ...defaultScroll, ...defaultBanner, ...body });
+  if (!settings.success) {
+    const issue = settings.error.issues[0]!;
     throw new ValidationError(String(issue.path[0]), issue.message);
   }
   const skin = text(body, "skin", "classic");
@@ -360,7 +363,7 @@ export function parseDeploymentInput(value: unknown): DeploymentInput {
     theme: normalizeTheme(text(body, "theme", "nebula")),
     skin,
     uiScale: oneOf(body, "uiScale", ["auto", "compact", "normal", "large", "extra-large"], "auto"),
-    ...scroll.data,
+    ...settings.data,
     seekPolicy: oneOf(body, "seekPolicy", ["restart", "live"], "restart"),
     gallery: bool(body, "gallery", false),
     bumperPools: body.bumperPools == null ? [] : bumperPools(body.bumperPools),

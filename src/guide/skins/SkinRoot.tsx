@@ -1,6 +1,5 @@
 import * as React from "react";
 import type { RuntimeState } from "../state";
-import { TuneBanner } from "../components/TuneBanner";
 import { builtins, classic, packageLimit, parsePackage, type Skin } from "../../server/shared/manifest";
 import { usePreferences, type GuidePreferences } from "./preferences";
 import type { CuelightApp } from "../cuelightApp";
@@ -87,14 +86,13 @@ export function SkinRoot({ state, app, children }: { state: RuntimeState; app?: 
     "--skin-bg": tokens.bg, "--skin-panel": tokens.panel, "--skin-ink": tokens.ink,
     "--skin-muted": tokens.muted, "--skin-focus": tokens.focus, "--skin-on-focus": tokens.onFocus,
     "--skin-accent": tokens.accent,
+    "--qr-clear": screen.remoteQr ? `calc(${screen.remoteQr.sizePx + screen.remoteQr.marginPx}px + 2vmin)` : "0px",
     "--skin-font": `${skin.assets?.font ? "CablePackage, " : ""}${skin.layout === "classic" ? '"Alegreya Sans", "Avenir Next", "Segoe UI", sans-serif' : 'Arial, Helvetica, sans-serif'}`,
   } as React.CSSProperties;
   return <Screen.Provider value={screen}>
     <GuideStyle.Provider value={{ skin, scale, view, setView, preferences }}>
       <div className="skin-root" data-skin={skin.id} data-layout={skin.layout} data-scale={scale.preset} data-narrow={scale.narrow} data-startup={id === classic.id} style={style}>
         {children}
-        {state.kind === "player-ready" && !(screen.galleryMode ?? settings?.gallery) &&
-          <TuneBanner key={state.occurrence.channelId} occurrence={state.occurrence} presentation={state.presentation} skin={skin} />}
       </div>
     </GuideStyle.Provider>
   </Screen.Provider>;

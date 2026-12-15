@@ -4,7 +4,9 @@ import { loadPresentation, type Occurrence, type Presentation, type Presentation
 import { initialRuntimeState, runtimeReducer, type RuntimeAction, type RuntimeState } from "./state";
 import { CableServerSource, GuideLinkError, mediaSources, type CuelightApp, type GuideSession, type RemoteDescriptor, type RemoteEvent } from "./cuelightApp";
 import { globalRemoteAction } from "./remoteActions";
-import { FileSurface, GalleryOverlay, LivePreview, useGalleryBand, useAudioBed, useBoundary } from "./playback";
+import { FileSurface, LivePreview, useAudioBed, useBoundary } from "./playback";
+import { TuneBanner } from "./components/TuneBanner";
+import { useScreenContext } from "./skins/screen";
 import { bedSlot, joinOffset, liveOccurrence, playbackKey } from "./playout";
 import { useControlBridge, useGuideControls } from "./controlBridge";
 import { GuideInput, useGuideScroll } from "./guideScroll";
@@ -225,6 +227,7 @@ function EmptyState() {
 
 function GuidePage() {
   const { state, dispatch, app, remote } = useRuntime();
+  const { remoteQr } = useScreenContext();
   const { skin, preferences, setView, view } = React.useContext(GuideStyle)!;
   const input = React.useContext(RemoteEventContext)!.current.input;
   const navigate = useNavigate();
@@ -276,7 +279,7 @@ function GuidePage() {
     mediaSources={(media) => mediaSources(app, media)}
     renderPreview={(occurrence) => <LivePreview app={app} occurrence={occurrence} presentation={presentation} />}
     remoteURL={remote?.url}
-    showQR={remote?.showQr}
+    showQR={!remoteQr && remote?.showQr}
     onSelectChannel={(channel) => selectChannel(channel.id)}
     onTune={(occurrence) => tuneChannel(occurrence.channelId)}
   />;
@@ -301,14 +304,16 @@ function PlayerPage() {
   if (state.kind === "error") return <ErrorState onRetry={() => dispatch({ type: "RETRY_REVISION" })} />;
   if (state.kind === "player-failure") return <PlayerState title="Playback unavailable" detail={state.message}><button className="button" type="button" onClick={() => dispatch({ type: "RETRY_PLAYER" })}>Try again</button><button className="button secondary" type="button" onClick={back}>Guide</button></PlayerState>;
   if (state.kind !== "player-opening" && state.kind !== "player-ready") return <PlayerState title="No programme selected"><Link className="button" to="/">Guide</Link></PlayerState>;
-  return <PlayerSurface occurrence={state.occurrence} gallery={state.presentation.gallery ?? false} onReady={ready} onExpired={advance} onFailure={fail} onBack={back} />;
+  return <PlayerSurface occurrence={state.occurrence} presentation={state.presentation} ready={state.kind === "player-ready"} onReady={ready} onExpired={advance} onFailure={fail} onBack={back} />;
 }
 
 function PlayerState({ title, detail, children }: { title: string; detail?: string; children?: React.ReactNode }) {
   return <section className="player-surface player-state" aria-live="polite"><div className="player-state-content"><h1>{title}</h1>{detail && <p>{detail}</p>}<div className="state-actions">{children}</div></div></section>;
 }
 
-function PlayerSurface({ occurrence, gallery, onReady, onExpired, onFailure, onBack }: { occurrence: Occurrence; gallery: boolean; onReady(): void; onExpired(): void; onFailure(): void; onBack(): void }) {
+function PlayerSurface({ occurrence, presentation, ready, onReady, onExpired, onFailure, onBack }: { occurrence: Occurrence; presentation: Presentation; ready: boolean; onReady(): void; onExpired(): void; onFailure(): void; onBack(): void }) {
+  const { skin, preferences } = React.useContext(GuideStyle)!;
+  const gallery = useScreenContext().galleryMode ?? presentation.gallery ?? false;
   const [volume, setVolume] = React.useState(100);
   const [muted, setMuted] = React.useState(false);
   const [blockedVideoKey, setBlockedVideoKey] = React.useState<string>();
@@ -358,11 +363,11 @@ function PlayerSurface({ occurrence, gallery, onReady, onExpired, onFailure, onB
         else { connect(); onReady(); }
       }} />
     : <FileSurface key={`${key}:${Boolean(app)}`} app={app} occurrence={occurrence} video={video} muted={programMuted || blockedVideo} volume={volume / 100 * ((occurrence.volume ?? 100) / 100)} onReady={onReady} onExpired={onExpired} onFailure={onFailure} onBlocked={() => setBlockedVideoKey(key)} />;
-  const band = useGalleryBand(occurrence, gallery);
+  const band = gallery && occurrence.media.kind === "web";
   return <section className="player-surface" data-band={band || undefined} aria-label="Cable player">
     <div className="player-viewport" data-fit={occurrence.fit ?? "fit"}>{media}</div>
     <audio ref={audio} preload="auto" />
-    <GalleryOverlay occurrence={occurrence} byDefault={gallery} />
+    <TuneBanner key={occurrence.channelId} occurrence={occurrence} presentation={presentation} skin={skin} settings={preferences} ready={ready} gallery={gallery} />
     {(blockedVideo || bedBlocked) && <button type="button" className="button cable-enable-audio" onClick={enableAudio}>Enable audio</button>}
   </section>;
 }

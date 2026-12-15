@@ -1,8 +1,9 @@
 import { z } from "zod";
 import { scrollSchema } from "./scroll.ts";
+import { bannerSchema } from "./banner.ts";
 
 export const skinId = z.string().regex(/^[a-z][a-z0-9-]{0,47}$/);
-export const overridesSchema = scrollSchema.extend({ skin: skinId }).partial().strict();
+export const overridesSchema = scrollSchema.extend({ ...bannerSchema.shape, skin: skinId }).partial().strict();
 export type ScreenOverrides = z.infer<typeof overridesSchema>;
 export interface SkinOption { id: string; name: string }
 export const packageLimit = 2 * 1024 * 1024;

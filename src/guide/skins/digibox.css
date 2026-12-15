@@ -72,17 +72,17 @@
 
 [data-narrow="true"] .digibox { --rail: 31%; }
 
-/* Now & next over the programme, inset like the period overlay. */
-.tune-banner.digibox-banner {
-  inset: auto auto 7vh 50%; transform: translateX(-50%); width: min(90vw, 124vh); flex-direction: column;
-  border-radius: 0; box-shadow: 0 .6vh 3vh #0007; background: var(--skin-panel);
-  font-weight: 700; font-synthesis: none; font-variation-settings: "wdth" 94, "wght" 720; letter-spacing: -.01em;
-  --pale: color-mix(in srgb, var(--skin-ink) 92%, var(--skin-accent));
+/* The satellite receiver's sky-blue header and royal-blue programme stripe. */
+[data-layout="digibox"] .tune-banner {
+  box-shadow: 0 .5vh 2vh #0007; font-synthesis: none;
+  font-variation-settings: "wdth" 94, "wght" 720;
 }
-.digibox-banner-strip { display: flex; align-items: center; gap: 2.4vw; padding: .5vh 1.6vw; background: var(--pale); color: var(--skin-panel); }
-.digibox-banner-strip { justify-content: space-between; font-size: 1.3em; }
-.digibox-banner-strip span { color: color-mix(in srgb, var(--skin-panel) 72%, var(--skin-accent)); }
-.digibox-banner-body { display: flex; flex-direction: column; gap: .4vh; padding: 1.2vh 1.6vw; color: var(--skin-ink); border-top: var(--rule, 2px) solid color-mix(in srgb, var(--skin-accent) 60%, var(--skin-panel)); }
-.digibox-banner-body > div { display: flex; align-items: baseline; gap: 2vw; font-size: 1.6em; min-width: 0; }
-.digibox-banner-body b { flex: none; width: 17%; text-align: center; text-transform: uppercase; font-variation-settings: "wdth" 112, "wght" 760; }
-.digibox-banner-body .is-next { color: var(--skin-muted); font-size: 1.4em; }
+[data-layout="digibox"] .tune-channel { font-variation-settings: "wdth" 112, "wght" 800; }
+[data-layout="digibox"] .tune-details { padding: 0; gap: 0; }
+[data-layout="digibox"] .tune-meta {
+  background: color-mix(in srgb, var(--skin-ink) 92%, var(--skin-accent)); color: var(--skin-panel);
+  padding: .5vmin 1.5vmin;
+}
+[data-layout="digibox"] .tune-meta time { color: var(--skin-bg); }
+[data-layout="digibox"] .tune-details h1 { margin: auto 1.5vmin; }
+[data-layout="digibox"] .tune-progress { height: .3vmin; }

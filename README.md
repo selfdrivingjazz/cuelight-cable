@@ -100,7 +100,13 @@ URLs on your reverse proxy: media requests include `access_token` in the query s
 
 Arrows move through channels, Enter tunes, Channel Up/Down
 and channel numbers tune directly, Guide/Back return to the guide, volume and mute work while
-watching. If a phone remote session is active, its QR code appears on the guide.
+watching. If the player shows the phone remote QR, Cable leaves the bottom-right corner
+clear. On older players, the QR appears in the guide instead.
+
+**Info bar** defaults to four seconds on channel changes. Choose **Every item** to show
+it at each cut, including ads, or **Off** to hide it. Set the default in deployment settings
+or change one screen from the phone's App tab while the guide is open. Gallery credits
+stay visible regardless of this setting; the channel label follows the info bar setting.
 
 Opened without a token (e.g. the **Preview** link in the editor), the guide renders the schedule
 in preview mode with thumbnails proxied by the Cable server. The keyboard stands in for the
@@ -199,6 +205,7 @@ pnpm typecheck    # editor/guide (DOM) and server (Node) projects
 pnpm test         # vitest: presentation builder, store, importer, HTTP API against a fake Cuelight, guide state/session
 pnpm build
 pnpm test:vhs     # built guide in Chromium (pnpm exec playwright install chromium)
+pnpm test:tuning  # channel changes, item boundaries and gallery credits in Chromium
 pnpm dev          # vite on :5173, proxying /api to PORT (run `pnpm start` alongside)
 ```
 

@@ -1,10 +1,11 @@
 import * as React from "react";
 import { defaultScroll, scrollQuery, type ScrollSettings } from "../../server/shared/scroll";
+import { bannerQuery, defaultBanner, type BannerSettings } from "../../server/shared/banner";
 import type { CuelightApp } from "../cuelightApp";
 import type { Presentation } from "../presentation";
 import { builtins, classic, overridesSchema, skinId, type ScreenOverrides, type SkinOption } from "../../server/shared/manifest";
 
-export interface GuidePreferences {
+export interface GuidePreferences extends BannerSettings {
   installed: SkinOption[];
   scroll: ScrollSettings;
   overridden: boolean;
@@ -19,6 +20,7 @@ export function usePreferences(query: URLSearchParams, settings?: Presentation, 
   const latest = React.useRef(overrides);
   const reset = React.useRef(false);
   const [urlSettings] = React.useState(() => scrollQuery(query));
+  const [urlBanner] = React.useState(() => bannerQuery(query));
   const path = `/api/deployments/${encodeURIComponent(query.get("deployment") ?? "")}/screen`;
   const writes = React.useRef(Promise.resolve());
   React.useEffect(() => {
@@ -65,5 +67,7 @@ export function usePreferences(query: URLSearchParams, settings?: Presentation, 
     bottomHoldSeconds: settings?.bottomHoldSeconds ?? defaultScroll.bottomHoldSeconds,
     ...urlSettings, ...overrides,
   };
-  return { id, installed, scroll, overridden: Object.keys(overrides).length > 0, update };
+  const banner = overrides.banner ?? urlBanner.banner ?? settings?.banner ?? defaultBanner.banner;
+  const bannerSeconds = overrides.bannerSeconds ?? urlBanner.bannerSeconds ?? settings?.bannerSeconds ?? defaultBanner.bannerSeconds;
+  return { id, installed, scroll, banner, bannerSeconds, overridden: Object.keys(overrides).length > 0, update };
 }

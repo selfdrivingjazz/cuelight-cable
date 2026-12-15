@@ -1,5 +1,6 @@
 import * as React from "react";
 import { defaultScroll, type ScrollSettings } from "../server/shared/scroll";
+import { bannerChoices, defaultBanner, type BannerSettings } from "../server/shared/banner";
 import type { SkinOption } from "../server/shared/manifest";
 import { api, ApiError, thumbnailUrl, type Block, type Channel, type CuelightMedia, type CuelightPlaylist, type CuelightStatus, type DeploymentView, type ProgramEntry } from "./api";
 import type { AudioBed, BlockSegment, BumperPool, DeploymentInput, SeekPolicy, TimedMedia, UiScale } from "../server/domain.ts";
@@ -95,7 +96,7 @@ function CuelightBadge({ status }: { status?: CuelightStatus }) {
 // Deployments
 
 const localTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-const emptyDeployment: DeploymentFields = { ...defaultScroll, name: "", timezone: localTimezone, theme: "nebula", guideDensity: "half-hour", guideHorizonSeconds: 86400, seekPolicy: "restart", skin: "classic", uiScale: "auto", gallery: false, bumperPools: [] };
+const emptyDeployment: DeploymentFields = { ...defaultScroll, ...defaultBanner, name: "", timezone: localTimezone, theme: "nebula", guideDensity: "half-hour", guideHorizonSeconds: 86400, seekPolicy: "restart", skin: "classic", uiScale: "auto", gallery: false, bumperPools: [] };
 
 function DeploymentsPage() {
   const list = useLoad(() => api<{ items: DeploymentView[] }>("GET", "/api/deployments"), []);
@@ -115,7 +116,7 @@ function DeploymentsPage() {
   </section>;
 }
 
-type DeploymentFields = ScrollSettings & Required<Pick<DeploymentInput, "name" | "timezone" | "theme" | "guideDensity" | "guideHorizonSeconds" | "seekPolicy" | "skin" | "uiScale" | "gallery" | "bumperPools">>;
+type DeploymentFields = ScrollSettings & BannerSettings & Required<Pick<DeploymentInput, "name" | "timezone" | "theme" | "guideDensity" | "guideHorizonSeconds" | "seekPolicy" | "skin" | "uiScale" | "gallery" | "bumperPools">>;
 
 function SkinPicker({ value, onChange }: { value: string; onChange: (skin: string) => void }) {
   const skins = useLoad(() => api<{ items: SkinOption[] }>("GET", "/api/skins"), []);
@@ -140,6 +141,10 @@ function DeploymentForm({ initial, submitLabel, pending, error, onSubmit }: { in
     <label>Guide time slots<select value={fields.guideDensity} onChange={(event) => set({ guideDensity: event.currentTarget.value as DeploymentFields["guideDensity"] })}><option value="quarter-hour">15 minutes</option><option value="half-hour">30 minutes</option><option value="hour">60 minutes</option></select></label>
     <label>Guide horizon (hours)<input type="number" min={1} max={744} value={fields.guideHorizonSeconds / 3600} onChange={(event) => set({ guideHorizonSeconds: Math.round(Number(event.currentTarget.value) * 3600) })} /></label>
     <SkinPicker value={fields.skin} onChange={skin => set({ skin })} />
+    <label>Info bar<select value={fields.banner} onChange={event => set({ banner: event.currentTarget.value as BannerSettings["banner"] })}>
+      {bannerChoices.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+    </select></label>
+    <label>Info bar duration (seconds)<input type="number" required disabled={fields.banner === "off"} min={1} max={30} step="any" value={fields.bannerSeconds} onChange={event => set({ bannerSeconds: Number(event.currentTarget.value) })} /></label>
     <label className="check"><input type="checkbox" checked={fields.autoScroll} onChange={event => set({ autoScroll: event.currentTarget.checked })} />Auto-scroll</label>
     <label>Rows per minute<input type="number" required min={1} max={120} step="any" value={fields.rowsPerMinute} onChange={event => set({ rowsPerMinute: Number(event.currentTarget.value) })} /></label>
     <label>Top hold (seconds)<input type="number" required min={0} max={120} step="any" value={fields.topHoldSeconds} onChange={event => set({ topHoldSeconds: Number(event.currentTarget.value) })} /></label>

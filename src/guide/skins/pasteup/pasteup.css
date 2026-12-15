@@ -24,7 +24,7 @@
 .pasteup {
   position: relative; isolation: isolate; width: 100%; height: 100%; overflow: hidden;
   display: flex; flex-direction: column; gap: 1.4vh; padding: 2.6vh 0 1.4vh;
-  --left: 6.2vw; --right: 3.2vw; --rail: 25%; --gap: 1.1vw; --row-gap: 1.5vh;
+  --left: 6.2vw; --right: max(3.2vw, var(--qr-clear)); --rail: 25%; --gap: 1.1vw; --row-gap: 1.5vh;
   --rows: calc(var(--skin-rows) + 1);
   --list: calc(100vh - 2.6vh - 1.4vh - 27vh - 6vh - 1.4vh + .4vh);
   background: url("./board.webp") center / 100% 100%, var(--board);
@@ -185,25 +185,22 @@ img.pa-wordmark { height: 8vh; object-fit: contain; object-position: right; }
 .pasteup button:focus-visible { outline: .35vh dashed var(--skin-accent); outline-offset: .3vh; }
 
 /* Tune banner: two scraps taped together over the picture. */
-.tune-banner.pa-banner {
-  inset: auto auto 6vh 5vw; width: min(88vw, 150vh); display: flex; align-items: stretch; overflow: visible;
-  background: none; border-radius: 0; box-shadow: none; transform: rotate(-.7deg);
-}
-.pa-banner::after { top: -1.2vh; left: calc(24% - 4vh); width: 9vh; transform: rotate(-6deg); }
+.tune-banner.pa-banner { transform: rotate(-.35deg); height: 9.7vmin; }
+.pa-banner::after { top: -.95vmin; left: calc(13vmin - 4vmin); width: 9vmin; transform: rotate(-6deg); }
 .pa-banner-channel {
-  flex: none; width: 24%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1vh;
-  padding: 2vh 1vw; background: var(--grain), var(--skin-bg); box-shadow: 0 .5vh 1.2vh #000b; transform: rotate(-1.8deg) translateY(.6vh);
+  flex: none; min-width: 13vmin; display: grid; place-items: center; padding: 0 1vmin;
+  background: var(--grain), var(--skin-bg); box-shadow: 0 .5vh 1.2vh #000b; transform: rotate(-1.8deg);
 }
-.pa-banner-stamp { font-size: 3.4em; }
-.pa-banner-channel > span:not(.pa-stamp) { max-width: 100%; font: 1.32em var(--rubdown); text-transform: uppercase; letter-spacing: .03em; }
-.pa-banner-body { --torn: var(--torn-1); flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1vh; padding: 2.4vh 2.2vw 2.4vh 2.4vw; filter: drop-shadow(0 .5vh .8vh #000b); }
-.pa-banner .pa-now-title { font-size: 2.3em; }
+.pa-banner-stamp { font-size: min(1.55em, 4.2vmin); }
+.pa-banner-body { --torn: var(--torn-1); flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; padding: 0 2.2vw; }
+.pa-banner-meta { display: flex; justify-content: space-between; gap: 1em; white-space: nowrap; font: 700 min(1.05em, 2.9vmin)/1.1 var(--type); }
+.pa-banner-meta time { color: var(--skin-accent); }
+.pa-banner .pa-now-title { font-size: min(1.48em, 4vmin); }
 
 [data-narrow="true"] .pasteup { --rail: 30%; --left: 6.8vw; }
 [data-narrow="true"] .pa-mast { width: 26vw; }
 [data-narrow="true"] .pa-wordmark { font-size: 3.6vw; }
 [data-narrow="true"] .pa-channel-name { font-size: 1.22em; }
-[data-narrow="true"] .pa-banner-channel { width: 30%; }
 @media (max-aspect-ratio: 6/5) {
   .pa-photo { display: none; }
   .pa-pointer { width: 5vw; }

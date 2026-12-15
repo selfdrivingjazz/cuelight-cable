@@ -156,22 +156,14 @@ export function PasteupGuide({ presentation, selectedChannelId, offline, mediaSo
 
 export function PasteupBanner({ occurrence, presentation }: { occurrence: Occurrence; presentation: Presentation; skin: Skin }) {
   const channel = presentation.channels.find((c) => c.id === occurrence.channelId);
-  const next = presentation.occurrences.find((item) => item.channelId === occurrence.channelId && item.startsAt >= occurrence.endsAt && isProgram(item));
   const { time } = clockFor(presentation.revision.timezone);
-  const start = Date.parse(occurrence.startsAt), end = Date.parse(occurrence.endsAt);
-  const progress = Math.max(0, Math.min(100, 100 * (Date.now() - start) / (end - start)));
   return <aside className="tune-banner pa-banner" aria-live="polite">
     <div className="pa-banner-channel">
       <Stamp number={channel?.number} tilt={-5} className="pa-banner-stamp" />
-      <span>{channel?.name}</span>
     </div>
     <div className="pa-banner-body pa-paper">
+      <div className="pa-banner-meta"><span>{channel?.name}</span><time>{time(Date.now())}</time></div>
       <h1 className="pa-now-title">{occurrence.title}</h1>
-      <div className="pa-now-lines">
-        <p><b>Now</b><time>{time(start)}–{time(end)}</time></p>
-        {next && <p><b>Next</b><time>{time(next.startsAt)}</time><span>{next.title}</span></p>}
-      </div>
-      <div className="pa-progress"><i style={{ width: `${progress}%` }} /></div>
     </div>
   </aside>;
 }

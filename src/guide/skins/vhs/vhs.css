@@ -6,7 +6,7 @@
    A package's variable font sets weight and width directly; synthesis is off. */
 @font-face { font-family: "VHS OSD"; src: url("./vt323.woff2") format("woff2"); font-display: block; }
 
-.vhs, .vhs-banner {
+.vhs, .vhs-banner, [data-layout="vhs"] .tune-transition {
   --gutter: 5.5vw; --rail: 25%; --gap: .55vh; --bevel: max(2px, .42vh);
   --osd: "VHS OSD", ui-monospace, monospace;
   --shadow: #03041a;
@@ -137,6 +137,7 @@ strong.vhs-mark { height: auto; font-size: 2.3em; line-height: 1; white-space: n
 .vhs-now .qr-card img { width: 14vh; height: 14vh; }
 
 /* Listings: the blue field. One row pitch; the shared crawl moves the track. */
+.vhs-board, .vhs-crawl { margin-right: max(0px, calc(var(--qr-clear) - var(--gutter))); }
 .vhs-board { display: flex; flex-direction: column; gap: .8vh; padding: 1vh 1vw 1.2vh; }
 .vhs-ruler, .vhs-row { display: grid; grid-template-columns: var(--rail) minmax(0, 1fr); gap: .5vw; }
 .vhs-ruler { flex: none; height: 5vh; font-size: 1.1em; }
@@ -238,23 +239,22 @@ strong.vhs-mark { height: auto; font-size: 2.3em; line-height: 1; white-space: n
   box-shadow: 0 0 0 8vh #020207, inset 0 0 7vh .5vh #000000a0;
 }
 
-/* Tuning: the deck's channel readout, then a CG lower third over the programme. */
-.vhs-banner { position: fixed; inset: 0; z-index: 8; pointer-events: none; }
+.vhs-banner.vhs-box { align-items: center; gap: 1.6vmin; padding: 0 1.6vmin .5vmin; }
 .vhs-banner-osd {
-  position: absolute; top: 6.5vh; right: 6.5vw; font-family: var(--osd); font-size: 4.6em; line-height: .8;
+  flex: none; font: min(3.3em, 8vmin)/.85 var(--osd);
   color: #f2fff0; text-shadow: .05em .06em 0 #000000c0, 0 0 .15em #b8ffc866;
 }
-.vhs-banner-third { position: absolute; left: 6.5vw; right: 6.5vw; bottom: 7vh; display: flex; flex-direction: column; gap: .6vh; padding: 1.8vh 1.6vw 2vh; }
-.vhs-banner-head { display: flex; align-items: center; gap: .8em; height: 4.6vh; font-size: 1.1em; white-space: nowrap; text-shadow: var(--drop); }
+.vhs-banner-third { min-width: 0; flex: 1; }
+.vhs-banner-head { display: flex; align-items: center; gap: .8em; font-size: min(1em, 2.75vmin); line-height: 1.16; white-space: nowrap; text-shadow: var(--drop); }
 .vhs-banner-head span {
   padding: 0 .4em; background: var(--skin-focus); color: var(--skin-on-focus); text-shadow: none; box-shadow: .12em .14em 0 var(--shadow);
-  font-variation-settings: "wght" 820, "wdth" 104; overflow: hidden; text-overflow: ellipsis;
+  font-variation-settings: "wght" 820, "wdth" 104;
 }
 .vhs-banner-head time { flex: none; color: var(--skin-muted); }
-.vhs-banner-head .vhs-mark { margin-left: auto; height: 100%; max-width: 28vw; object-position: right center; }
-.vhs-banner-head strong.vhs-mark { font-size: 1.2em; }
-.vhs-banner h1 { font-size: 2.3em; line-height: 1.14; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-bottom: .1em; }
-.vhs-banner .vhs-meter { margin-top: .6vh; }
+.vhs-banner .vhs-mark { height: 55%; max-width: 17vw; object-position: right center; }
+.vhs-banner strong.vhs-mark { height: auto; font-size: 1.2em; }
+.vhs-banner h1 { font-size: min(1.52em, 4.1vmin); line-height: 1.17; margin-top: .22vmin; padding-bottom: .08em; }
+.vhs-banner .vhs-meter { position: absolute; inset: auto 0 0; height: .55vmin; }
 
 [data-narrow="true"] :is(.vhs, .vhs-banner) { --rail: 31%; }
 [data-narrow="true"] .vhs-name { font-size: 1em; }
@@ -262,7 +262,7 @@ strong.vhs-mark { height: auto; font-size: 2.3em; line-height: 1; white-space: n
   .vhs-poster { display: none; }
   .vhs-now { width: 100%; }
   .vhs-mark { max-width: 50vw; }
-  .vhs-banner-head .vhs-mark { display: none; }
+  .vhs-banner .vhs-mark { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .vhs-photo, .vhs-tape::before, .vhs-tape::after, .vhs-tracking, .vhs-headswitch, .vhs-crawl-track { animation: none; }

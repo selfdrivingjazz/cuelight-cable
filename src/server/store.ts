@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { defaultScroll, scrollSchema, type ScrollSettings } from "./shared/scroll.ts";
+import { defaultBanner, type BannerSettings } from "./shared/banner.ts";
 import type { ScreenOverrides } from "./shared/manifest.ts";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
@@ -149,6 +150,8 @@ const migrations = [
     settings TEXT NOT NULL,
     PRIMARY KEY (deployment_id, node_id)
   );`,
+  `ALTER TABLE deployments ADD COLUMN banner TEXT NOT NULL DEFAULT 'on-tune' CHECK (banner IN ('on-tune','on-every-item','off'));
+   ALTER TABLE deployments ADD COLUMN banner_seconds REAL NOT NULL DEFAULT 4 CHECK (banner_seconds BETWEEN 1 AND 30);`,
 ];
 
 type Row = Record<string, SQLInputValue>;
@@ -166,6 +169,8 @@ function deploymentRow(row: Row): Deployment {
     skin: String(row.skin),
     uiScale: String(row.ui_scale) as UiScale,
     ...JSON.parse(String(row.scroll)) as ScrollSettings,
+    banner: String(row.banner) as BannerSettings["banner"],
+    bannerSeconds: Number(row.banner_seconds),
     seekPolicy: String(row.seek_policy) as SeekPolicy,
     gallery: Boolean(row.gallery),
     bumperPools: JSON.parse(String(row.bumper_pools)) as BumperPool[],
@@ -324,19 +329,19 @@ export class Store {
 
   private deploymentValues(input: DeploymentInput): SQLInputValue[] {
     const scroll = scrollSchema.parse({ ...defaultScroll, ...input });
-    return [input.name, input.timezone, input.theme, input.guideHorizonSeconds, input.guideDensity, JSON.stringify(input.placardDefaults), JSON.stringify(input.fallbackMetadata), input.skin ?? "classic", input.uiScale ?? "auto", input.seekPolicy ?? "restart", input.gallery ? 1 : 0, JSON.stringify(input.bumperPools ?? []), JSON.stringify(scroll)];
+    return [input.name, input.timezone, input.theme, input.guideHorizonSeconds, input.guideDensity, JSON.stringify(input.placardDefaults), JSON.stringify(input.fallbackMetadata), input.skin ?? "classic", input.uiScale ?? "auto", input.seekPolicy ?? "restart", input.gallery ? 1 : 0, JSON.stringify(input.bumperPools ?? []), JSON.stringify(scroll), input.banner ?? defaultBanner.banner, input.bannerSeconds ?? defaultBanner.bannerSeconds];
   }
 
   createDeployment(input: DeploymentInput): Deployment {
     const id = randomUUID();
     const at = this.stamp();
-    this.db.prepare(`INSERT INTO deployments (id, name, timezone, theme, guide_horizon_seconds, guide_density, placard_defaults, fallback_metadata, skin, ui_scale, seek_policy, gallery, bumper_pools, scroll, version, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`).run(id, ...this.deploymentValues(input), at, at);
+    this.db.prepare(`INSERT INTO deployments (id, name, timezone, theme, guide_horizon_seconds, guide_density, placard_defaults, fallback_metadata, skin, ui_scale, seek_policy, gallery, bumper_pools, scroll, banner, banner_seconds, version, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`).run(id, ...this.deploymentValues(input), at, at);
     return this.deployment(id);
   }
 
   updateDeployment(id: string, expectedVersion: number, input: DeploymentInput): Deployment {
-    this.versioned("deployments", id, expectedVersion, () => this.db.prepare(`UPDATE deployments SET name = ?, timezone = ?, theme = ?, guide_horizon_seconds = ?, guide_density = ?, placard_defaults = ?, fallback_metadata = ?, skin = ?, ui_scale = ?, seek_policy = ?, gallery = ?, bumper_pools = ?, scroll = ?, version = version + 1, updated_at = ?
+    this.versioned("deployments", id, expectedVersion, () => this.db.prepare(`UPDATE deployments SET name = ?, timezone = ?, theme = ?, guide_horizon_seconds = ?, guide_density = ?, placard_defaults = ?, fallback_metadata = ?, skin = ?, ui_scale = ?, seek_policy = ?, gallery = ?, bumper_pools = ?, scroll = ?, banner = ?, banner_seconds = ?, version = version + 1, updated_at = ?
       WHERE id = ? AND version = ?`).run(...this.deploymentValues(input), this.stamp(), id, expectedVersion));
     return this.deployment(id);
   }

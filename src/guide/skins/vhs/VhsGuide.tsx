@@ -178,20 +178,19 @@ export function VhsGuide({ presentation, selectedChannelId, offline, mediaSource
   </main>;
 }
 
-/** Tuning: the deck's own channel readout in the corner and a CG lower third. */
+/** The deck's readout and the CG title share a single strip. */
 export function VhsBanner({ occurrence, presentation, skin }: { occurrence: Occurrence; presentation: Presentation; skin: Skin }) {
   const channel = presentation.channels.find((c) => c.id === occurrence.channelId);
-  const next = presentation.occurrences.find((item) => item.channelId === occurrence.channelId && item.startsAt >= occurrence.endsAt && isProgram(item));
   const { time } = clockFor(presentation.revision.timezone);
   const start = Date.parse(occurrence.startsAt), end = Date.parse(occurrence.endsAt);
   const progress = Math.max(0, Math.min(100, 100 * (Date.now() - start) / (end - start)));
-  return <aside className="vhs-banner" aria-live="polite">
+  return <aside className="tune-banner vhs-banner vhs-box" aria-live="polite">
     <div className="vhs-banner-osd">{pad(channel?.number)}</div>
-    <div className="vhs-banner-third vhs-box">
-      <div className="vhs-banner-head"><span>{channel?.name}</span><time>{time(start)} – {time(end)}</time><Mark skin={skin} /></div>
+    <div className="vhs-banner-third">
+      <div className="vhs-banner-head"><span>{channel?.name}</span><time>{time(Date.now())}</time></div>
       <h1 className="vhs-cg">{occurrence.title}</h1>
-      {next && <div className="vhs-now-next"><b>Next</b><time>{time(next.startsAt)}</time><span>{next.title}</span></div>}
-      <div className="vhs-meter"><i style={{ width: `${progress}%` }} /></div>
     </div>
+    <Mark skin={skin} />
+    <div className="vhs-meter"><i style={{ width: `${progress}%` }} /></div>
   </aside>;
 }

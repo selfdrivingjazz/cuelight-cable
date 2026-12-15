@@ -16,6 +16,7 @@
     "typecheck": "tsc -p tsconfig.web.json && tsc -p tsconfig.server.json",
     "test": "vitest run",
     "test:vhs": "node --test scripts/vhs-crawl.test.mjs",
+    "test:tuning": "node --test scripts/tuning.test.mjs",
     "generate:cuelight-api": "openapi-typescript vendor/cuelight-openapi.yaml -o src/cuelight-api.d.ts",
     "sync:cuelight-api": "node scripts/sync-cuelight-api.ts"
   },

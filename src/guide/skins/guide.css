@@ -3,6 +3,7 @@
 @import "./pasteup/pasteup.css";
 @import "./teletext/teletext.css";
 @import "./vhs/vhs.css";
+@import "./tuning.css";
 .skin-root {
   width: 100%; height: 100%;
   color: var(--skin-ink); font-family: var(--skin-font); font-variant-numeric: tabular-nums;
@@ -46,7 +47,7 @@ strong.station-mark { font-size: 1.65em; line-height: 7vh; letter-spacing: -.04e
 .clock-date { color: var(--skin-muted); }
 .qr-card { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .45vh; color: var(--skin-muted); }
 .qr-card img { display: block; width: 14vh; height: 14vh; border-radius: var(--radius); }
-.guide-grid { display: flex; flex-direction: column; flex: 1; min-height: 0; gap: var(--gap); margin-inline: var(--gutter); }
+.guide-grid { display: flex; flex-direction: column; flex: 1; min-height: 0; gap: var(--gap); margin-inline: var(--gutter) max(var(--gutter), var(--qr-clear)); }
 .time-row, .channel-row { display: grid; grid-template-columns: var(--rail) minmax(0, 1fr); gap: var(--gap); }
 .guide-views { display: flex; align-items: stretch; height: 100%; white-space: nowrap; }
 .guide-views button { flex: auto; padding: 0; background: transparent; border: none; color: var(--skin-muted); }
@@ -141,21 +142,32 @@ strong.station-mark { font-size: 1.65em; line-height: 7vh; letter-spacing: -.04e
 [data-skin="classic"] .program-card { background: linear-gradient(160deg, #12203aeb, #08101ef5); }
 [data-skin="classic"] .program-card.is-active { background: linear-gradient(160deg, #244678fa, #0c1628fa); }
 
+/* Give the picture priority. Every layout stays inside this one safe strip. */
 .tune-banner {
-  position: fixed; inset: auto 5vw 6vh; z-index: 8; display: flex; overflow: hidden; pointer-events: none;
-  background: var(--skin-bg); font-size: var(--skin-text); box-shadow: 0 1vh 6vh #0006; border-radius: .8vh;
+  position: absolute; left: 4vw; bottom: 4vh; z-index: 8; pointer-events: none;
+  width: min(72vw, 132vh, calc(96vw - var(--qr-clear))); height: 10.2vmin;
+  display: flex; font-size: var(--skin-text); color: var(--skin-ink);
 }
-.tune-channel { display: flex; flex-direction: column; align-items: center; justify-content: center; width: 22%; padding: 1vh 1vw; background: var(--skin-focus); color: var(--skin-on-focus); }
-.tune-channel b { font-size: 3.8em; line-height: 1; letter-spacing: -.06em; }
-.tune-channel span { font-size: 1.32em; font-weight: 700; max-width: 100%; }
-.tune-details { flex: 1; min-width: 0; padding: 2.5vh 2vw; }
-.tune-meta, .tune-next { display: flex; gap: 1em; align-items: center; }
-.tune-meta { justify-content: space-between; color: var(--skin-accent); font-weight: 700; }
-.tune-meta .station-mark { width: 16vw; height: 3vh; object-position: right; color: var(--skin-ink); font-size: 1em; line-height: 3vh; text-align: right; }
-.tune-details h1 { font: 700 2.1em var(--font-tech); letter-spacing: -.03em; margin: .18em 0; }
-.tune-next { color: var(--skin-muted); font-size: 1.12em; }
-.tune-next b { flex: none; color: var(--skin-ink); }
-.tune-progress { margin-top: 1.6vh; }
+.tune-channel {
+  flex: none; display: grid; place-items: center; padding-inline: 2.2vmin; min-width: 12vmin;
+  font: 700 min(2.7em, 6.5vmin)/1 var(--font-tech); letter-spacing: -.06em;
+  background: var(--skin-focus); color: var(--skin-on-focus);
+}
+.tune-details {
+  position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center;
+  gap: .35vmin; padding: 0 2vmin .4vmin; background: var(--skin-panel);
+}
+.tune-meta {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 1em; line-height: 1.1;
+  color: var(--skin-accent); font-weight: 700; font-size: clamp(2.5vmin, 1em, 3vmin);
+}
+.tune-meta time { white-space: nowrap; color: var(--skin-muted); }
+.tune-details h1 { font: 700 clamp(3.7vmin, 1.55em, 4.5vmin)/1.1 var(--font-tech); letter-spacing: -.025em; margin: 0; }
+.tune-progress { position: absolute; inset: auto 0 0; }
+[data-layout="classic"] .tune-banner, [data-layout="horizon"] .tune-banner {
+  overflow: hidden; border-radius: .5vmin; box-shadow: 0 .6vmin 2vmin #0006;
+}
+[data-skin="classic"] .tune-details { background: transparent; }
 [data-skin="classic"] .tune-banner { background: linear-gradient(150deg, #142644f5, #0a1220f5); border-radius: 2vh; border: var(--rule) solid #7ed7ff99; box-shadow: 0 0 3vh #7ed7ff55; }
 
 [data-narrow="true"] :is(.guide-shell, .horizon) { --rail: 29%; }
@@ -163,9 +175,7 @@ strong.station-mark { font-size: 1.65em; line-height: 7vh; letter-spacing: -.04e
 [data-narrow="true"] .horizon .time-row { font-size: 1em; }
 [data-narrow="true"] .guide-shell .channel-call, [data-narrow="true"] .guide-shell .header-subtitle { display: none; }
 [data-narrow="true"] .guide-shell .clock-time { font-size: 1.38em; }
-[data-narrow="true"] .tune-channel { width: 30%; }
-[data-narrow="true"] .tune-channel span { font-size: 1.12em; }
-[data-narrow="true"] .tune-meta .station-mark { width: 23vw; }
+[data-narrow="true"] .tune-banner { width: calc(96vw - max(4vw, var(--qr-clear))); }
 @media (max-aspect-ratio: 6/5) {
   .spotlight .poster, .header-right, .guide-shell .channel-call { display: none; }
   .guide-shell .time-slots { font-size: .85em; }
@@ -173,5 +183,5 @@ strong.station-mark { font-size: 1.65em; line-height: 7vh; letter-spacing: -.04e
   .horizon .channel-name { max-width: 100%; }
   .header-meta { flex-wrap: wrap; gap: .25em; }
   .station-mark { width: 34vw; }
-  .tune-meta .station-mark { display: none; }
+  .tune-meta time { display: none; }
 }
