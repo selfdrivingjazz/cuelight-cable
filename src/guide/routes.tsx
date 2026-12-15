@@ -6,7 +6,8 @@ import { CableServerSource, GuideLinkError, mediaSources, type CuelightApp, type
 import { globalRemoteAction } from "./remoteActions";
 import { FileSurface, GalleryOverlay, LivePreview, useGalleryBand, useAudioBed, useBoundary } from "./playback";
 import { bedSlot, joinOffset, liveOccurrence, playbackKey } from "./playout";
-import { useControlBridge } from "./controlBridge";
+import { useControlBridge, useGuideControls } from "./controlBridge";
+import { GuideInput, useGuideScroll } from "./guideScroll";
 import { LegacyGuide } from "./components/LegacyGuide";
 import { GuideStyle, SkinRoot } from "./skins/SkinRoot";
 import { SplashScreen } from "./components/SplashScreen";
@@ -28,6 +29,7 @@ interface RuntimeContextValue {
 
 const RuntimeContext = React.createContext<RuntimeContextValue | null>(null);
 interface RemoteEventBus {
+  input: GuideInput;
   handler?: (event: RemoteEvent) => void;
   pending: RemoteEvent[];
   delivering: boolean;
@@ -140,7 +142,8 @@ function Shell() {
   const navigate = useNavigate();
   const presentation = presentationOf(state);
   const [showSplash, setShowSplash] = React.useState(true);
-  const remoteBus = React.useRef<RemoteEventBus>({ pending: [], delivering: false, drain: () => undefined });
+  const [input] = React.useState(() => new GuideInput());
+  const remoteBus = React.useRef<RemoteEventBus>({ input, pending: [], delivering: false, drain: () => undefined });
   const drainRemoteEvents = React.useCallback(() => {
     const bus = remoteBus.current;
     if (bus.delivering || !bus.handler) return;
@@ -155,6 +158,8 @@ function Shell() {
   }, []);
   remoteBus.current.drain = drainRemoteEvents;
   const relayRemoteEvent = React.useCallback((event: RemoteEvent) => {
+    input.pause();
+    setShowSplash(false);
     const action = event.type === "key" && presentation ? globalRemoteAction(presentation, state, event.key) : undefined;
     if (action?.type === "guide") {
       dispatch({ type: "BACK_TO_GUIDE" });
@@ -169,7 +174,7 @@ function Shell() {
     if (action?.type === "off-air") return;
     remoteBus.current.pending.push(event);
     remoteBus.current.drain();
-  }, [dispatch, navigate, presentation, state]);
+  }, [dispatch, input, navigate, presentation, state]);
   useRemoteInput(app, relayRemoteEvent, setRemote, appRejected);
   useKeyboardRemote(relayRemoteEvent);
   React.useEffect(() => {
@@ -179,14 +184,13 @@ function Shell() {
   React.useEffect(() => () => {
     if (remoteBus.current.timer) window.clearTimeout(remoteBus.current.timer);
   }, []);
-  return <RemoteEventContext.Provider value={remoteBus}><SkinRoot state={state}><div className={`legacy-root theme-${presentation?.theme ?? "nebula"}`} data-runtime-state={state.kind} data-mode={app ? "screen" : "preview"}><Outlet /><SplashScreen active={showSplash} /></div></SkinRoot></RemoteEventContext.Provider>;
+  return <RemoteEventContext.Provider value={remoteBus}><SkinRoot state={state} app={app}><div className={`legacy-root theme-${presentation?.theme ?? "nebula"}`} data-runtime-state={state.kind} data-mode={app ? "screen" : "preview"}><Outlet /><SplashScreen active={showSplash} /></div></SkinRoot></RemoteEventContext.Provider>;
 }
 
 function SyncState() {
   return (
     <section className="state-panel state-panel-sync" aria-live="polite">
       <h1>Finding your lineup</h1>
-      <p>One moment while Cable tunes in.</p>
       <div className="meter" role="progressbar" aria-label="Loading lineup"><span /></div>
     </section>
   );
@@ -216,17 +220,20 @@ function EmptyState() {
   return (
     <section className="state-panel state-panel-empty" aria-live="polite">
       <h1>Nothing scheduled</h1>
-      <p>There are no programmes in the guide right now.</p>
     </section>
   );
 }
 
 function GuidePage() {
   const { state, dispatch, app, remote } = useRuntime();
-  const setView = React.useContext(GuideStyle)?.setView;
+  const { skin, preferences, setView, view } = React.useContext(GuideStyle)!;
+  const input = React.useContext(RemoteEventContext)!.current.input;
   const navigate = useNavigate();
   const presentation = "presentation" in state ? state.presentation : undefined;
   const selectedId = state.kind === "ready" || state.kind === "stale-offline" ? state.selectedId : null;
+  const visible = state.kind === "ready" || state.kind === "stale-offline";
+  const guideControl = useGuideControls(visible ? app : undefined, skin.id, preferences);
+  useGuideScroll(input, preferences.scroll, skin.id, view, visible ? state.presentation.channels.length : 0, selectedId);
   const selectChannel = React.useCallback((channelId: string) => dispatch({ type: "SELECT_CHANNEL", channelId }), [dispatch]);
   const tuneChannel = React.useCallback((channelId: string) => {
     if (!presentation) return;
@@ -237,9 +244,10 @@ function GuidePage() {
     void navigate({ to: "/player" });
   }, [dispatch, navigate, presentation]);
   const remoteEvent = React.useCallback((event: RemoteEvent) => {
+    guideControl(event);
     if (!presentation || event.type !== "key") return;
     if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
-      setView?.(event.key === "ArrowRight" ? "now-next" : "grid");
+      setView(event.key === "ArrowRight" ? "now-next" : "grid");
       return;
     }
     const channels = presentation.channels.filter((channel) => channel.enabled);
@@ -251,21 +259,11 @@ function GuidePage() {
     } else if (event.key === "ArrowDown") {
       const channel = channels[(index + 1) % channels.length];
       if (channel) selectChannel(channel.id);
-    } else if (event.key === "ChannelUp") {
-      const channel = channels[(index + 1) % channels.length];
-      if (channel) tuneChannel(channel.id);
-    } else if (event.key === "ChannelDown") {
-      const channel = channels[(index - 1 + channels.length) % channels.length];
-      if (channel) tuneChannel(channel.id);
     } else if (event.key === "Enter") {
       const channel = channels[index];
       if (channel) tuneChannel(channel.id);
-    } else if (event.key?.startsWith("ChannelNumber:")) {
-      const number = Number(event.key.slice("ChannelNumber:".length));
-      const channel = channels.find((candidate) => candidate.number === number);
-      if (channel) tuneChannel(channel.id);
     }
-  }, [presentation, selectChannel, selectedId, tuneChannel, setView]);
+  }, [presentation, selectChannel, selectedId, tuneChannel, setView, guideControl]);
   useRemoteEvents(remoteEvent);
   if (state.kind === "boot" || state.kind === "revision-loading") return <SyncState />;
   if (state.kind === "error") return <ErrorState onRetry={() => dispatch({ type: "RETRY_REVISION" })} />;
@@ -368,7 +366,6 @@ function PlayerSurface({ occurrence, gallery, onReady, onExpired, onFailure, onB
     <audio ref={audio} preload="auto" />
     <GalleryOverlay occurrence={occurrence} byDefault={gallery} />
     {(blockedVideo || bedBlocked) && <button type="button" className="button cable-enable-audio" onClick={enableAudio}>Enable audio</button>}
-    {!app && (occurrence.media.kind === "video" || occurrence.media.kind === "image") && <p className="player-preview-note">Assign the guide to a Cuelight screen to play media.</p>}
   </section>;
 }
 
@@ -417,7 +414,7 @@ function PlacardPage() {
     dispatch({ type: "SELECT_PROGRAM", occurrence });
     void navigate({ to: "/player" });
   };
-  return <section className="placard-page"><div className="placard-orbit" aria-hidden="true" />{isOffline && <div className="state-banner state-banner-warning" role="status">Schedule may be out of date</div>}{occurrence ? <><p className="placard-channel">{state.presentation.channels.find((channel) => channel.id === occurrence.channelId)?.callsign ?? "CABLE"}</p><h1>{occurrence.title}</h1><p className="placard-subtitle">{occurrence.subtitle ?? "Now showing"}</p><div className="placard-meta"><span>{formatInstant(occurrence.startsAt, state.presentation.revision.timezone)}</span><span>Until {formatInstant(occurrence.endsAt, state.presentation.revision.timezone, { dateStyle: undefined, timeStyle: "short" })}</span></div></> : <><h1>Off air</h1><p className="placard-subtitle">There is no programme scheduled right now.</p></>}<div className="state-actions"><button className="button" type="button" disabled={!occurrence} onClick={tune}>Tune programme</button><button className="button secondary" type="button" onClick={() => { dispatch({ type: "BACK_TO_GUIDE" }); void navigate({ to: "/" }); }}>Guide</button></div></section>;
+  return <section className="placard-page"><div className="placard-orbit" aria-hidden="true" />{isOffline && <div className="state-banner state-banner-warning" role="status">Offline</div>}{occurrence ? <><p className="placard-channel">{state.presentation.channels.find((channel) => channel.id === occurrence.channelId)?.callsign ?? "CABLE"}</p><h1>{occurrence.title}</h1>{occurrence.subtitle && <p className="placard-subtitle">{occurrence.subtitle}</p>}<div className="placard-meta"><span>{formatInstant(occurrence.startsAt, state.presentation.revision.timezone)}</span><span>Until {formatInstant(occurrence.endsAt, state.presentation.revision.timezone, { dateStyle: undefined, timeStyle: "short" })}</span></div></> : <h1>Off air</h1>}<div className="state-actions"><button className="button" type="button" disabled={!occurrence} onClick={tune}>Tune programme</button><button className="button secondary" type="button" onClick={() => { dispatch({ type: "BACK_TO_GUIDE" }); void navigate({ to: "/" }); }}>Guide</button></div></section>;
 }
 function DiagnosticsPage() {
   const { state, dispatch } = useRuntime();
@@ -429,7 +426,7 @@ function DiagnosticsPage() {
     dispatch({ type: "BACK_TO_GUIDE" });
     void navigate({ to: "/" });
   };
-  return <section className="diagnostics"><p className="eyebrow">DIAGNOSTICS / READ-ONLY</p><h1>Signal details</h1><p className="diagnostics-deck">The Cable server computes this live presentation from the authored schedule.</p><dl><div><dt>Runtime</dt><dd>{state.kind}</dd></div><div><dt>Revision</dt><dd>{presentation.revision.id}</dd></div><div><dt>Digest</dt><dd>{presentation.revision.digest}</dd></div><div><dt>Generated</dt><dd>{formatInstant(presentation.revision.generatedAt, presentation.revision.timezone)}</dd></div><div><dt>Bridge</dt><dd>{presentation.bridge.state}</dd></div><div><dt>Protocol</dt><dd>{presentation.bridge.protocolVersion}</dd></div><div><dt>Occurrences</dt><dd>{presentation.occurrences.length}</dd></div></dl><button className="button" type="button" onClick={returnToGuide}>Return to guide</button></section>;
+  return <section className="diagnostics"><p className="eyebrow">DIAGNOSTICS / READ-ONLY</p><h1>Signal details</h1><dl><div><dt>Runtime</dt><dd>{state.kind}</dd></div><div><dt>Revision</dt><dd>{presentation.revision.id}</dd></div><div><dt>Digest</dt><dd>{presentation.revision.digest}</dd></div><div><dt>Generated</dt><dd>{formatInstant(presentation.revision.generatedAt, presentation.revision.timezone)}</dd></div><div><dt>Bridge</dt><dd>{presentation.bridge.state}</dd></div><div><dt>Protocol</dt><dd>{presentation.bridge.protocolVersion}</dd></div><div><dt>Occurrences</dt><dd>{presentation.occurrences.length}</dd></div></dl><button className="button" type="button" onClick={returnToGuide}>Return to guide</button></section>;
 }
 
 const rootRoute = createRootRoute({ component: Shell });

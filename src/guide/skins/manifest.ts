@@ -1,6 +1,10 @@
 import { z } from "zod";
+import { scrollSchema } from "../../scroll.ts";
 
 export const skinId = z.string().regex(/^[a-z][a-z0-9-]{0,47}$/);
+export const overridesSchema = scrollSchema.extend({ skin: skinId }).partial().strict();
+export type ScreenOverrides = z.infer<typeof overridesSchema>;
+export interface SkinOption { id: string; name: string }
 export const packageLimit = 2 * 1024 * 1024;
 const color = z.string().regex(/^#[0-9a-fA-F]{6}$/);
 const image = z.string().max(packageLimit).regex(/^data:image\/(?:png;base64,iVBORw0KGgo|webp;base64,UklGR[A-Za-z0-9+/]{6}XRUJQ)[A-Za-z0-9+/]+={0,2}$/);

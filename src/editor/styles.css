@@ -32,6 +32,13 @@ tr.live td:first-child { box-shadow: inset 3px 0 var(--accent); }
 .form label, .label { display: flex; flex-direction: column; gap: 4px; font-size: .9rem; color: var(--muted); }
 .form label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--text); }
 .form .wide, .form .actions { grid-column: 1 / -1; }
+.skin-picker { margin: 0; padding: 0; border: 0; min-width: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(178px, 1fr)); gap: 10px; }
+.skin-picker legend { color: var(--muted); font-size: .9rem; margin-bottom: 6px; }
+.form .skin-picker label { display: grid; grid-template-columns: auto 1fr; align-items: center; padding: 5px; border: 1px solid var(--border); border-radius: 8px; cursor: pointer; color: var(--text); overflow-wrap: anywhere; }
+.skin-picker label:has(:checked), .skin-picker label:hover { border-color: var(--accent); background: var(--panel); }
+.skin-picker input { accent-color: var(--accent); }
+.skin-picker span { grid-column: 1 / -1; display: block; overflow: hidden; aspect-ratio: 16/9; width: 100%; border-radius: 4px; }
+.skin-picker iframe { width: 800%; height: 800%; transform: scale(.125); transform-origin: top left; border: 0; pointer-events: none; }
 input, select, button { font: inherit; }
 input, select { padding: 7px 9px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); }
 input[type="color"] { padding: 2px; height: 38px; }

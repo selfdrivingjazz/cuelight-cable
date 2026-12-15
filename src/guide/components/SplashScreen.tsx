@@ -17,7 +17,7 @@ export function SplashScreen({ active }: { active: boolean }) {
         <div className="splash-burst">{Array.from({ length: 12 }, (_, index) => <span key={index} className="splash-burst-dot" style={{ "--i": index } as React.CSSProperties} />)}</div>
         <div className="splash-ring" /><div className="splash-core" />
       </div></div>
-      <div className="splash-text"><div className="splash-title">Chiba Cable Television</div><div className="splash-subtitle">Signal Sync</div><div className="splash-tag">Initializing</div></div>
+      <div className="splash-text"><div className="splash-title">Chiba Cable Television</div></div>
     </div>
   </div>;
 }

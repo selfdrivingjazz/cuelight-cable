@@ -88,7 +88,7 @@ export function runtimeReducer(state: RuntimeState, action: RuntimeAction): Runt
     case "BACK_TO_GUIDE":
       if (!("presentation" in state)) return state;
       if (state.kind === "stale-offline") return state;
-      return { kind: "ready", presentation: state.presentation, selectedId: null, mode: "guide" };
+      return { kind: "ready", presentation: state.presentation, selectedId: "occurrence" in state ? state.occurrence.channelId : null, mode: "guide" };
     case "OPEN_PLACARD":
       if (!("presentation" in state)) return state;
       if (state.kind === "stale-offline") return state;

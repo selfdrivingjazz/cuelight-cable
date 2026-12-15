@@ -10,6 +10,7 @@ html, body, #root, .legacy-root { width: 100%; height: 100%; margin: 0; overflow
 body, button, input { font: inherit; }
 button, a { color: inherit; }
 button { cursor: pointer; }
+.test-bars { width: 100%; height: 100%; background: linear-gradient(to right, #eee 14%, #ed4 14% 28%, #3dd 28% 42%, #5d5 42% 56%, #d4d 56% 70%, #e55 70% 84%, #55c 84%); }
 button:disabled { cursor: not-allowed; }
 a { text-decoration: none; }
 :focus-visible { outline: 2px solid rgba(196, 236, 255, .9); outline-offset: 2px; }
@@ -59,8 +60,6 @@ p { position: relative; z-index: 1; }
 .splash-core { position: absolute; inset: 34%; border-radius: 50%; background: radial-gradient(circle, rgba(255,240,190,.9), rgba(255,196,120,.5) 55%, rgba(40,80,140,.2)); box-shadow: 0 0 22px rgba(255,214,150,.6); animation: core-pulse 1.8s ease-in-out infinite; }
 .splash-text { margin-top: 18px; animation: splash-text-out var(--splash-exit) ease forwards; animation-delay: calc(var(--splash-motion) + var(--splash-hold)); }
 .splash-title { font-family: var(--font-tech); font-size: clamp(1.6rem,3.2vw,2.6rem); letter-spacing: .3em; text-transform: uppercase; animation: title-glow 2.4s ease-in-out infinite; }
-.splash-subtitle { color: rgba(190,220,255,.8); font-size: clamp(.85rem,1.4vw,1.1rem); letter-spacing: .32em; text-transform: uppercase; }
-.splash-tag { color: rgba(126,215,255,.8); font-size: .65rem; letter-spacing: .38em; text-transform: uppercase; }
 
 @keyframes sweep { from { transform: translateX(-120%); } to { transform: translateX(340%); } }
 @keyframes splash-fade { from { opacity: 1; } to { opacity: 0; } }
@@ -74,4 +73,3 @@ p { position: relative; z-index: 1; }
 @keyframes title-glow { 0%,100% { text-shadow: 0 0 12px rgba(126,215,255,.3); } 50% { text-shadow: 0 0 24px rgba(126,215,255,.7); } }
 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; } }
-.player-preview-note { position: absolute; right: 3vw; top: 3vh; margin: 0; padding: .45em .85em; border-radius: 999px; background: rgba(5,6,12,.85); color: #fff; font-size: var(--skin-text); }

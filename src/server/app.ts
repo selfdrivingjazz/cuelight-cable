@@ -1,3 +1,7 @@
+import { existsSync } from "node:fs";
+import { readdir, readFile, stat } from "node:fs/promises";
+import { join } from "node:path";
+import { builtins, overridesSchema, packageLimit, parsePackage, skinId, type SkinOption } from "../guide/skins/manifest.ts";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono, type Context } from "hono";
 import { CuelightError, type CuelightCatalog, type CuelightClient } from "./cuelight.ts";
@@ -91,6 +95,28 @@ export function createApp({ store, cuelight, catalog, publicUrl, distDir }: AppO
 
   app.get("/api/health", (c) => c.json({ ok: true }));
 
+  app.get("/api/skins", async (c) => {
+    const items: SkinOption[] = Array.from(builtins.values(), ({ id, name }) => ({ id, name }));
+    const directory = join(distDir && existsSync(distDir) ? distDir : join(import.meta.dirname, "../../public"), "skins");
+    if (existsSync(directory)) {
+      for (const file of (await readdir(directory)).sort()) {
+        const id = file.endsWith(".json") && skinId.safeParse(file.slice(0, -5)).data;
+        if (!id || builtins.has(id)) continue;
+        const path = join(directory, file);
+        try {
+          const info = await stat(path);
+          if (!info.isFile() || info.size > packageLimit) continue;
+          const skin = parsePackage(await readFile(path, "utf8"), id);
+          items.push({ id, name: skin.name });
+        } catch {
+          // A broken package shouldn't hide the rest of the installed skins.
+          console.warn(`Skipping invalid Cable skin: ${file}`);
+        }
+      }
+    }
+    return c.json({ items });
+  });
+
   app.get("/api/config", (c) => c.json({ publicUrl, cuelightApi: cuelight.apiBase }));
 
   app.all("/api/v1/app/*", (c) => cuelight.guideRequest(c.req.raw));
@@ -152,6 +178,19 @@ export function createApp({ store, cuelight, catalog, publicUrl, distDir }: AppO
   app.delete("/api/deployments/:id", (c) => {
     store.deleteDeployment(c.req.param("id"), ifMatch(c));
     return c.body(null, 204);
+  });
+  app.on(["GET", "PUT"], "/api/deployments/:id/screen", async (c) => {
+    const auth = c.req.header("Authorization");
+    const node = auth?.startsWith("Bearer ") && await cuelight.screenId(auth);
+    if (!node) return c.body(null, 401);
+    const deployment = store.deployment(c.req.param("id"));
+    if (c.req.method === "PUT") {
+      const settings = overridesSchema.safeParse(await c.req.json());
+      if (!settings.success) throw new ValidationError("screen", "Invalid guide settings");
+      store.setScreenOverrides(deployment.id, node, settings.data);
+      return c.body(null, 204);
+    }
+    return c.json(store.screenOverrides(deployment.id, node), 200, { "Cache-Control": "no-store" });
   });
   app.get("/api/deployments/:id/presentation", async (c) => {
     const presentation = await buildPresentation(store, catalog, c.req.param("id"));

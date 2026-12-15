@@ -1,6 +1,8 @@
-import { useCallback, useLayoutEffect, useRef } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { CuelightApp, RemoteEvent } from "./cuelightApp";
 import type { Occurrence } from "./presentation";
+import { classic, type SkinOption } from "./skins/manifest";
+import type { GuidePreferences } from "./skins/preferences";
 
 type Registration = { revision: string; controls: unknown };
 
@@ -44,6 +46,62 @@ async function publish(app: CuelightApp, registration: Registration) {
 
 const reserved = new Set(["Escape", "Backspace", "Guide", "VolumeUp", "VolumeDown", "Mute", "ChannelUp", "ChannelDown"]);
 const revision = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, "0")).join("");
+
+const bankSize = 15;
+
+export function guideControls(installed: SkinOption[], skin: string, autoScroll: boolean, overridden: boolean, bank = 0) {
+  // Keep the current choice in every bank. A controlset allows at most
+  // sixteen options per select, sixteen widgets total and 16 KiB of JSON.
+  const paged = installed.length > 16;
+  const choices = paged ? installed.slice(bank * bankSize, (bank + 1) * bankSize) : installed;
+  const current = installed.find(item => item.id === skin);
+  if (current && !choices.includes(current)) choices.unshift(current);
+  const options = choices.map(({ id, name }) => ({ id, label: name }));
+  const widgets: unknown[] = [{ id: "skin", label: "Skin", type: "select", value: current?.id ?? classic.id, options }];
+  if (paged) widgets.push({ id: "more", type: "button", label: "More skins" });
+  widgets.push({ id: "scroll", type: "toggle", label: "Auto-scroll", value: autoScroll });
+  if (overridden) widgets.push({ id: "reset", type: "button", label: "Use guide defaults" });
+  return { version: 1, title: "Cable", widgets };
+}
+
+export function guideChange(event: RemoteEvent, active: string | undefined, installed: SkinOption[]) {
+  if (!active || event.type !== "control" || event.revision !== active) return;
+  const { controlId, value } = event;
+  if (controlId === "reset" && value === true) return null;
+  if (controlId === "scroll" && typeof value === "boolean") return { autoScroll: value };
+  if (controlId === "skin" && typeof value === "string" && installed.some(skin => skin.id === value)) return { skin: value };
+}
+
+export function useGuideControls(app: CuelightApp | undefined, skin: string, { installed, scroll: { autoScroll }, overridden, update }: GuidePreferences) {
+  const active = useRef<Registration | undefined>(undefined);
+  const [bank, setBank] = useState(0);
+  useLayoutEffect(() => {
+    if (!app) return;
+    const next = { revision: revision(), controls: guideControls(installed, skin, autoScroll, overridden, bank) };
+    active.current = next;
+    void publish(app, next);
+    const timer = window.setInterval(() => void publish(app, next), 25000);
+    return () => window.clearInterval(timer);
+  }, [app, installed, skin, autoScroll, overridden, bank]);
+  useLayoutEffect(() => () => {
+    if (app && active.current) void publish(app, { revision: active.current.revision, controls: null });
+    active.current = undefined;
+  }, [app]);
+
+  return useCallback((event: RemoteEvent) => {
+    if (event.type === "key" && event.key === "Info") {
+      const next = installed[(installed.findIndex(option => option.id === skin) + 1) % installed.length];
+      if (next) update({ skin: next.id });
+      return;
+    }
+    if (active.current && event.type === "control" && event.revision === active.current.revision && event.controlId === "more" && event.value === true) {
+      setBank(current => (current + 1) % Math.ceil(installed.length / bankSize));
+      return;
+    }
+    const change = guideChange(event, active.current?.revision, installed);
+    if (change !== undefined) update(change);
+  }, [skin, installed, update]);
+}
 
 // Transfer the port only to the tuned frame at its declared origin. Navigating
 // the frame creates a new channel; previews and siblings never receive one.

@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { defaultScroll, scrollSchema, type ScrollSettings } from "../scroll.ts";
+import type { ScreenOverrides } from "../guide/skins/manifest.ts";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
@@ -140,6 +142,13 @@ const migrations = [
     SELECT id, 0, playlist_id, media_id, 1 FROM legacy_blocks;
   DROP TABLE legacy_blocks;
   CREATE INDEX blocks_channel_time_idx ON blocks (channel_id, starts_at, id);`,
+  `ALTER TABLE deployments ADD COLUMN scroll TEXT NOT NULL DEFAULT '${JSON.stringify(defaultScroll)}';
+  CREATE TABLE screen_overrides (
+    deployment_id TEXT NOT NULL REFERENCES deployments(id) ON DELETE CASCADE,
+    node_id TEXT NOT NULL,
+    settings TEXT NOT NULL,
+    PRIMARY KEY (deployment_id, node_id)
+  );`,
 ];
 
 type Row = Record<string, SQLInputValue>;
@@ -156,6 +165,7 @@ function deploymentRow(row: Row): Deployment {
     theme: String(row.theme) as Theme,
     skin: String(row.skin),
     uiScale: String(row.ui_scale) as UiScale,
+    ...JSON.parse(String(row.scroll)) as ScrollSettings,
     seekPolicy: String(row.seek_policy) as SeekPolicy,
     gallery: Boolean(row.gallery),
     bumperPools: JSON.parse(String(row.bumper_pools)) as BumperPool[],
@@ -298,20 +308,35 @@ export class Store {
     return deploymentRow(row);
   }
 
+  screenOverrides(deploymentId: string, nodeId: string): ScreenOverrides {
+    const row = this.db.prepare("SELECT settings FROM screen_overrides WHERE deployment_id = ? AND node_id = ?").get(deploymentId, nodeId);
+    return row ? JSON.parse(String(row.settings)) : {};
+  }
+
+  setScreenOverrides(deploymentId: string, nodeId: string, settings: ScreenOverrides) {
+    if (!Object.keys(settings).length) {
+      this.db.prepare("DELETE FROM screen_overrides WHERE deployment_id = ? AND node_id = ?").run(deploymentId, nodeId);
+      return;
+    }
+    this.db.prepare(`INSERT INTO screen_overrides (deployment_id, node_id, settings) VALUES (?, ?, ?)
+      ON CONFLICT (deployment_id, node_id) DO UPDATE SET settings = excluded.settings`).run(deploymentId, nodeId, JSON.stringify(settings));
+  }
+
   private deploymentValues(input: DeploymentInput): SQLInputValue[] {
-    return [input.name, input.timezone, input.theme, input.guideHorizonSeconds, input.guideDensity, JSON.stringify(input.placardDefaults), JSON.stringify(input.fallbackMetadata), input.skin ?? "classic", input.uiScale ?? "auto", input.seekPolicy ?? "restart", input.gallery ? 1 : 0, JSON.stringify(input.bumperPools ?? [])];
+    const scroll = scrollSchema.parse({ ...defaultScroll, ...input });
+    return [input.name, input.timezone, input.theme, input.guideHorizonSeconds, input.guideDensity, JSON.stringify(input.placardDefaults), JSON.stringify(input.fallbackMetadata), input.skin ?? "classic", input.uiScale ?? "auto", input.seekPolicy ?? "restart", input.gallery ? 1 : 0, JSON.stringify(input.bumperPools ?? []), JSON.stringify(scroll)];
   }
 
   createDeployment(input: DeploymentInput): Deployment {
     const id = randomUUID();
     const at = this.stamp();
-    this.db.prepare(`INSERT INTO deployments (id, name, timezone, theme, guide_horizon_seconds, guide_density, placard_defaults, fallback_metadata, skin, ui_scale, seek_policy, gallery, bumper_pools, version, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`).run(id, ...this.deploymentValues(input), at, at);
+    this.db.prepare(`INSERT INTO deployments (id, name, timezone, theme, guide_horizon_seconds, guide_density, placard_defaults, fallback_metadata, skin, ui_scale, seek_policy, gallery, bumper_pools, scroll, version, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`).run(id, ...this.deploymentValues(input), at, at);
     return this.deployment(id);
   }
 
   updateDeployment(id: string, expectedVersion: number, input: DeploymentInput): Deployment {
-    this.versioned("deployments", id, expectedVersion, () => this.db.prepare(`UPDATE deployments SET name = ?, timezone = ?, theme = ?, guide_horizon_seconds = ?, guide_density = ?, placard_defaults = ?, fallback_metadata = ?, skin = ?, ui_scale = ?, seek_policy = ?, gallery = ?, bumper_pools = ?, version = version + 1, updated_at = ?
+    this.versioned("deployments", id, expectedVersion, () => this.db.prepare(`UPDATE deployments SET name = ?, timezone = ?, theme = ?, guide_horizon_seconds = ?, guide_density = ?, placard_defaults = ?, fallback_metadata = ?, skin = ?, ui_scale = ?, seek_policy = ?, gallery = ?, bumper_pools = ?, scroll = ?, version = version + 1, updated_at = ?
       WHERE id = ? AND version = ?`).run(...this.deploymentValues(input), this.stamp(), id, expectedVersion));
     return this.deployment(id);
   }

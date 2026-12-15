@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { scrollSchema } from "../scroll";
 
 // Mirrors the server's Presentation (src/server/presentation.ts). Media carry
 // Cuelight media ids; the guide resolves files against the Cuelight app API
@@ -31,6 +32,7 @@ const occurrenceSchema = z.object({
 const blockSchema = z.object({ id: z.string(), channelId: z.string(), startsAt: z.iso.datetime(), endsAt: z.iso.datetime(), title: z.string(), source: z.enum(["playlist", "media", "segments"]) });
 const channelSchema = z.object({ id: z.string(), number: z.number().int().positive(), name: z.string(), callsign: z.string(), accent: z.string(), enabled: z.boolean(), standbyMessage: z.string().optional() });
 export const presentationSchema = z.object({
+  ...scrollSchema.partial().shape,
   revision: z.object({ id: z.string(), digest: z.string(), generatedAt: z.iso.datetime(), timezone: z.string(), stale: z.boolean(), guideDensity: z.string().optional() }),
   channels: z.array(channelSchema), blocks: z.array(blockSchema), occurrences: z.array(occurrenceSchema),
   bridge: z.object({ protocolVersion: z.string(), state: z.enum(["online", "offline", "stale"]) }),

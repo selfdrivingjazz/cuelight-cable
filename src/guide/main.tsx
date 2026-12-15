@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { RouterProvider } from "@tanstack/react-router";
 import { readGuideSession, type GuideSession } from "./cuelightApp";
 import { RuntimeProvider, router } from "./routes";
+import { Thumbnail } from "./skins/Thumbnail";
 import "./styles.css";
 
 let session: GuideSession | undefined;
@@ -13,4 +14,7 @@ try {
   linkError = error instanceof Error ? error.message : "This guide link is invalid.";
 }
 
-createRoot(document.getElementById("root")!).render(<StrictMode><RuntimeProvider session={session} linkError={linkError}><RouterProvider router={router} /></RuntimeProvider></StrictMode>);
+createRoot(document.getElementById("root")!).render(<StrictMode>{new URLSearchParams(location.search).has("thumbnail")
+  ? <Thumbnail />
+  : <RuntimeProvider session={session} linkError={linkError}><RouterProvider router={router} /></RuntimeProvider>}
+</StrictMode>);
