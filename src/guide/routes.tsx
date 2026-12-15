@@ -5,6 +5,7 @@ import { initialRuntimeState, runtimeReducer, type RuntimeAction, type RuntimeSt
 import { CableServerSource, GuideLinkError, mediaSources, type CuelightApp, type GuideSession, type RemoteDescriptor, type RemoteEvent } from "./cuelightApp";
 import { globalRemoteAction } from "./remoteActions";
 import { LegacyGuide } from "./components/LegacyGuide";
+import { GuideStyle, SkinRoot } from "./skins/SkinRoot";
 import { SplashScreen } from "./components/SplashScreen";
 import { useKeyboardRemote, useRemoteInput } from "./components/RemoteInput";
 
@@ -172,7 +173,7 @@ function Shell() {
   React.useEffect(() => () => {
     if (remoteBus.current.timer) window.clearTimeout(remoteBus.current.timer);
   }, []);
-  return <RemoteEventContext.Provider value={remoteBus}><div className={`legacy-root theme-${presentation?.theme ?? "nebula"}`} data-runtime-state={state.kind} data-mode={app ? "screen" : "preview"}><Outlet /><SplashScreen active={showSplash} /></div></RemoteEventContext.Provider>;
+  return <RemoteEventContext.Provider value={remoteBus}><SkinRoot state={state}><div className={`legacy-root theme-${presentation?.theme ?? "nebula"}`} data-runtime-state={state.kind} data-mode={app ? "screen" : "preview"}><Outlet /><SplashScreen active={showSplash} /></div></SkinRoot></RemoteEventContext.Provider>;
 }
 
 function SyncState() {
@@ -216,6 +217,7 @@ function EmptyState() {
 
 function GuidePage() {
   const { state, dispatch, app, remote } = useRuntime();
+  const setView = React.useContext(GuideStyle)?.setView;
   const navigate = useNavigate();
   const presentation = "presentation" in state ? state.presentation : undefined;
   const selectedId = state.kind === "ready" || state.kind === "stale-offline" ? state.selectedId : null;
@@ -231,6 +233,10 @@ function GuidePage() {
   }, [dispatch, navigate, presentation]);
   const remoteEvent = React.useCallback((event: RemoteEvent) => {
     if (!presentation || event.type !== "key") return;
+    if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+      setView?.(event.key === "ArrowRight" ? "now-next" : "grid");
+      return;
+    }
     const channels = presentation.channels.filter((channel) => channel.enabled);
     if (channels.length === 0) return;
     const index = Math.max(0, channels.findIndex((channel) => channel.id === selectedId));
@@ -254,7 +260,7 @@ function GuidePage() {
       const channel = channels.find((candidate) => candidate.number === number);
       if (channel) tuneChannel(channel.id);
     }
-  }, [presentation, selectChannel, selectedId, tuneChannel]);
+  }, [presentation, selectChannel, selectedId, tuneChannel, setView]);
   useRemoteEvents(remoteEvent);
   if (state.kind === "boot" || state.kind === "revision-loading") return <SyncState />;
   if (state.kind === "error") return <ErrorState onRetry={() => dispatch({ type: "RETRY_REVISION" })} />;

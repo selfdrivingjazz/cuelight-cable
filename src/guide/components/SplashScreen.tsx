@@ -1,12 +1,15 @@
 import * as React from "react";
+import { GuideStyle } from "../skins/SkinRoot";
 
 export function SplashScreen({ active }: { active: boolean }) {
+  const style = React.useContext(GuideStyle);
   const splashStyle = React.useMemo<React.CSSProperties>(() => {
     const maxViewport = Math.max(window.innerWidth, window.innerHeight);
     const mandalaSize = Math.min(420, Math.max(1, window.innerWidth * 0.7));
     return { "--splash-expand": String(Math.max(1, (maxViewport / mandalaSize) * 1.1)) } as React.CSSProperties;
   }, []);
-  return <div className={`splash-screen ${active ? "is-active" : ""}`} style={splashStyle} aria-hidden={!active}>
+  if (!active || style?.skin.id !== "classic") return null;
+  return <div className="splash-screen is-active" style={splashStyle}>
     <div className="splash-scanlines" aria-hidden="true" />
     <div className="splash-inner">
       <div className="splash-mandala" aria-hidden="true"><div className="splash-mandala-spin">
