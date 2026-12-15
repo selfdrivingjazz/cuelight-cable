@@ -190,7 +190,6 @@ function Shell() {
 function SyncState() {
   return (
     <section className="state-panel state-panel-sync" aria-live="polite">
-      <h1>Finding your lineup</h1>
       <div className="meter" role="progressbar" aria-label="Loading lineup"><span /></div>
     </section>
   );
@@ -210,7 +209,7 @@ function ErrorState({ onRetry }: { onRetry: () => void }) {
   return (
     <section className="state-panel state-panel-error" aria-live="assertive">
       <h1>Unable to load lineup</h1>
-      <p>{message ?? "Check the connection and try again."}</p>
+      {message && <p>{message}</p>}
       <div className="state-actions"><button className="button" type="button" onClick={onRetry}>Try again</button></div>
     </section>
   );
@@ -219,7 +218,7 @@ function ErrorState({ onRetry }: { onRetry: () => void }) {
 function EmptyState() {
   return (
     <section className="state-panel state-panel-empty" aria-live="polite">
-      <h1>Nothing scheduled</h1>
+      <h1>Off air</h1>
     </section>
   );
 }
@@ -274,7 +273,6 @@ function GuidePage() {
     presentation={presentation}
     selectedChannelId={selectedId}
     offline={state.kind === "stale-offline" || presentation.revision.stale}
-    preview={!app}
     mediaSources={(media) => mediaSources(app, media)}
     renderPreview={(occurrence) => <LivePreview app={app} occurrence={occurrence} presentation={presentation} />}
     remoteURL={remote?.url}

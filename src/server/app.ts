@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { builtins, overridesSchema, packageLimit, parsePackage, skinId, type SkinOption } from "../guide/skins/manifest.ts";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono, type Context } from "hono";
+import { compress } from "hono/compress";
 import { CuelightError, type CuelightCatalog, type CuelightClient } from "./cuelight.ts";
 import {
   ConflictError,
@@ -21,7 +22,7 @@ import {
   type BumperPool,
   type Deployment,
 } from "./domain.ts";
-import { buildPresentation, playableMedia } from "./presentation.ts";
+import { buildPresentation, playableMedia, presentationJSON } from "./presentation.ts";
 import type { Store } from "./store.ts";
 
 export interface AppOptions {
@@ -192,9 +193,17 @@ export function createApp({ store, cuelight, catalog, publicUrl, distDir }: AppO
     }
     return c.json(store.screenOverrides(deployment.id, node), 200, { "Cache-Control": "no-store" });
   });
-  app.get("/api/deployments/:id/presentation", async (c) => {
+  app.get("/api/deployments/:id/presentation", compress(), async (c) => {
     const presentation = await buildPresentation(store, catalog, c.req.param("id"));
-    return c.json(presentation, 200, { "Cache-Control": "no-store" });
+    const chunks = presentationJSON(presentation);
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        const chunk = chunks.next();
+        if (chunk.done) controller.close();
+        else controller.enqueue(Buffer.from(chunk.value));
+      },
+    });
+    return new Response(stream, { headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
   });
   app.post("/api/deployments/:id/cuelight-media", async (c) => {
     const deployment = store.deployment(c.req.param("id"));

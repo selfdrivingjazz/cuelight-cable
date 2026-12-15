@@ -99,7 +99,7 @@ function Preview({ current, channel, mediaSources, renderPreview }: Pick<GuidePr
   </div>;
 }
 
-export function TeletextGuide({ presentation, selectedChannelId, offline, preview, mediaSources, renderPreview, onSelectChannel, onTune }: GuideProps) {
+export function TeletextGuide({ presentation, selectedChannelId, offline, mediaSources, renderPreview, onSelectChannel, onTune }: GuideProps) {
   const { skin, view } = React.useContext(GuideStyle)!;
   const grid = view === "grid";
   const page = React.useRef<HTMLDivElement>(null);
@@ -119,8 +119,7 @@ export function TeletextGuide({ presentation, selectedChannelId, offline, previe
   const list = React.useRef<HTMLDivElement>(null);
   const subpage = useSubpage(list, view);
   const pages = Math.max(1, Math.ceil(rows.length / PAGE_ROWS));
-  const pageNumber = grid ? 601 : 602;
-  const status = offline ? <Cells text=" OFFLINE" fg="red" width={12} flash /> : preview ? <Cells text=" PREVIEW" fg="magenta" width={12} /> : <Cells text={` ${header.date(now)}`} width={12} />;
+  const status = offline ? <Cells text=" OFFLINE" fg="red" width={12} flash /> : <Cells text={` ${header.date(now)}`} width={12} />;
   // Short cuts inside a long block show the block's hours, as a listing would.
   const span = selected?.blocks.find((block) => block.item.id === current?.blockId) ?? (current && { start: Date.parse(current.startsAt), end: Date.parse(current.endsAt) });
   const range = span ? `${time(span.start)}-${time(span.end)} ` : "";
@@ -133,9 +132,8 @@ export function TeletextGuide({ presentation, selectedChannelId, offline, previe
     <div className="tt-screen">
       <div className="tt-page" ref={page}>
         <div className="tt-line">
-          <Cells text={` P${pageNumber}`} />
           <Cells text={` ${fit(skin.name.toUpperCase(), 9)}`} fg="yellow" />
-          <Cells text={` ${pageNumber} `} />
+          <Cells text={grid ? " GRID" : " NOW/NEXT"} width={10} />
           {status}
           <Cells text={header.time(now)} fg="yellow" width={8} />
         </div>
@@ -160,7 +158,7 @@ export function TeletextGuide({ presentation, selectedChannelId, offline, previe
         </div>
 
         <div className="tt-line" data-bg="blue">
-          <Cells text={pages > 1 ? ` ${subpage + 1}/${pages}` : ""} width={CHANNEL + 1} />
+          <Cells text={pages > 1 ? ` ${meter(100 * (subpage + 1) / pages, Math.min(CHANNEL, pages)).on}` : ""} width={CHANNEL + 1} />
           {grid ? <span className="tt-ruler" style={{ width: `${PROGRAMMES}ch` }}>
             {[0, 1, 2].map((i) => {
               const at = start + i * minutes * 60_000;

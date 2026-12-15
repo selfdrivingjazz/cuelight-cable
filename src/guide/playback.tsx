@@ -89,10 +89,17 @@ export function FileSurface({ app, occurrence, preview, video, muted = false, vo
   };
   const className = preview ? "poster-preview-media" : "player-content-media";
   if (occurrence.media.kind === "slate") return <div className={`cable-station-slate ${className}`}>{preview ? "Cable" : occurrence.title}</div>;
+  const poster = occurrence.hasThumbnail === false ? undefined : sources.poster;
   if (occurrence.media.kind === "video" && sources.src) {
-    return <video ref={videoRef} className={className} src={sources.src} poster={sources.poster} preload="auto" playsInline muted={muted || preview} loop={occurrence.loop ?? false} onLoadedMetadata={(event) => start(event.currentTarget)} onError={failed} />;
+    return <video ref={videoRef} className={className} src={sources.src} poster={poster} preload="auto" playsInline muted={muted || preview} loop={occurrence.loop ?? false} onLoadedMetadata={(event) => start(event.currentTarget)} onError={failed} />;
   }
-  const src = occurrence.media.kind === "image" ? sources.src ?? sources.poster : sources.poster;
+  // Controllers without a capture browser have no web posters. Only a
+  // paired screen gets a live, non-interactive preview without app access.
+  if (preview && app && !poster && occurrence.media.kind === "web") {
+    return <iframe className={className} title={occurrence.title} src={occurrence.media.url} tabIndex={-1} inert sandbox="allow-scripts" allow="autoplay 'none'" referrerPolicy="no-referrer" />;
+  }
+  const src = occurrence.media.kind === "image" ? sources.src ?? poster : poster;
+  if (!src) return null;
   return <img className={className} src={src} alt={preview ? "" : occurrence.title} onLoad={ready} onError={preview ? (event) => { event.currentTarget.style.visibility = "hidden"; } : failed} />;
 }
 

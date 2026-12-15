@@ -59,7 +59,9 @@ function useSkin(id: string) {
   const skin = builtin ?? loaded;
   React.useEffect(() => {
     if (!skin.assets?.font) return;
-    const face = new FontFace("CablePackage", `url(${skin.assets.font}) format('woff2')`);
+    // Jersey 15 draws ™ at cap height. Let the system font supply that glyph.
+    const face = new FontFace("CablePackage", `url(${skin.assets.font}) format('woff2')`,
+      skin.layout === "teleroll" ? { unicodeRange: "U+0-2121, U+2123-10FFFF" } : undefined);
     document.fonts.add(face);
     return () => { document.fonts.delete(face); };
   }, [skin]);

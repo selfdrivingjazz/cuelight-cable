@@ -32,7 +32,7 @@ export function Thumbnail() {
   const [selectedId, select] = useState<string | null>(null);
   return <SkinRoot state={{ kind: "ready", mode: "guide", presentation, selectedId }}>
     <div className="legacy-root theme-nebula" data-runtime-state="ready">
-      <LegacyGuide presentation={presentation} selectedChannelId={selectedId} offline={false} preview
+      <LegacyGuide presentation={presentation} selectedChannelId={selectedId} offline={false}
         mediaSources={() => ({})} renderPreview={() => <div className="test-bars" />}
         onSelectChannel={channel => select(channel.id)} onTune={occurrence => select(occurrence.channelId)} />
     </div>

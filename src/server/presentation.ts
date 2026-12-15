@@ -54,6 +54,7 @@ export interface PresentationProgram {
   credit?: string;
   artifactRevision?: string;
   media: PresentationMedia;
+  hasThumbnail: boolean;
   seekPolicy: SeekPolicy;
   audioBed?: PresentationAudioBed;
   placard: "start";
@@ -91,7 +92,7 @@ function readyMime(media: CuelightMedia | undefined): string | undefined {
   return artifact && (!artifact.state || artifact.state === "ready") ? artifact.mediaType.trim().toLowerCase() : undefined;
 }
 
-type Art = Pick<PresentationProgram, "title" | "artist" | "credit" | "artifactRevision" | "media" | "fit" | "loop" | "muted" | "volume">;
+type Art = Pick<PresentationProgram, "title" | "artist" | "credit" | "artifactRevision" | "media" | "hasThumbnail" | "fit" | "loop" | "muted" | "volume">;
 type Item = { ms: number; art?: Art; itemId?: string; itemPosition?: number; subtitle?: string; wholeBlock?: boolean };
 type Run = { items: Item[]; ms: number; repeat: number | "fill" };
 type Fill = { spots: (Art & { ms: number })[]; slate: Art };
@@ -112,7 +113,7 @@ function artwork(media: CuelightMedia | undefined, title?: string): Art | undefi
   return {
     title: title || media.title, artist: media.artist || (web ? byline : undefined),
     credit: credit || tagged || (web ? (sourceLine === 2 ? lines?.[1] : undefined) || source || new URL(playable.url).hostname : byline || source),
-    artifactRevision: media.artifact?.digest, media: playable,
+    artifactRevision: media.artifact?.digest, media: playable, hasThumbnail: !!media.thumbnail,
     fit: media.playback?.fit ?? "fill", loop: media.playback?.loop ?? true,
     muted: media.playback?.muted ?? false, volume: media.playback?.volume ?? 100,
   };
@@ -151,7 +152,7 @@ async function resolveFill(resolve: Resolve, pool: BumperPool | undefined, seed:
   const spots = candidates.filter((item) => item !== undefined);
   if (pool?.order === "shuffle") spots.sort((a, b) => a.rank.localeCompare(b.rank));
   const slate = pool?.slateMediaId ? artwork(await resolve(pool.slateMediaId)) : undefined;
-  return { spots, slate: slate && slate.media.kind !== "web" ? { ...slate, loop: true } : { title: "Station slate", media: { kind: "slate" }, fit: "fit", loop: true, muted: true, volume: 0 } };
+  return { spots, slate: slate && slate.media.kind !== "web" ? { ...slate, loop: true } : { title: "Station slate", media: { kind: "slate" }, hasThumbnail: false, fit: "fit", loop: true, muted: true, volume: 0 } };
 }
 
 /** Compile stable slots in a moving window without replaying old rotations. */
@@ -183,7 +184,7 @@ export async function buildPresentation(store: Store, catalog: CuelightCatalog, 
   const blocks: PresentationBlock[] = [];
   const occurrences: PresentationProgram[] = [];
   for (const channel of store.listChannels(deploymentId)) {
-    channels.push({ id: channel.id, number: channel.number, name: channel.name, callsign: channel.callsign, accent: channel.accent, enabled: channel.enabled, ...(channel.standby ? { standbyMessage: "Standby" } : {}) });
+    channels.push({ id: channel.id, number: channel.number, name: channel.name, callsign: channel.callsign, accent: channel.accent, enabled: channel.enabled, ...(channel.standby ? { standbyMessage: "Off air" } : {}) });
     const authored = store.listBlocks(channel.id);
     for (const [index, block] of authored.entries()) {
       const blockStart = Date.parse(block.startsAt);
@@ -204,8 +205,22 @@ export async function buildPresentation(store: Store, catalog: CuelightCatalog, 
     }
   }
   const content = { theme, timezone, guideDensity, skin, uiScale, gallery, seekPolicy, autoScroll, rowsPerMinute, topHoldSeconds, bottomHoldSeconds, channels, blocks, occurrences };
-  const digest = createHash("sha256").update(JSON.stringify({ deploymentId, version: deployment.version, ...content })).digest("hex");
+  const hash = createHash("sha256");
+  for (const chunk of presentationJSON({ deploymentId, version: deployment.version, ...content })) hash.update(chunk);
+  const digest = hash.digest("hex");
   return { ...content, revision: { id: digest, digest: `sha256:${digest}`, generatedAt: now.toISOString(), timezone, stale: false, guideDensity }, bridge: { protocolVersion: guideBridgeProtocol, state: "online" } };
+}
+
+// Thousands of short cuts can make a single UTF-16 JSON string larger than
+// the rest of the heap. Bound both digest and wire encoding to small batches.
+export function* presentationJSON<T extends Pick<Presentation, "occurrences">>({ occurrences, ...metadata }: T) {
+  yield JSON.stringify(metadata).slice(0, -1) + ',"occurrences":[';
+  const batchSize = 64;
+  for (let i = 0; i < occurrences.length; i += batchSize) {
+    const batch = JSON.stringify(occurrences.slice(i, i + batchSize));
+    yield (i ? "," : "") + batch.slice(1, -1);
+  }
+  yield "]}";
 }
 
 async function resolveRuns(resolve: Resolve, playlist: CuelightCatalog["playlist"], block: Block, authoredMs: number): Promise<Run[]> {

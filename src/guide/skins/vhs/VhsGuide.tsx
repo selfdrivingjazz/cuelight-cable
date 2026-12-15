@@ -46,7 +46,7 @@ function Crawl({ items }: { items: { key: string; at: string; number: string; na
   </footer>;
 }
 
-export function VhsGuide({ presentation, selectedChannelId, offline, preview, mediaSources, renderPreview, remoteURL, showQR, onSelectChannel, onTune }: GuideProps) {
+export function VhsGuide({ presentation, selectedChannelId, offline, mediaSources, renderPreview, remoteURL, showQR, onSelectChannel, onTune }: GuideProps) {
   const { skin, scale, view, setView } = React.useContext(GuideStyle)!;
   const grid = view === "grid";
   const [now, setNow] = React.useState(Date.now);
@@ -80,8 +80,7 @@ export function VhsGuide({ presentation, selectedChannelId, offline, preview, me
       <div className="vhs-osd">
         <span className="vhs-osd-time">{time(now)}</span>
         <span>{date(now)}</span>
-        {offline && <span className="vhs-flag">Schedule may be out of date</span>}
-        {preview && <span className="vhs-flag">Preview</span>}
+        {offline && <span className="vhs-flag">Offline</span>}
       </div>
     </header>
 

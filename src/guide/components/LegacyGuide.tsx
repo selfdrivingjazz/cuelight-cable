@@ -11,7 +11,6 @@ export interface LegacyGuideProps {
   presentation: Presentation;
   selectedChannelId: string | null;
   offline: boolean;
-  preview: boolean;
   mediaSources(media: OccurrenceMedia): MediaSources;
   renderPreview?: (occurrence: Occurrence) => React.ReactNode;
   remoteURL?: string;
@@ -74,7 +73,7 @@ function ListingsGuide({ presentation, selectedChannelId, offline, mediaSources,
         <div className="digibox-logo"><StationMark skin={skin} /></div>
         <div className="digibox-heading">
           <div className="digibox-clock"><span>{time(now)}</span> <span>{date(now)}</span>{status}</div>
-          <h1>{grid ? "All channels" : "Now & next"}</h1>
+          <h1>{grid ? "Grid" : "Now & next"}</h1>
         </div>
         {poster}
       </header>
@@ -117,7 +116,7 @@ function ListingsGuide({ presentation, selectedChannelId, offline, mediaSources,
     </>}
     <section className="guide-grid" aria-label="Cable programme guide" data-paged={digibox && rows.length > scale.rows ? true : undefined}>
       <div className="time-row">
-        <div className="time-label">{digibox ? grid && "Today" : selector}</div>
+        <div className="time-label">{!digibox && selector}</div>
         <div className="time-slots">
           {grid ? Array.from({ length: slots }, (_, i) => {
             const at = start + i * minutes * 60_000;

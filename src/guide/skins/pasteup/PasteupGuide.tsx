@@ -34,7 +34,7 @@ function Wordmark({ skin }: { skin: Skin }) {
       style={{ transform: `translateY(${lift[i % lift.length]}em) rotate(${lean[i % lean.length]}deg)` }}>{letter}</span>)}</strong>;
 }
 
-export function PasteupGuide({ presentation, selectedChannelId, offline, preview, mediaSources, renderPreview, remoteURL, showQR, onSelectChannel, onTune }: LegacyGuideProps) {
+export function PasteupGuide({ presentation, selectedChannelId, offline, mediaSources, renderPreview, remoteURL, showQR, onSelectChannel, onTune }: LegacyGuideProps) {
   const { skin, view, setView, scale } = React.useContext(GuideStyle)!;
   const grid = view === "grid";
   const [now, setNow] = React.useState(Date.now);
@@ -67,8 +67,7 @@ export function PasteupGuide({ presentation, selectedChannelId, offline, preview
         <div className="pa-now-channel">
           <Stamp number={selected?.channel.number} tilt={-3} />
           <span>{selected?.channel.name}</span>
-          {offline && <em className="pa-flag">Schedule may be out of date</em>}
-          {preview && <em className="pa-flag">Preview</em>}
+          {offline && <em className="pa-flag">Offline</em>}
           {current && <time className="pa-now-span">{time(current.startsAt)}–{time(current.endsAt)}</time>}
         </div>
         <h1 className="pa-now-title">{current?.title ?? selected?.channel.standbyMessage ?? "Off air"}</h1>

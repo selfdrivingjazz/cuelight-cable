@@ -44,7 +44,7 @@ describe("buildPresentation", () => {
 
     const first = await buildPresentation(store, source, deployment.id, now);
     expect([first.theme, first.revision.timezone, first.revision.guideDensity, first.bridge.state]).toEqual(["gallery", "America/New_York", "hour", "online"]);
-    expect(first.channels.map((channel) => [channel.id, channel.standbyMessage])).toEqual([[one.id, "Standby"], [two.id, undefined]]);
+    expect(first.channels.map((channel) => [channel.id, channel.standbyMessage])).toEqual([[one.id, "Off air"], [two.id, undefined]]);
     // Blocks outside the window are dropped; a block whose playlist vanished stays on the grid with nothing to play.
     expect(first.blocks.map((block) => [block.title, block.source])).toEqual([["Loop", "playlist"], ["Gone", "playlist"]]);
     // The 30-minute block plays clip, still, then the web item, which is not in the library (left out); audio never comes up.

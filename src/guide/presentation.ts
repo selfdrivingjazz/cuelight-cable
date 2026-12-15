@@ -24,7 +24,7 @@ const occurrenceSchema = z.object({
   itemPosition: z.number().int().positive().optional(), occurrence: z.number().int().positive().optional(),
   channelId: z.string(), startsAt: z.iso.datetime(), endsAt: z.iso.datetime(),
   title: z.string(), subtitle: z.string().optional(), artist: z.string().optional(), credit: z.string().optional(),
-  artifactRevision: z.string().optional(), media: mediaSchema,
+  artifactRevision: z.string().optional(), media: mediaSchema, hasThumbnail: z.boolean().optional(),
   seekPolicy: seekSchema.optional(), audioBed: audioBedSchema.optional(),
   placard: z.enum(["always", "start", "never"]), fit: z.enum(["fit", "fill"]).optional(),
   loop: z.boolean().optional(), muted: z.boolean().optional(), volume: z.number().min(0).max(100).optional(),
