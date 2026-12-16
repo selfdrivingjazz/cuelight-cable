@@ -82,11 +82,31 @@ systemd-run --user --quiet --wait --pipe --collect \
 mv "$dir/token.new" "$dir/token"
 ```
 
+Cable uses a **different** bearer for its private presentation. Generate it
+once in the same private directory, then add only its SHA-256 digest and the
+chosen deployment to the private Cable service environment:
+
+```bash
+set -eo pipefail
+umask 077
+dir=/data/mars/state/cable-viewer
+test ! -e "$dir/cable-token"
+openssl rand -hex 32 | tr -d '\n' > "$dir/cable-token"
+printf 'CABLE_VIEWER_DEPLOYMENT=%s\nCABLE_VIEWER_SHA256=%s\n' \
+  5d76d1d2-770d-4cee-ba3c-c79473920ea5 \
+  "$(sha256sum "$dir/cable-token" | cut -d' ' -f1)" > "$dir/projection.env"
+```
+
+Load `projection.env` as an additional `EnvironmentFile` **on private Cable**,
+not the viewer. Without it, the projection is disabled. Never log Authorization
+headers or put either credential in a URL. Restart both services after rotation.
+
 Example `viewer.env` in that directory:
 
 ```ini
 VIEWER_DEPLOYMENT=5d76d1d2-770d-4cee-ba3c-c79473920ea5
 VIEWER_CABLE_URL=http://127.0.0.1:4190
+VIEWER_CABLE_TOKEN_FILE=/data/mars/state/cable-viewer/cable-token
 VIEWER_CONTROL_URL=https://saturn.tail59f599.ts.net:8470
 VIEWER_CA_FILE=/data/mars/state/cuelight/tls/server-root.pem
 VIEWER_TOKEN_FILE=/data/mars/state/cable-viewer/token
@@ -111,8 +131,9 @@ Guide refresh grants a three-minute, IP-bound HttpOnly cookie. The viewer checks
 each requested file against the selected deployment's current three-minute
 playout window (cached for 15 seconds) and pins its content digest. Only tracks
 audible during a scheduled cut are granted. Upgrade private Cable alongside
-the viewer: `?window=viewer` on its presentation route limits playout to three
-minutes and grid listings to three hours. The viewer goes off air rather than
+the viewer: only the direct loopback `GET /api/deployments/{id}/viewer-presentation`
+accepts the dedicated grant. It limits playout to three minutes and grid listings
+to three hours. The viewer goes off air rather than
 parse a presentation over 8 MiB after decompression. The limits
 are 180 requests/minute and six simultaneous media transfers per IP, 48 transfers
 in total and `VIEWER_MBIT` Mbit/s aggregate media throughput (default 100).

@@ -30,7 +30,7 @@ const lineupView = z.looseObject({ channelId: id, version, name: id, number: z.i
   lineup: z.array(z.object({ id, mediaId: id, title: z.string(), minutes: z.number() })).optional() });
 export type Route = {
   method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
-  path: string; auth?: "editor" | "app" | "mcp"; native?: string;
+  path: string; auth?: "editor" | "app" | "mcp" | "viewer"; native?: string;
   body?: z.ZodType; query?: z.ZodObject; result?: z.ZodType | "binary";
   match?: boolean; etag?: boolean; status?: number;
 };
@@ -63,7 +63,8 @@ export const routes = {
   deployment_delete: { ...remove, method: "DELETE", path: "/api/deployments/:id" },
   screen_get: { ...editor, ...read, method: "GET", path: screenPath, result: screenView },
   screen_update: { ...update, method: "PUT", path: screenPath, body: overridesSchema, result: screenView },
-  presentation: { method: "GET", path: "/api/deployments/:id/presentation", query: z.object({ window: z.literal("viewer").optional() }), result: schema.presentationView },
+  presentation: { method: "GET", path: "/api/deployments/:id/presentation", query: z.strictObject({}), result: schema.presentationView },
+  viewerPresentation: { method: "GET", path: "/api/deployments/:id/viewer-presentation", auth: "viewer", native: "Deployment-scoped loopback viewer only", query: z.strictObject({}), result: schema.presentationView },
   guide_publish: { ...editor, method: "POST", path: "/api/deployments/:id/cuelight-media", result: z.object({ deployment: deploymentView, media: mediaView }) },
   channels: { method: "GET", path: "/api/deployments/:id/channels", result: items(channelView) },
   channel_create: { ...create, method: "POST", path: "/api/deployments/:id/channels", body: channelBody, result: channelView },

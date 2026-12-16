@@ -17,11 +17,14 @@ export function viewerLineup(source: Presentation, web: ReadonlySet<string>, now
   const enabled = new Set(channels.map(c => c.id));
   const blocks = source.blocks.filter(b => enabled.has(b.channelId) && Date.parse(b.endsAt) > now && Date.parse(b.startsAt) < now + viewerGridMs)
     .map(({ id, channelId, title, source, startsAt, endsAt }) => ({ id, channelId, title, source, startsAt, endsAt }));
+  // Cable already clipped each bed at generation time. Don't loop that
+  // shortened cycle into the gap introduced by delivery or clock skew.
+  const horizon = Math.min(now, Date.parse(revision.generatedAt)) + viewerWindowMs;
   const files = new Map<string, ViewerFile>();
   const occurrences = [];
   for (const cut of source.occurrences) {
     const from = Math.max(now, Date.parse(cut.startsAt));
-    const until = Math.min(now + viewerWindowMs, Date.parse(cut.endsAt));
+    const until = Math.min(horizon, Date.parse(cut.endsAt));
     if (!enabled.has(cut.channelId) || !(from < until)) continue;
     const { id, blockId, channelId, startsAt, endsAt, seekPolicy, loop, muted, volume, placard } = cut;
     const timing = { id, blockId, channelId, startsAt, endsAt, seekPolicy, loop, muted, volume, placard, hasThumbnail: false };

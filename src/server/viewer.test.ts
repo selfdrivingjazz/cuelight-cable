@@ -32,7 +32,7 @@ async function station() {
     media: { kind: "video", mediaId: "clip", mime: "video/mp4" },
     audioBed: { startsAt: time.startsAt, tracks: [{ mediaId: "bed", artifactRevision: "digest", durationSeconds: 20 }] } };
   const guide = {
-    revision: { stale: false }, bridge: { state: "online" }, blocks: [],
+    revision: { stale: false, generatedAt: new Date(now) }, bridge: { state: "online" }, blocks: [],
     channels: [{ id: "live", enabled: true }, { id: "off", enabled: true, standbyMessage: "Off air" }, { id: "hidden", enabled: false }],
     occurrences: [cut, ...["off", "hidden"].map(channelId => ({ ...cut, channelId, media: { ...cut.media, mediaId: channelId } })),
       { ...cut, endsAt: new Date(now - 1000), media: { ...cut.media, mediaId: "yesterday" } },
@@ -44,7 +44,7 @@ async function station() {
   const state = { offline: false, oversized: false, scopes: ["media_read"], hold: false, etag: '"digest"', upstream: [] as string[] };
   const upstream = await listen(createServer((req, res) => {
     state.upstream.push(req.url!);
-    if (req.url === "/api/deployments/mars/presentation?window=viewer" && !req.headers.authorization && !state.offline) {
+    if (req.url === "/api/deployments/mars/viewer-presentation" && req.headers.authorization === "Bearer private-cable" && !state.offline) {
       if (state.oversized) {
         // Valid JSON with a tiny compressed Content-Length. The decoded stream
         // must be rejected before it can grant an otherwise playable station.
@@ -67,7 +67,7 @@ async function station() {
     res.end("abcd");
   }));
   const start = (deployment: string) => listen(createViewer({
-    cable: upstream, control: upstream, deployment, token: "private", web: new Set([weather]), bytesPerSecond: 12500000,
+    cable: upstream, control: upstream, deployment, token: "private", cableToken: "private-cable", web: new Set([weather]), bytesPerSecond: 12500000,
     assets: new Map([["/", { data: Buffer.from("guide"), type: "text/html" }]]),
   }));
   const base = await start("mars");
@@ -150,6 +150,26 @@ it.each([
     expect(response.status, `track ${i}`).toBe(audible.includes(i) ? 200 : 404);
   }
   expect(state.upstream.filter(path => path.includes("/media/"))).toHaveLength(audible.length);
+});
+
+it("does not loop a clipped bed into a blocked web cut during projection transit", async () => {
+  const { guide, get, grant, state } = await station();
+  const generated = guide.revision.generatedAt.getTime();
+  vi.spyOn(Date, "now").mockReturnValue(generated + 5000);
+  const bed = { startsAt: new Date(generated), tracks: [
+    { mediaId: "bed0", durationSeconds: 60, artifactRevision: "digest" },
+    { mediaId: "bed1", durationSeconds: 120, artifactRevision: "digest" },
+  ] };
+  const boundary = new Date(generated + 60_000);
+  guide.occurrences = [
+    { ...guide.occurrences[0]!, startsAt: new Date(generated), endsAt: boundary, audioBed: bed,
+      media: { kind: "web", mediaId: "blocked", url: "https://private.example/game" } },
+    { ...guide.occurrences[0]!, startsAt: boundary, audioBed: bed },
+  ];
+  const cookie = await grant();
+  expect((await get("/viewer/media/bed0/content", { cookie })).status).toBe(404);
+  expect(state.upstream).not.toContain("/api/v1/media/bed0/content");
+  expect((await get("/viewer/media/bed1/content", { cookie })).status).toBe(200);
 });
 
 it("rejects a compressed response over the decoded byte cap without a grant", async () => {

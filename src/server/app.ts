@@ -25,13 +25,14 @@ import {
 } from "./domain.ts";
 import { buildPresentation, playableMedia, presentationJSON } from "./presentation.ts";
 import type { Store } from "./store.ts";
-import { authenticates, Denied, type Access } from "./access.ts";
+import { authenticates, Denied, type Access, type ViewerGrant } from "./access.ts";
 import { effectiveBlocks } from "./rotation.ts";
 import { executeChannel, mcpRequest } from "./mcp.ts";
 import type { ChannelCall } from "./mcp-actions.ts";
 
 export interface AppOptions {
   access?: Access;
+  viewer?: ViewerGrant;
   store: Store;
   cuelight: CuelightClient;
   /** Cached reads used by the presentation builder. */
@@ -62,7 +63,7 @@ function errorResponse(c: Context, error: unknown) {
 }
 
 type CableEnv = { Variables: { node: string; version: number } };
-export function createApp({ store, cuelight, catalog, publicUrl, distDir, access }: AppOptions) {
+export function createApp({ store, cuelight, catalog, publicUrl, distDir, access, viewer }: AppOptions) {
   const app = new Hono<CableEnv>();
   const withGuide = (deployment: Deployment) => ({ ...deployment, guideUrl: guideUrl(publicUrl, deployment.id) });
   const ifMatch = (c: Context<CableEnv>) => c.get("version");
@@ -74,6 +75,14 @@ export function createApp({ store, cuelight, catalog, publicUrl, distDir, access
     app.on(spec.method, routes[key].path, async c => {
       // App relays and MCP have their own streaming decoders and credentials.
       if (spec.auth === "mcp" || spec.path.startsWith("/api/v1/app/")) return handle(c, undefined as Body<K>);
+      if (spec.auth === "viewer") {
+        if (!viewer || !authenticates(c.req.header("Authorization"), viewer.sha256)) return c.body(null, 401);
+        const peer = (c.env as HttpBindings | undefined)?.incoming?.socket?.remoteAddress;
+        if (peer !== "127.0.0.1" || c.req.param("id") !== viewer.deployment ||
+            ["Origin", "Forwarded", "X-Forwarded-For", "X-Real-IP"].some(name => c.req.header(name) !== undefined)) {
+          return c.body(null, 403);
+        }
+      }
       if (access && spec.auth === "editor") {
         const denied = authorizeEditor(c, key, access);
         if (denied) return denied;
@@ -283,8 +292,10 @@ export function createApp({ store, cuelight, catalog, publicUrl, distDir, access
     return c.json(value, 200, { ETag: etag(value.version) });
   });
   app.use(routes.presentation.path, compress());
-  route("presentation", async (c) => {
-    const presentation = await buildPresentation(store, catalog, c.req.param("id"), new Date(), c.req.query("window") === "viewer");
+  route("presentation", c => present(c.req.param("id"), false));
+  route("viewerPresentation", c => present(c.req.param("id"), true));
+  async function present(id: string, bounded: boolean) {
+    const presentation = await buildPresentation(store, catalog, id, new Date(), bounded);
     const chunks = presentationJSON(presentation);
     const stream = new ReadableStream<Uint8Array>({
       pull(controller) {
@@ -294,7 +305,7 @@ export function createApp({ store, cuelight, catalog, publicUrl, distDir, access
       },
     });
     return new Response(stream, { headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
-  });
+  }
   route("guide_publish", async (c) => {
     const deployment = store.deployment(c.req.param("id"));
     const url = guideUrl(publicUrl, deployment.id);

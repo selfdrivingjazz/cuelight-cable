@@ -1,8 +1,9 @@
 import { resolve } from "node:path";
-import { parseAccess, type Access } from "./access.ts";
+import { parseAccess, parseViewerGrant, type Access, type ViewerGrant } from "./access.ts";
 
 export interface ServerConfig {
   access?: Access;
+  viewer?: ViewerGrant;
   host: string;
   port: number;
   publicUrl: string;
@@ -22,6 +23,7 @@ export function dbPathFromEnv(env: NodeJS.ProcessEnv = process.env): string {
 export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfig {
   const missing = ["CUELIGHT_URL", "CUELIGHT_TOKEN"].filter((name) => !env[name]?.trim());
   if (missing.length > 0) throw new Error(`missing required environment: ${missing.join(", ")}`);
+  const access = env.CABLE_ACCESS === undefined ? undefined : parseAccess(env.CABLE_ACCESS, env.CABLE_CONTROL_IMPORT);
   const host = env.HOST?.trim() || "127.0.0.1";
   const port = Number(env.PORT?.trim() || "4190");
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error(`PORT must be a TCP port, got ${env.PORT}`);
@@ -30,7 +32,8 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
     port,
     publicUrl: (env.CABLE_PUBLIC_URL?.trim() || `http://${host.includes(":") ? `[${host}]` : host}:${port}`).replace(/\/+$/, ""),
     dbPath: dbPathFromEnv(env),
-    access: env.CABLE_ACCESS === undefined ? undefined : parseAccess(env.CABLE_ACCESS, env.CABLE_CONTROL_IMPORT),
+    access,
+    viewer: parseViewerGrant(env, access),
     cuelightUrl: env.CUELIGHT_URL!.trim().replace(/\/+$/, ""),
     cuelightToken: env.CUELIGHT_TOKEN!.trim(),
     cuelightCaFile: env.CUELIGHT_CA_FILE?.trim() || undefined,

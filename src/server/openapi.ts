@@ -41,5 +41,5 @@ export function openapi() {
     };
   }
   return { openapi: "3.1.0", info: { title: "Cuelight Cable", version: apiVersion }, paths,
-    components: { securitySchemes: { editor: bearer, app: bearer, mcp: bearer } } };
+    components: { securitySchemes: { editor: bearer, app: bearer, mcp: bearer, viewer: bearer } } };
 }

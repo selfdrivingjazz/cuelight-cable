@@ -10,6 +10,7 @@ import type { AddressInfo } from "node:net";
 import { serve, type ServerType } from "@hono/node-server";
 import { afterEach, describe, expect, it } from "vitest";
 import { createApp } from "./app.ts";
+import { configFromEnv } from "./config.ts";
 import { CachedCatalog, CuelightClient } from "./cuelight.ts";
 import { Store } from "./store.ts";
 import { createFakeCuelight, type FakeCuelightOptions } from "./testing/fakeCuelight.ts";
@@ -37,6 +38,19 @@ async function harness(options: FakeCuelightOptions = {}, distDir?: string) {
     return { status: response.status, etag: response.headers.get("ETag"), body: text ? JSON.parse(text) : undefined, contentType: response.headers.get("Content-Type") };
   };
   return { fake, store, app, call, cuelight };
+}
+
+async function projectionServer(store: Store, cuelight: CuelightClient, deployment: string) {
+  const token = randomBytes(32).toString("hex");
+  const { viewer } = configFromEnv({
+    CUELIGHT_URL: "http://127.0.0.1", CUELIGHT_TOKEN: "operator",
+    CABLE_VIEWER_DEPLOYMENT: deployment, CABLE_VIEWER_SHA256: createHash("sha256").update(token).digest("hex"),
+  });
+  const app = createApp({ store, viewer, cuelight, catalog: new CachedCatalog(cuelight), publicUrl: "http://cable.lan:4190" });
+  const { promise, resolve } = Promise.withResolvers<AddressInfo>();
+  servers.push(serve({ fetch: app.fetch, hostname: "127.0.0.1", port: 0 }, resolve));
+  const origin = `http://127.0.0.1:${(await promise).port}`;
+  return { base: `${origin}/api/deployments/${deployment}`, headers: { Authorization: `Bearer ${token}` } };
 }
 
 describe("Cable server", () => {
@@ -175,9 +189,28 @@ describe("Cable server", () => {
     } finally { store.close(); }
   });
 
+  it("requires the dedicated viewer grant, exact deployment and direct loopback on the private route", async () => {
+    const { store, cuelight, call } = await harness();
+    try {
+      const deployment = store.createDeployment(parseDeploymentInput({ name: "Mars", timezone: "UTC" }));
+      const other = store.createDeployment(parseDeploymentInput({ name: "Other", timezone: "UTC" }));
+      const { base, headers } = await projectionServer(store, cuelight, deployment.id);
+      const path = `${base}/viewer-presentation`;
+      expect((await fetch(path)).status).toBe(401);
+      expect((await fetch(path, { headers: { Authorization: "Bearer wrong" } })).status).toBe(401);
+      expect((await fetch(path.replace(deployment.id, other.id), { headers })).status).toBe(403);
+      expect((await fetch(path, { headers: { ...headers, "X-Forwarded-For": "127.0.0.1" } })).status).toBe(403);
+      expect((await fetch(path, { headers })).status).toBe(200);
+      expect((await call("GET", `/api/deployments/${deployment.id}/viewer-presentation`, undefined, headers)).status).toBe(401);
+      expect((await fetch(`${base}/presentation?window=viewer`)).status).toBe(400);
+      expect((await fetch(`${base}/presentation?window=viewer`, { headers })).status).toBe(400);
+      expect((await fetch(`${base}/presentation`)).status).toBe(200);
+    } finally { store.close(); }
+  });
+
   it("bounds viewer playout before expanding a dense 31-day rotation with a 100-track bed", async () => {
     const tracks = Array.from({ length: 100 }, (_, i) => ({ mediaId: `radio-${i}`, durationSeconds: 300 }));
-    const { store, call } = await harness({ media: [
+    const { store, cuelight } = await harness({ media: [
       { id: "clip", kind: "file", title: "Clip", mediaType: "video/mp4" },
       ...tracks.map(({ mediaId }) => ({ id: mediaId, kind: "file" as const, title: mediaId, mediaType: "audio/mpeg" })),
     ] });
@@ -193,8 +226,10 @@ describe("Cable server", () => {
       });
       store.createBlock(channel.id, { title: "Later", startsAt: at(3600_000), endsAt: at(2 * 3600_000), mediaId: "clip" });
       store.createBlock(channel.id, { title: "Long", startsAt: at(day), endsAt: at(31 * day), segments: [{ mediaId: "clip", durationSeconds: 0.1 }] });
-      const { status, body } = await call("GET", `/api/deployments/${deployment.id}/presentation?window=viewer`);
-      expect(status).toBe(200);
+      const { base, headers } = await projectionServer(store, cuelight, deployment.id);
+      const response = await fetch(`${base}/viewer-presentation`, { headers });
+      expect(response.status).toBe(200);
+      const body = JSON.parse(await response.text());
       expect(body.blocks.map((b: { title: string }) => b.title)).toEqual(["Loop", "Later"]);
       expect(body.occurrences.length).toBeGreaterThanOrEqual(1800);
       expect(body.occurrences.length).toBeLessThanOrEqual(1801);

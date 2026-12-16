@@ -17,8 +17,9 @@ const grant = z.strictObject({
   ])).min(1),
   principal: z.union([identity, delegate]), maxRole: role.default("member"),
 });
+const localGrant = z.strictObject({ sha256: digest, deployment: z.uuid() });
 const access = z.strictObject({
-  editor: digest, scheduler: z.strictObject({ sha256: digest, deployment: z.uuid() }).optional(),
+  editor: digest, scheduler: localGrant.optional(),
   grants: z.array(grant).min(1),
 }).refine(a => {
   const keys = [a.editor, a.scheduler?.sha256, ...a.grants.map(g => g.sha256)];
@@ -26,6 +27,7 @@ const access = z.strictObject({
 });
 export type Access = z.output<typeof access> & { importMedia?: ImportMedia };
 export type Grant = Access["grants"][number];
+export type ViewerGrant = z.output<typeof localGrant>;
 export interface Actor { id: string; name: string; organizer: boolean; via: string; correlation: string }
 export class Denied extends Error {}
 
@@ -33,6 +35,17 @@ export function parseAccess(raw: string, importer?: string): Access {
   const importMedia = importer === undefined ? undefined : controlImport(importer);
   try { return { ...access.parse(JSON.parse(raw)), importMedia }; }
   catch { throw new Error("Invalid CABLE_ACCESS configuration"); }
+}
+
+export function parseViewerGrant(env: NodeJS.ProcessEnv, access?: Access): ViewerGrant | undefined {
+  const { CABLE_VIEWER_DEPLOYMENT: deployment, CABLE_VIEWER_SHA256: sha256 } = env;
+  if (deployment === undefined && sha256 === undefined) return;
+  const parsed = localGrant.safeParse({ deployment, sha256 });
+  if (!parsed.success) throw new Error("Invalid Cable viewer grant");
+  if (access && [access.editor, access.scheduler?.sha256, ...access.grants.map(g => g.sha256)].includes(parsed.data.sha256)) {
+    throw new Error("The Cable viewer requires its own credential");
+  }
+  return parsed.data;
 }
 
 export function authenticates(header: string | undefined, sha256: string): boolean {

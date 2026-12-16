@@ -45,6 +45,7 @@ export function guideAssets(dist: string) {
 interface ViewerOptions {
   deployment: string;
   cable: string;
+  cableToken: string;
   control: string;
   token: string;
   dispatcher?: Dispatcher;
@@ -98,7 +99,12 @@ function throttle(bytesPerSecond: number) {
 }
 
 export function createViewer(options: ViewerOptions) {
-  const { deployment, control, token, dispatcher, web, assets } = options;
+  const { deployment, control, token, cableToken, dispatcher, web, assets } = options;
+  const upstream = new URL(options.cable);
+  if (upstream.protocol !== "http:" || upstream.hostname !== "127.0.0.1" || upstream.origin !== options.cable) {
+    throw new Error("Viewer requires a direct loopback Cable origin");
+  }
+  if (!cableToken || cableToken === token) throw new Error("Expected a dedicated Cable viewer credential");
   const secret = randomBytes(32);
   const sign = (ip: string, until: number) => createHmac("sha256", secret).update(`${deployment}:${ip}:${until}`).digest("base64url");
   function authorized(ip: string, cookie = "") {
@@ -117,7 +123,9 @@ export function createViewer(options: ViewerOptions) {
     const me = await fetch(`${control}/api/v1/operator/me`, { dispatcher, signal, headers: auth, redirect: "error" });
     const { scopes } = await boundedJSON(me, 64 * 1024) as { scopes: string[] };
     if (!scopes || scopes.length !== 1 || scopes[0] !== "media_read") throw new Error("Expected media_read only");
-    const response = await fetch(`${options.cable}/api/deployments/${deployment}/presentation?window=viewer`, { redirect: "error", signal });
+    const response = await fetch(`${upstream.origin}/api/deployments/${deployment}/viewer-presentation`, {
+      headers: { authorization: `Bearer ${cableToken}` }, redirect: "error", signal,
+    });
     const source = await boundedJSON(response, viewerByteLimit) as Presentation;
     const { files, guide } = viewerLineup(source, web, Date.now());
     const json = Buffer.from(JSON.stringify(guide));
