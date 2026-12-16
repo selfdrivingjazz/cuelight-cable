@@ -1,6 +1,7 @@
 import * as React from "react";
 import { mediaSources, type MediaAccess } from "./cuelightApp";
-import { bedSlot, joinOffset, liveOccurrence, playbackKey, type BedSlot } from "./playout";
+import { bedSlot, type BedSlot } from "../server/shared/bed";
+import { joinOffset, liveOccurrence, playbackKey } from "./playout";
 import type { Occurrence, OccurrenceBed, Presentation } from "./presentation";
 import { PictureBackground } from "./components/PictureBackground";
 import "./playback.css";

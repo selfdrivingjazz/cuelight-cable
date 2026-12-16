@@ -284,7 +284,7 @@ export function createApp({ store, cuelight, catalog, publicUrl, distDir, access
   });
   app.use(routes.presentation.path, compress());
   route("presentation", async (c) => {
-    const presentation = await buildPresentation(store, catalog, c.req.param("id"));
+    const presentation = await buildPresentation(store, catalog, c.req.param("id"), new Date(), c.req.query("window") === "viewer");
     const chunks = presentationJSON(presentation);
     const stream = new ReadableStream<Uint8Array>({
       pull(controller) {

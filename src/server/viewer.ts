@@ -8,7 +8,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { gzipSync } from "node:zlib";
 import { request, type Dispatcher } from "undici";
 import type { Presentation } from "./presentation.ts";
-import { viewerLineup, type ViewerFile } from "./viewer-lineup.ts";
+import { viewerByteLimit, viewerLineup, viewerWindowMs, type ViewerFile } from "./viewer-lineup.ts";
 
 const staticMime: Record<string, string> = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".json": "application/json",
@@ -53,7 +53,7 @@ interface ViewerOptions {
   bytesPerSecond: number;
 }
 
-const lifetime = 180;
+const lifetime = viewerWindowMs / 1000;
 const cookieName = "__Host-CableViewer";
 const mediaPath = /^\/viewer\/media\/([\w-]{1,80})\/content$/;
 const mediaCsp = "sandbox; default-src 'none'; frame-ancestors 'none'";
@@ -64,6 +64,23 @@ const streamsPerIP = 6;
 function finish(res: ServerResponse, status: number, text = "") {
   res.writeHead(status, { "Content-Type": "text/plain; charset=utf-8" });
   res.end(text);
+}
+
+// Count decoded bytes, not Content-Length: private Cable streams gzip and an
+// older server may ignore the projection parameter. Cancel at the first excess.
+async function boundedJSON(response: Response, limit: number): Promise<unknown> {
+  if (!response.ok || !response.body) {
+    await response.body?.cancel();
+    throw new Error("Off air");
+  }
+  const decoder = new TextDecoder();
+  let text = "";
+  for await (const chunk of response.body) {
+    limit -= chunk.byteLength;
+    if (limit < 0) throw new Error("Viewer upstream response too large");
+    text += decoder.decode(chunk, { stream: true });
+  }
+  return JSON.parse(text + decoder.decode());
 }
 
 function throttle(bytesPerSecond: number) {
@@ -98,11 +115,11 @@ export function createViewer(options: ViewerOptions) {
   async function readGuide() {
     const signal = AbortSignal.timeout(12_000);
     const me = await fetch(`${control}/api/v1/operator/me`, { dispatcher, signal, headers: auth, redirect: "error" });
-    const scopes = me.ok && (await me.json() as { scopes: string[] }).scopes;
+    const { scopes } = await boundedJSON(me, 64 * 1024) as { scopes: string[] };
     if (!scopes || scopes.length !== 1 || scopes[0] !== "media_read") throw new Error("Expected media_read only");
-    const response = await fetch(`${options.cable}/api/deployments/${deployment}/presentation`, { redirect: "error", signal });
-    if (!response.ok) throw new Error("Off air");
-    const { files, guide } = viewerLineup(await response.json() as Presentation, web, Date.now());
+    const response = await fetch(`${options.cable}/api/deployments/${deployment}/presentation?window=viewer`, { redirect: "error", signal });
+    const source = await boundedJSON(response, viewerByteLimit) as Presentation;
+    const { files, guide } = viewerLineup(source, web, Date.now());
     const json = Buffer.from(JSON.stringify(guide));
     return { files, json, gzip: gzipSync(json, { level: 1 }) };
   }

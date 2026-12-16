@@ -1,4 +1,5 @@
 import { once } from "node:events";
+import { gzipSync } from "node:zlib";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, expect, it, vi } from "vitest";
@@ -29,7 +30,7 @@ async function station() {
   const time = { startsAt: new Date(now - 60_000), endsAt: new Date(now + 3600_000) };
   const cut = { ...time, channelId: "live", id: "one", title: "On air", credit: "private source", artifactRevision: "digest",
     media: { kind: "video", mediaId: "clip", mime: "video/mp4" },
-    audioBed: { tracks: [{ mediaId: "bed", artifactRevision: "digest", durationSeconds: 20 }] } };
+    audioBed: { startsAt: time.startsAt, tracks: [{ mediaId: "bed", artifactRevision: "digest", durationSeconds: 20 }] } };
   const guide = {
     revision: { stale: false }, bridge: { state: "online" }, blocks: [],
     channels: [{ id: "live", enabled: true }, { id: "off", enabled: true, standbyMessage: "Off air" }, { id: "hidden", enabled: false }],
@@ -40,14 +41,22 @@ async function station() {
       { ...cut, media: { kind: "web", mediaId: "game", url: "https://private.example/game" } }],
   };
   const held = new Set<ServerResponse>();
-  const state = { offline: false, scopes: ["media_read"], hold: false, etag: '"digest"', upstream: [] as string[] };
+  const state = { offline: false, oversized: false, scopes: ["media_read"], hold: false, etag: '"digest"', upstream: [] as string[] };
   const upstream = await listen(createServer((req, res) => {
     state.upstream.push(req.url!);
-    if (req.url === "/api/deployments/mars/presentation" && !req.headers.authorization && !state.offline) return res.end(JSON.stringify(guide));
+    if (req.url === "/api/deployments/mars/presentation?window=viewer" && !req.headers.authorization && !state.offline) {
+      if (state.oversized) {
+        // Valid JSON with a tiny compressed Content-Length. The decoded stream
+        // must be rejected before it can grant an otherwise playable station.
+        res.setHeader("Content-Encoding", "gzip");
+        return res.end(gzipSync(JSON.stringify(guide) + " ".repeat(8 * 1024 * 1024)));
+      }
+      return res.end(JSON.stringify(guide));
+    }
     if (req.headers.authorization !== "Bearer private") return res.writeHead(401).end();
     if (req.url === "/api/v1/operator/me") return res.end(JSON.stringify({ scopes: state.scopes }));
-    if (req.url !== "/api/v1/media/clip/content" && req.url !== "/api/v1/media/bed/content") return res.writeHead(404).end();
-    res.setHeader("Content-Type", req.url.includes("bed") ? "audio/mpeg" : "video/mp4");
+    if (req.url !== "/api/v1/media/clip/content" && !/^\/api\/v1\/media\/bed\d*\/content$/.test(req.url!)) return res.writeHead(404).end();
+    res.setHeader("Content-Type", req.url!.includes("bed") ? "audio/mpeg" : "video/mp4");
     res.setHeader("ETag", state.etag);
     res.setHeader("Set-Cookie", "operator=private");
     if (state.hold) {
@@ -78,6 +87,8 @@ it("serves only exact paths and methods; no private fallthrough", async () => {
     expect((await get(path)).status, path).toBe(404);
   }
   for (const method of ["OPTIONS", "PUT", "POST", "DELETE", "PATCH"]) expect((await get(presentation, {}, method)).status).toBe(405);
+  expect((await get(`/viewer/media/${"a".repeat(80)}/content`)).status).toBe(403);
+  expect((await get(`/viewer/media/${"a".repeat(81)}/content`)).status).toBe(404);
   expect(state.upstream).toEqual([]);
 });
 
@@ -111,6 +122,43 @@ it("projects approved web programs only and grants only recent scheduled files a
   guide.occurrences = [];
   vi.spyOn(Date, "now").mockReturnValue(Date.now() + 16_000);
   expect((await get(video, { cookie })).status).toBe(404);
+});
+
+it.each([
+  { elapsed: 99 * 120 + 90, duration: 1800, audible: [99, 0, 1] },
+  { elapsed: 42 * 120 + 90, duration: 30, audible: [42] },
+  { elapsed: 3 * 120 + 60, duration: 1800, audible: [3, 4] },
+])("grants only overlapping slots of a 100-track bed at $elapsed seconds", async ({ elapsed, duration, audible }) => {
+  const { get, guide, state } = await station();
+  const now = Date.now();
+  vi.spyOn(Date, "now").mockReturnValue(now);
+  const cut = guide.occurrences[0]!;
+  guide.occurrences = [cut];
+  cut.audioBed.startsAt = new Date(now - elapsed * 1000);
+  cut.audioBed.tracks = Array.from({ length: 100 }, (_, i) => ({ mediaId: `bed${i}`, artifactRevision: "digest", durationSeconds: 120 }));
+  cut.endsAt = new Date(now + duration * 1000);
+  const result = await get(presentation);
+  expect(await result.json()).toMatchObject({
+    occurrences: [{ audioBed: {
+      startsAt: new Date(now - elapsed % 120 * 1000).toISOString(),
+      tracks: audible.map(i => ({ mediaId: `bed${i}` })),
+    } }],
+  });
+  const cookie = result.headers.get("set-cookie")!.split(";")[0]!;
+  for (let i = 0; i < 100; i++) {
+    const response = await get(`/viewer/media/bed${i}/content`, { cookie }, "HEAD");
+    expect(response.status, `track ${i}`).toBe(audible.includes(i) ? 200 : 404);
+  }
+  expect(state.upstream.filter(path => path.includes("/media/"))).toHaveLength(audible.length);
+});
+
+it("rejects a compressed response over the decoded byte cap without a grant", async () => {
+  const { state, get } = await station();
+  state.oversized = true;
+  const response = await get(presentation);
+  expect(response.status).toBe(503);
+  expect(response.headers.has("set-cookie")).toBe(false);
+  expect(await response.text()).toBe("Off air");
 });
 
 it("relays a single range and HEAD without upstream credentials, pins the digest", async () => {

@@ -6,6 +6,8 @@ import type { CuelightCatalog, CuelightMedia, CuelightPlaylist } from "./cueligh
 import { type AudioBed, type Block, type BumperPool, type Channel, type GuideDensity, type SeekPolicy, type Theme, type UiScale } from "./domain.ts";
 import type { Store } from "./store.ts";
 import { effectiveBlocks } from "./rotation.ts";
+import { bedWindow } from "./shared/bed.ts";
+import { viewerByteLimit, viewerGridMs, viewerWindowMs } from "./viewer-lineup.ts";
 
 export const guideBridgeProtocol = "2";
 const minuteMs = 60_000;
@@ -161,23 +163,34 @@ async function resolveFill(resolve: Resolve, pool: BumperPool | undefined, seed:
 }
 
 /** Compile stable slots in a moving window without replaying old rotations. */
-export async function buildPresentation(store: Store, catalog: CuelightCatalog, deploymentId: string, now = new Date()): Promise<Presentation> {
+export async function buildPresentation(store: Store, catalog: CuelightCatalog, deploymentId: string, now = new Date(), viewer = false): Promise<Presentation> {
   const deployment = store.deployment(deploymentId);
   const { theme, timezone, guideDensity, skin, uiScale, gallery, seekPolicy, fit, banner, bannerSeconds, autoScroll, rowsPerMinute, topHoldSeconds, bottomHoldSeconds } = deployment;
+  const horizon = Math.min(deployment.guideHorizonSeconds * 1000, viewer ? viewerGridMs : Infinity);
   const { channels, blocks, occurrences } = await compileListings(store, catalog, deployment, store.listChannels(deploymentId),
-    now.getTime(), now.getTime() + deployment.guideHorizonSeconds * 1000);
+    now.getTime(), now.getTime() + horizon, Infinity, viewer);
   const content = { theme, timezone, guideDensity, skin, uiScale, gallery, seekPolicy, fit, banner, bannerSeconds, autoScroll, rowsPerMinute, topHoldSeconds, bottomHoldSeconds, channels, blocks, occurrences };
   const hash = createHash("sha256");
-  for (const chunk of presentationJSON({ deploymentId, version: deployment.version, ...content })) hash.update(chunk);
+  let remaining = viewerByteLimit;
+  for (const chunk of presentationJSON({ deploymentId, version: deployment.version, ...content })) {
+    if (viewer) {
+      remaining -= Buffer.byteLength(chunk);
+      if (remaining < 0) throw new Error("Viewer presentation too large");
+    }
+    hash.update(chunk);
+  }
   const digest = hash.digest("hex");
   return { ...content, revision: { id: digest, digest: `sha256:${digest}`, generatedAt: now.toISOString(), timezone, stale: false, guideDensity }, bridge: { protocolVersion: guideBridgeProtocol, state: "online" } };
 }
 
 export async function compileListings(store: Store, catalog: CuelightCatalog, deployment: ReturnType<Store["deployment"]>,
-  selected: Channel[], at: number, windowEnd: number, perChannel = Infinity) {
+  selected: Channel[], at: number, gridEnd: number, perChannel = Infinity, viewer = false) {
   const { timezone, seekPolicy } = deployment;
   const lookback = at - guideLookbackMs;
-  const windowStart = perChannel === Infinity ? lookback : at;
+  const windowStart = !viewer && perChannel === Infinity ? lookback : at;
+  const windowEnd = viewer ? Math.min(gridEnd, at + viewerWindowMs) : gridEnd;
+  // Fail rather than return incomplete playout for an exceptionally dense station.
+  const viewerLimit = 8192;
   const clock = new Intl.DateTimeFormat("en", { timeZone: timezone, hourCycle: "h23", hour: "numeric", minute: "numeric" });
   const mediaCache = new Map<string, Promise<CuelightMedia | undefined>>();
   const resolve: Resolve = (id) => {
@@ -201,26 +214,34 @@ export async function compileListings(store: Store, catalog: CuelightCatalog, de
   const blocks: PresentationBlock[] = [];
   const occurrences: PresentationProgram[] = [];
   for (const channel of selected) {
-    const limit = occurrences.length + perChannel;
+    if (viewer && (!channel.enabled || channel.standby)) continue;
+    const limit = viewer ? viewerLimit + 1 : occurrences.length + perChannel;
     channels.push({ id: channel.id, number: channel.number, name: channel.name, callsign: channel.callsign, accent: channel.accent, enabled: channel.enabled, fit: channel.fit, ...(channel.standby ? { standbyMessage: "Off air" } : {}) });
-    const authored = effectiveBlocks(store, channel, lookback, windowEnd);
+    const authored = effectiveBlocks(store, channel, lookback, gridEnd);
     for (const [index, block] of authored.entries()) {
       const blockStart = Date.parse(block.startsAt);
-      if (blockStart >= windowEnd) break;
+      if (blockStart >= gridEnd) break;
       const authoredEnd = Date.parse(block.endsAt);
       const next = authored[index + 1];
       // Padding can claim otherwise empty air, never an adjacent booked slot.
       const blockEnd = Math.min(block.padding ? padToNext(authoredEnd, block.padding.intervalMinutes, clock) : authoredEnd, next ? Date.parse(next.startsAt) : Infinity);
       if (blockEnd <= windowStart || blockEnd <= blockStart) continue;
+      if (viewer && blocks.length >= viewerLimit) throw new Error("Viewer grid too dense");
+      blocks.push({ id: block.id, channelId: channel.id, startsAt: block.startsAt, endsAt: new Date(blockEnd).toISOString(), title: block.title, source: block.segments.length !== 1 ? "segments" : block.segments[0]!.mediaId ? "media" : "playlist" });
+      if (blockStart >= windowEnd) continue;
       const pool = block.padding?.poolId ? deployment.bumperPools.find((pool) => pool.id === block.padding?.poolId) : deployment.bumperPools[0];
       const [runs, bed, fill] = await Promise.all([
         resolveRuns(resolve, getPlaylist, block, authoredEnd - blockStart),
         resolveBed(resolve, block.audioBed === undefined ? channel.audioBed : block.audioBed, block.startsAt),
         block.padding && resolveFill(resolve, pool, block.id),
       ]);
-      compile({ block, blockStart, blockEnd, windowStart, windowEnd, runs, bed, fill, seekPolicy: block.seekPolicy ?? seekPolicy, out: occurrences, limit });
+      // Trim once per block, before the wire encoder repeats the bed on every cut.
+      const audio = viewer && bed
+        ? { ...bed, ...bedWindow(bed, Math.max(blockStart, at), Math.min(blockEnd, windowEnd)) }
+        : bed;
+      compile({ block, blockStart, blockEnd, windowStart, windowEnd, runs, bed: audio, fill, seekPolicy: block.seekPolicy ?? seekPolicy, out: occurrences, limit });
+      if (viewer && occurrences.length > viewerLimit) throw new Error("Viewer playout too dense");
       if (occurrences.length >= limit) break;
-      blocks.push({ id: block.id, channelId: channel.id, startsAt: block.startsAt, endsAt: new Date(blockEnd).toISOString(), title: block.title, source: block.segments.length !== 1 ? "segments" : block.segments[0]!.mediaId ? "media" : "playlist" });
     }
   }
   return { channels, blocks, occurrences };

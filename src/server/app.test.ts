@@ -175,6 +175,34 @@ describe("Cable server", () => {
     } finally { store.close(); }
   });
 
+  it("bounds viewer playout before expanding a dense 31-day rotation with a 100-track bed", async () => {
+    const tracks = Array.from({ length: 100 }, (_, i) => ({ mediaId: `radio-${i}`, durationSeconds: 300 }));
+    const { store, call } = await harness({ media: [
+      { id: "clip", kind: "file", title: "Clip", mediaType: "video/mp4" },
+      ...tracks.map(({ mediaId }) => ({ id: mediaId, kind: "file" as const, title: mediaId, mediaType: "audio/mpeg" })),
+    ] });
+    try {
+      const day = 86400_000;
+      const now = Date.now();
+      const at = (ms: number) => new Date(now + ms).toISOString();
+      const deployment = store.createDeployment(parseDeploymentInput({ name: "Dense", timezone: "UTC", guideHorizonSeconds: 31 * 86400 }));
+      const channel = store.createChannel(deployment.id, { number: 1, name: "Fast", callsign: "", description: "", accent: "", enabled: true, standby: false });
+      store.createBlock(channel.id, {
+        title: "Loop", startsAt: at(-7200_000), endsAt: at(3600_000),
+        segments: [{ mediaId: "clip", durationSeconds: 0.1 }], audioBed: { level: 1, policy: "replace", tracks },
+      });
+      store.createBlock(channel.id, { title: "Later", startsAt: at(3600_000), endsAt: at(2 * 3600_000), mediaId: "clip" });
+      store.createBlock(channel.id, { title: "Long", startsAt: at(day), endsAt: at(31 * day), segments: [{ mediaId: "clip", durationSeconds: 0.1 }] });
+      const { status, body } = await call("GET", `/api/deployments/${deployment.id}/presentation?window=viewer`);
+      expect(status).toBe(200);
+      expect(body.blocks.map((b: { title: string }) => b.title)).toEqual(["Loop", "Later"]);
+      expect(body.occurrences.length).toBeGreaterThanOrEqual(1800);
+      expect(body.occurrences.length).toBeLessThanOrEqual(1801);
+      expect(body.occurrences[0].audioBed).toMatchObject({ startsAt: at(0), tracks: [{ mediaId: "radio-24" }] });
+      expect(Buffer.byteLength(JSON.stringify(body))).toBeLessThan(2 * 1024 * 1024);
+    } finally { store.close(); }
+  });
+
   it("authors a deployment and serves its live presentation from Cuelight media", async () => {
     const { call } = await harness();
     const deployment = await call("POST", "/api/deployments", { name: "Lineup", timezone: "UTC" });

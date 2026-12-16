@@ -1,4 +1,4 @@
-import type { Occurrence, OccurrenceBed, Presentation } from "./presentation";
+import type { Occurrence, Presentation } from "./presentation";
 
 export function liveOccurrence(presentation: Presentation, channelId: string, now: number): Occurrence | undefined {
   if (!presentation.channels.some((channel) => channel.id === channelId && channel.enabled)) return undefined;
@@ -21,29 +21,4 @@ export function joinOffset(item: Occurrence, now: number, duration: number): num
   if (item.loop) return elapsed % duration;
   // Do not seek to the exact ended frame on a non-looping programme.
   return Math.min(elapsed, Math.max(0, duration - 0.05));
-}
-
-export interface BedSlot {
-  key: string;
-  track: OccurrenceBed["tracks"][number];
-  startsAt: number;
-  endsAt: number;
-}
-
-/** Beds follow the block even when video playback restarts at tune-in. */
-export function bedSlot(bed: OccurrenceBed, now: number): BedSlot {
-  const start = Date.parse(bed.startsAt);
-  const elapsed = Math.max(0, now - start);
-  const cycle = bed.tracks.reduce((sum, track) => sum + Math.round(track.durationSeconds * 1000), 0);
-  let offset = elapsed % cycle;
-  let cursor = start + elapsed - offset;
-  for (const track of bed.tracks) {
-    const length = Math.round(track.durationSeconds * 1000);
-    if (offset < length) {
-      return { key: JSON.stringify([cursor, track.mediaId, track.artifactRevision]), track, startsAt: cursor, endsAt: cursor + length };
-    }
-    offset -= length;
-    cursor += length;
-  }
-  throw new Error("Audio bed must have a duration");
 }

@@ -24,7 +24,7 @@ PATCH	/api/deployments/{id}	deployment_update	deployment_update	appearance	membe
 DELETE	/api/deployments/{id}	deployment_delete	deployment_delete	deployments	organizer	delete	false	true	true	5f32c6a1ee376acae1e58eda6cf17276a63e0564df78efcc34f16000795c435a
 GET	/api/deployments/{id}/screens/{nodeId}	screen_get	screen_get	screens	member	read	true	false	true	af6cbc81fe50deb640ddaa7e34e7df710d0fb8df6e13b2e2778b92fbccee76de
 PUT	/api/deployments/{id}/screens/{nodeId}	screen_update	screen_update	screens	member	update	false	false	true	0f21c84bb8015feb1b5b512b63499ff684ab12911c958e35b31a6fba2d17027e
-GET	/api/deployments/{id}/presentation	presentation	presentation	read	member	read	true	false	true	2a9ba22e61458d3392b90690b1ec01b601d5a3fa584f1ac8301b2497f4deb204
+GET	/api/deployments/{id}/presentation	presentation	presentation	read	member	read	true	false	true	1d3de58cc997ddc3f9926a10a508f30c51d7a2ea83cebc6fb296328cdc9b9fbb
 POST	/api/deployments/{id}/cuelight-media	guide_publish	guide_publish	publish	organizer	publish	false	false	false	21a9162028e47d094c9545a6ed65079b273b93e783b36b07133cb29fe34ac811
 GET	/api/deployments/{id}/channels	channels	channels	read	member	read	true	false	true	ee537478f3e2992dcf6d2070de314653df9f651e6eee5252a0d54cc333deedd7
 GET	/api/deployments/{id}/channels	channels	channel_audit	audit	organizer	read	true	false	true	ee537478f3e2992dcf6d2070de314653df9f651e6eee5252a0d54cc333deedd7

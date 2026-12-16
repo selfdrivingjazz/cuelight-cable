@@ -63,7 +63,7 @@ export const routes = {
   deployment_delete: { ...remove, method: "DELETE", path: "/api/deployments/:id" },
   screen_get: { ...editor, ...read, method: "GET", path: screenPath, result: screenView },
   screen_update: { ...update, method: "PUT", path: screenPath, body: overridesSchema, result: screenView },
-  presentation: { method: "GET", path: "/api/deployments/:id/presentation", result: schema.presentationView },
+  presentation: { method: "GET", path: "/api/deployments/:id/presentation", query: z.object({ window: z.literal("viewer").optional() }), result: schema.presentationView },
   guide_publish: { ...editor, method: "POST", path: "/api/deployments/:id/cuelight-media", result: z.object({ deployment: deploymentView, media: mediaView }) },
   channels: { method: "GET", path: "/api/deployments/:id/channels", result: items(channelView) },
   channel_create: { ...create, method: "POST", path: "/api/deployments/:id/channels", body: channelBody, result: channelView },

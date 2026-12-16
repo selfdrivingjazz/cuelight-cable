@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
-import { bedSlot, joinOffset, playbackKey } from "./playout";
+import { bedSlot } from "../server/shared/bed";
+import { joinOffset, playbackKey } from "./playout";
 import { presentationFixture, type Occurrence } from "./presentation";
 
 const item: Occurrence = { ...presentationFixture.occurrences[0]!, seekPolicy: "live" };

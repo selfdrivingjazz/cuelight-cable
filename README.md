@@ -109,7 +109,11 @@ Use a dedicated hostname: cookies are not scoped to ports.
 
 Guide refresh grants a three-minute, IP-bound HttpOnly cookie. The viewer checks
 each requested file against the selected deployment's current three-minute
-playout window (cached for 15 seconds) and pins its content digest. The limits
+playout window (cached for 15 seconds) and pins its content digest. Only tracks
+audible during a scheduled cut are granted. Upgrade private Cable alongside
+the viewer: `?window=viewer` on its presentation route limits playout to three
+minutes and grid listings to three hours. The viewer goes off air rather than
+parse a presentation over 8 MiB after decompression. The limits
 are 180 requests/minute and six simultaneous media transfers per IP, 48 transfers
 in total and `VIEWER_MBIT` Mbit/s aggregate media throughput (default 100).
 Only publish content cleared for all viewers on that network.

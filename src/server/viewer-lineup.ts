@@ -1,4 +1,9 @@
 import type { Presentation, PresentationProgram } from "./presentation.ts";
+import { bedWindow } from "./shared/bed.ts";
+
+export const viewerWindowMs = 180_000;
+export const viewerGridMs = 3 * 3600_000;
+export const viewerByteLimit = 8 * 1024 * 1024;
 
 export interface ViewerFile { digest: string; mime: string }
 
@@ -10,12 +15,14 @@ export function viewerLineup(source: Presentation, web: ReadonlySet<string>, now
   const channels = source.channels.filter(c => c.enabled && !c.standbyMessage)
     .map(({ id, number, name, callsign, accent, enabled, fit }) => ({ id, number, name, callsign, accent, enabled, fit }));
   const enabled = new Set(channels.map(c => c.id));
-  const blocks = source.blocks.filter(b => enabled.has(b.channelId) && Date.parse(b.endsAt) > now && Date.parse(b.startsAt) < now + 3 * 3600_000)
+  const blocks = source.blocks.filter(b => enabled.has(b.channelId) && Date.parse(b.endsAt) > now && Date.parse(b.startsAt) < now + viewerGridMs)
     .map(({ id, channelId, title, source, startsAt, endsAt }) => ({ id, channelId, title, source, startsAt, endsAt }));
   const files = new Map<string, ViewerFile>();
   const occurrences = [];
   for (const cut of source.occurrences) {
-    if (!enabled.has(cut.channelId) || Date.parse(cut.endsAt) <= now || Date.parse(cut.startsAt) >= now + 180_000) continue;
+    const from = Math.max(now, Date.parse(cut.startsAt));
+    const until = Math.min(now + viewerWindowMs, Date.parse(cut.endsAt));
+    if (!enabled.has(cut.channelId) || !(from < until)) continue;
     const { id, blockId, channelId, startsAt, endsAt, seekPolicy, loop, muted, volume, placard } = cut;
     const timing = { id, blockId, channelId, startsAt, endsAt, seekPolicy, loop, muted, volume, placard, hasThumbnail: false };
     const media = publicMedia(cut, web, files);
@@ -24,12 +31,15 @@ export function viewerLineup(source: Presentation, web: ReadonlySet<string>, now
       continue;
     }
     const bed = cut.audioBed;
-    const tracks = bed?.tracks.map(({ mediaId, durationSeconds, artifactRevision }) => {
+    // Only authorize tracks audible during this cut, not the entire bed or
+    // even its other slots within the window (a blocked web cut may follow).
+    const audible = bed && bedWindow(bed, from, until);
+    const tracks = audible?.tracks.map(({ mediaId, durationSeconds, artifactRevision }) => {
       if (!artifactRevision) throw new Error("Missing bed revision");
       files.set(mediaId, { digest: artifactRevision, mime: "audio" });
       return { mediaId, durationSeconds, artifactRevision };
     });
-    const audioBed = bed && { startsAt: bed.startsAt, level: bed.level, policy: bed.policy, tracks };
+    const audioBed = bed && audible && { startsAt: audible.startsAt, level: bed.level, policy: bed.policy, tracks };
     occurrences.push({ ...timing, kind: cut.kind, title: cut.title, artist: cut.artist, media, artifactRevision: cut.artifactRevision, audioBed });
   }
   const guide = { revision, bridge, skin, theme, fit, banner, bannerSeconds, uiScale, gallery, autoScroll: false, channels, blocks, occurrences };
