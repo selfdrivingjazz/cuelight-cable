@@ -1,43 +1,32 @@
 import { randomUUID } from "node:crypto";
-import { lookup } from "node:dns/promises";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { CallToolRequestSchema, ListToolsRequestSchema, type Tool } from "@modelcontextprotocol/sdk/types.js";
-import ipaddr from "ipaddr.js";
 import { z } from "zod";
 import { actorFor, authenticates, Denied, type Access, type Actor, type Grant } from "./access.ts";
-import type { CuelightCatalog } from "./cuelight.ts";
-import { ConflictError, NotFoundError, parseChannelInput, ValidationError, type Channel } from "./domain.ts";
-import { compileListings, playableMedia, type PresentationProgram } from "./presentation.ts";
+import { operations, tools, type Operation, type Args } from "./contract.ts";
+import { ConflictError, NotFoundError, OverlapError, parseChannelInput, ValidationError, type Channel } from "./domain.ts";
+import { compileListings, type PresentationProgram } from "./presentation.ts";
 import { cycleStart, halfHour, rotationFor, rotationStart, type LineupItem } from "./rotation.ts";
-import type { Store } from "./store.ts";
+import { apiVersion } from "./openapi.ts";
+import { audit, destructive, executeAction, page, playable, scopedChannel, type Context, type Call, type ChannelCall } from "./mcp-actions.ts";
 
-const number = z.int().min(1).max(9999);
-const name = z.string().trim().min(1).max(100);
-const fields = { name, number: number.optional(), callsign: z.string().trim().max(16).optional(), description: z.string().trim().max(500).optional() };
-const target = { channelId: z.uuid(), version: z.int().positive().describe("Current channel version from channels") };
-const operations = {
-  channels: ["read", "List numbers, now and next. Pass channelId to see the ordered lineup and item IDs.", z.strictObject({ channelId: z.uuid().optional() })],
-  channel_create: ["channels", "Create an empty channel. Omit number to take the first free slot (default 2–99).", z.strictObject({ ...fields, first: number.optional(), last: number.optional() })],
-  channel_update: ["channels", "Rename, renumber or change a channel’s callsign or description.", z.strictObject({ ...target, ...fields, name: name.optional() })],
-  lineup_add: ["lineup", "Add a media ID or import a public HTTPS video or page with webUrl for the repeating half-hour schedule.", z.strictObject({ ...target, mediaId: z.uuid().optional(), webUrl: z.url({ protocol: /^https$/ }).max(2048).optional(), title: name.optional() })],
-  lineup_reorder: ["lineup", "Restart the lineup immediately from this half-hour boundary. Include each item ID exactly once. Bookings still take priority.", z.strictObject({ ...target, order: z.array(z.uuid()).min(1).max(100) })],
-  channel_retire: ["delete", "Hide a channel from the guide. Pass restore=true to bring it back.", z.strictObject({ ...target, restore: z.boolean().optional() })],
-  channel_delete: ["delete", "Permanently delete one retired channel and its schedule.", z.strictObject(target)],
-  channel_audit: ["audit", "Review recent channel changes as an organizer.", z.strictObject({ channelId: z.uuid().optional() })],
-} as const;
+function permitted(grant: Grant, name: Operation) {
+  const { principal, scopes, maxRole } = grant;
+  const { scope, role } = operations[name];
+  if (!scopes.includes(scope) || (scope === "deployments" && !("sub" in principal))) return false;
+  return role === "member" || (maxRole === "organizer" && (!("sub" in principal) || principal.role === "organizer"));
+}
 
-type Operation = keyof typeof operations;
-type Context = { store: Store; catalog: CuelightCatalog; importMedia?: Access["importMedia"]; signal: AbortSignal };
+function channelCall(call: Call): call is ChannelCall {
+  return call.op === "channels" || call.op.startsWith("channel_") || call.op.startsWith("lineup_");
+}
+
 function toolsFor(grant: Grant, deploymentName: string): Tool[] {
-  return (Object.keys(operations) as Operation[]).flatMap(op => {
-    const [scope, description, schema] = operations[op];
-    if (!grant.scopes.includes(scope) || (scope === "audit" && grant.maxRole !== "organizer")) return [];
-    const read = scope === "read" || scope === "audit";
-    return [{ name: op, description: `${deploymentName} channel (a TV-guide channel shown on Cuelight screens), not a Discord channel or a screen. ${description}`,
-      inputSchema: z.toJSONSchema(schema, { io: "input" }) as Tool["inputSchema"],
-      ...(scope === "audit" && { _meta: { "mcp/role": "organizer" } }),
-      annotations: { readOnlyHint: read, destructiveHint: scope === "delete", idempotentHint: read || op !== "lineup_add" && op !== "channel_create" } }];
+  return tools.filter(tool => permitted(grant, tool.name as Operation)).map(tool => {
+    const { route } = operations[tool.name as Operation];
+    const prefix = route.startsWith("channel") || route.startsWith("lineup") ? `${deploymentName} channel (a TV-guide channel shown on Cuelight screens), not a Discord channel or a screen.` : deploymentName;
+    return { ...tool, description: `${prefix} ${tool.description}` };
   });
 }
 
@@ -62,14 +51,7 @@ async function summaries({ store, catalog }: Context, deployment: string, select
   });
 }
 
-async function publicPage(value: string) {
-  const url = new URL(value);
-  if (url.protocol !== "https:" || url.username || url.password || url.port || !url.hostname.includes(".")) throw new Denied();
-  const addresses = await lookup(url.hostname, { all: true });
-  if (!addresses.length || addresses.some(({ address }) => ipaddr.process(address).range() !== "unicast")) throw new Denied();
-}
-
-async function itemFor({ catalog, importMedia, signal }: Context, input: z.output<typeof operations.lineup_add[2]>, actor: Actor): Promise<LineupItem> {
+async function itemFor({ catalog, importMedia, signal }: Context, input: Args<"lineup_add">, actor: Actor): Promise<LineupItem> {
   if (!!input.mediaId === !!input.webUrl) throw new ValidationError("mediaId", "provide one mediaId or webUrl");
   let id = input.mediaId;
   if (input.webUrl) {
@@ -77,71 +59,58 @@ async function itemFor({ catalog, importMedia, signal }: Context, input: z.outpu
     try { id = await importMedia(actor, input.webUrl, signal); }
     catch { throw new ValidationError("webUrl", "Cuelight could not import this URL."); }
   }
-  const media = await catalog.media(id!);
-  if (!media || !playableMedia(media) || media.appAccess) throw new ValidationError("mediaId", "choose a playable file or ordinary web page");
-  if (media.kind === "web") await publicPage(media.url!);
+  const media = await playable(catalog, id!);
   const duration = media.durationSeconds ?? 1800;
   if (duration < 5 || duration > 86400) throw new ValidationError("mediaId", "duration must be between 5 seconds and 24 hours");
   return { id: randomUUID(), title: input.title ?? media.title.slice(0, 100), mediaId: media.id, slots: Math.ceil(duration / 1800), author: actor.id };
 }
 
-function audit(store: Store, actor: Actor | undefined, deployment: string, operation: string, outcome: string, before?: Channel, after?: Channel, attempted?: Record<string, unknown>) {
-  if (before && outcome === "ok") {
-    store.db.prepare("INSERT INTO channel_revisions VALUES (?, ?, ?)").run(before.id, before.version,
-      JSON.stringify({ ...before, rotation: rotationFor(store, before) }));
-  }
-  const resource = attempted && target.channelId.safeParse(attempted.channelId).data;
-  const version = attempted && target.version.safeParse(attempted.version).data;
-  store.db.prepare(`INSERT INTO cable_audit(at,actor,origin,operation,deployment,resource,previous_version,version,outcome,correlation,attempted_version)
-    VALUES (unixepoch(),?,?,?,?,?,?,?,?,?,?)`).run(actor?.id ?? null, actor?.via ?? "unverified", operation, deployment,
-    after?.id ?? before?.id ?? resource ?? null, before?.version ?? null, after?.version ?? null,
-    outcome, actor?.correlation ?? randomUUID(), version ?? null);
-}
-
-const targetSchema = z.object(target);
-function checkTarget(store: Store, deployment: string, input: z.output<typeof targetSchema>) {
-  const channel = store.channel(input.channelId);
-  if (channel.deploymentId !== deployment) throw new NotFoundError("channel");
-  if (channel.version !== input.version) throw new ConflictError("Channel changed. Read channels again.");
-  return channel;
-}
-
-async function execute(ctx: Context, grant: Grant, actor: Actor, op: Operation, args: unknown) {
+export async function executeChannel(ctx: Context, deployment: string, actor: Actor, call: ChannelCall) {
   const { store } = ctx;
-  const { deployment } = grant;
   const { db } = store;
+  const { op, input } = call;
   if (op === "channel_audit") {
-    if (!actor.organizer) throw new Denied();
-    const { channelId } = operations[op][2].parse(args);
-    return { events: db.prepare(`SELECT at,actor,origin,operation,resource,previous_version,version,attempted_version,outcome,correlation FROM cable_audit
-      WHERE deployment = ? AND (? IS NULL OR resource = ?) ORDER BY id DESC LIMIT 100`).all(deployment, channelId ?? null, channelId ?? null) };
+    const id = input.channelId ?? null;
+    return { events: db.prepare(`SELECT at,actor,origin,operation,resource,parent,previous_version,version,attempted_version,outcome,correlation FROM cable_audit
+      WHERE deployment = ? AND (? IS NULL OR resource = ? OR parent = ?) ORDER BY id DESC LIMIT 100`).all(deployment, id, id, id) };
   }
   if (op === "channels") {
-    const { channelId } = operations[op][2].parse(args);
-    const channels = store.listChannels(deployment).filter(c => !channelId || c.id === channelId);
-    return { channels: await summaries(ctx, deployment, channels, !!channelId) };
+    const rows = store.listChannels(deployment).filter(c => !input.channelId || c.id === input.channelId);
+    const { items, nextOffset } = page(rows, input);
+    return { channels: await summaries(ctx, deployment, items, !!input.channelId), nextOffset };
   }
-  const input = op === "channel_create" ? undefined : targetSchema.parse(args);
+  if (op === "channel_get") return scopedChannel(store, deployment, input.channelId);
+  if (op === "lineup_get") return (await summaries(ctx, deployment, [scopedChannel(store, deployment, input.channelId)], true))[0]!;
+  function checkTarget(target: { channelId: string; version: number }) {
+    const channel = scopedChannel(store, deployment, target.channelId);
+    if (channel.version !== target.version) throw new ConflictError("Channel changed. Read channels again.");
+    return channel;
+  }
   let added: LineupItem | undefined;
   if (op === "lineup_add") {
-    const channel = checkTarget(store, deployment, input!);
+    const channel = checkTarget(input);
     if ((rotationFor(store, channel)?.items.length ?? 0) >= 100) throw new ConflictError("The lineup is full");
-    added = await itemFor(ctx, operations[op][2].parse(args), actor);
-    ctx.signal.throwIfAborted();
+    added = await itemFor(ctx, input, actor);
   }
+  if (op === "channel_create" || op === "channel_update") {
+    const previous = op === "channel_update" ? checkTarget(input) : undefined;
+    if (input.audioBed) {
+      const number = op === "channel_create" ? input.number ?? input.first ?? 2 : previous!.number;
+      await ctx.validateBed(parseChannelInput({ ...previous, ...input, number }).audioBed);
+    }
+  }
+  ctx.signal.throwIfAborted();
   const result = store.transaction(() => {
-    const before = input && checkTarget(store, deployment, input);
-    const channels = store.listChannels(deployment);
-    function uniqueName(value: string) {
+    function uniqueName(value: string, except?: string) {
       const key = (name: string) => name.normalize("NFKC").trim().toLowerCase().replace(/\s+/g, " ");
-      const existing = channels.find(c => c.id !== before?.id && key(c.name) === key(value));
+      const existing = store.listChannels(deployment).find(c => c.id !== except && key(c.name) === key(value));
       if (existing) throw new ConflictError(`Channel already exists at number ${existing.number}`);
     }
-    if (!before) {
-      const { first = 2, last = 99, ...fields } = operations.channel_create[2].parse(args);
+    if (op === "channel_create") {
+      const { first = 2, last = 99, ...fields } = input;
       uniqueName(fields.name);
       if (!fields.number) {
-        const used = new Set(channels.map(c => c.number));
+        const used = new Set(store.listChannels(deployment).map(c => c.number));
         let slot = first;
         while (slot <= last && used.has(slot)) slot++;
         if (slot > last) throw new ConflictError("No free channel in that range");
@@ -149,53 +118,64 @@ async function execute(ctx: Context, grant: Grant, actor: Actor, op: Operation, 
       }
       const created = store.createChannel(deployment, parseChannelInput(fields));
       db.prepare("UPDATE channels SET created_by = ?, created_via = ? WHERE id = ?").run(JSON.stringify({ id: actor.id, name: actor.name }), actor.via, created.id);
-      audit(store, actor, deployment, op, "ok", undefined, created);
+      audit(store, actor, deployment, op, "ok", { after: created });
       return created;
     }
+    const before = checkTarget(input);
     const { id, version } = before;
     const rotation = rotationFor(store, before);
     let updated = before;
-    if (op === "channel_delete" || op === "channel_retire") {
-      const row = db.prepare("SELECT json_extract(created_by, '$.id') owner FROM channels WHERE id = ?").get(id)!;
-      if (!actor.organizer && row.owner !== actor.id) throw new Denied();
-      if (!actor.organizer && db.prepare(`SELECT 1 FROM cable_audit WHERE actor = ? AND at > unixepoch()-60
-          AND operation IN ('channel_delete','channel_retire') AND outcome = 'ok' LIMIT 1 OFFSET 4`).get(actor.id)) throw new Denied();
+    function snapshot(deleting = false) {
+      // Preserve every cascading row, including ownership, scheduler markers
+      // and exact segment positions. Never put this material in cable_audit.
+      const children = deleting ? {
+        channel: db.prepare("SELECT * FROM channels WHERE id=?").get(id),
+        blocks: db.prepare("SELECT * FROM blocks WHERE channel_id=?").all(id),
+        segments: db.prepare(`SELECT s.* FROM block_segments s JOIN blocks b ON s.block_id=b.id
+          WHERE b.channel_id=? ORDER BY s.block_id, s.position`).all(id),
+        programs: db.prepare("SELECT * FROM program_entries WHERE channel_id=?").all(id),
+      } : undefined;
+      db.prepare("INSERT INTO channel_revisions VALUES (?, ?, ?)").run(id, version, JSON.stringify({ ...before, rotation, children }));
+    }
+    if (op === "channel_delete" || op === "channel_retire" || op === "channel_standby") {
+      destructive(store, actor, db.prepare("SELECT json_extract(created_by, '$.id') owner FROM channels WHERE id = ?").get(id)?.owner);
       if (op === "channel_delete") {
-        operations[op][2].parse(args);
         if (before.enabled) throw new ConflictError("Retire the channel before deleting it");
         if (!actor.organizer && (rotation?.items.some(item => item.author !== actor.id) || db.prepare(`SELECT 1 FROM blocks WHERE channel_id = ?
           UNION ALL SELECT 1 FROM program_entries WHERE channel_id = ? LIMIT 1`).get(id, id))) throw new Denied();
-        audit(store, actor, deployment, op, "ok", before);
+        snapshot(true);
+        audit(store, actor, deployment, op, "ok", { before });
         store.deleteChannel(id, version);
         return { deleted: id };
       }
-      const { restore = false } = operations[op][2].parse(args);
-      updated = { ...before, enabled: restore };
+      updated = op === "channel_standby" ? { ...before, standby: input.standby } : { ...before, enabled: input.restore ?? false };
     } else if (op === "channel_update") {
-      const { channelId, version: _, ...changes } = operations[op][2].parse(args);
+      const { channelId, version: _, ...changes } = input;
       if (!Object.keys(changes).length) throw new ValidationError("channel", "provide a change");
-      if (changes.name) uniqueName(changes.name);
-      updated = { ...before, ...changes };
+      if (changes.name) uniqueName(changes.name, id);
+      updated = { ...before, ...parseChannelInput({ ...before, ...changes }) };
     } else {
       const items = rotation?.items ?? [];
       let ordered: LineupItem[];
-      if (added) ordered = [...items, added];
-      else {
-        const { order } = operations.lineup_reorder[2].parse(args);
+      if (op === "lineup_add") ordered = [...items, added!];
+      else if (op === "lineup_remove") {
+        const item = items.find(item => item.id === input.itemId);
+        if (!item) throw new NotFoundError("lineup item");
+        destructive(store, actor, item.author);
+        ordered = items.filter(row => row !== item);
+      } else {
+        const { order } = input;
         const byId = new Map(items.map(item => [item.id, item]));
         if (new Set(order).size !== items.length || order.length !== items.length || order.some(id => !byId.has(id))) throw new ValidationError("order", "include each item exactly once");
         ordered = order.map(id => byId.get(id)!);
       }
       const now = Date.now();
       const anchor = added && rotation ? cycleStart(rotation, now) : Math.floor(now / halfHour) * halfHour;
-      updated = { ...before, standby: false };
-      const after = store.updateChannel(id, version, updated);
-      audit(store, actor, deployment, op, "ok", before, after);
-      db.prepare("UPDATE channels SET rotation = ? WHERE id = ?").run(JSON.stringify({ anchor, items: ordered }), id);
-      return store.channel(id);
+      db.prepare("UPDATE channels SET rotation = ? WHERE id = ?").run(ordered.length ? JSON.stringify({ anchor, items: ordered }) : null, id);
     }
+    snapshot();
     const after = store.updateChannel(id, version, updated);
-    audit(store, actor, deployment, op, "ok", before, after);
+    audit(store, actor, deployment, op, "ok", { before, after });
     return after;
   });
   if ("deleted" in result) return result;
@@ -208,23 +188,39 @@ async function execute(ctx: Context, grant: Grant, actor: Actor, op: Operation, 
 export async function mcpRequest(request: Request, access: Access, ctx: Context): Promise<Response> {
   const grant = access.grants.find(g => authenticates(request.headers.get("Authorization") ?? undefined, g.sha256));
   if (!grant) return new Response(null, { status: 401 });
-  const tools = toolsFor(grant, ctx.store.deployment(grant.deployment).name);
-  const server = new Server({ name: "cuelight-cable", version: "0.3.6" }, { capabilities: { tools: {} } });
-  server.setRequestHandler(ListToolsRequestSchema, () => ({ tools }));
+  const server = new Server({ name: "cuelight-cable", version: apiVersion }, { capabilities: { tools: {} } });
+  server.setRequestHandler(ListToolsRequestSchema, ({ params }) => {
+    const available = toolsFor(grant, ctx.store.deployment(grant.deployment).name);
+    const start = params?.cursor === undefined ? 0 : Number(z.string().regex(/^[1-9]\d*$/).parse(params.cursor));
+    if (start >= available.length && start !== 0) throw new Error("Invalid cursor");
+    const end = start + 16;
+    return { tools: available.slice(start, end), ...(end < available.length && { nextCursor: String(end) }) };
+  });
   server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
     const op = params.name;
     const args = params.arguments ?? {};
     let actor: Actor | undefined;
     try {
-      if (!tools.some(tool => tool.name === op)) throw new Denied();
       actor = actorFor(ctx.store, grant, request.headers.get("X-MCP-Delegation") ?? undefined, op, args);
-      const data = await execute(ctx, grant, actor, op as Operation, args);
-      return { content: [{ type: "text", text: JSON.stringify(data) }], structuredContent: data };
+      if (!Object.hasOwn(operations, op) || !permitted(grant, op as Operation)) throw new Denied();
+      const policy = operations[op as Operation];
+      if (policy.role === "organizer" && !actor.organizer) throw new Denied();
+      const call = { op, input: policy.input.parse(args) } as Call;
+      const data = channelCall(call) ? await executeChannel(ctx, grant.deployment, actor, call)
+        : await executeAction(ctx, grant.deployment, actor, call);
+      const text = JSON.stringify(data);
+      if (Buffer.byteLength(text) > 400_000) {
+        if (policy.effect === "read") throw new ValidationError("result", "Response too large. Request a smaller page.");
+        const receipt = { saved: true, resource: "id" in data ? data.id : "channelId" in data ? data.channelId : grant.deployment,
+          version: "version" in data ? data.version : undefined };
+        return { content: [{ type: "text", text: JSON.stringify(receipt) }], structuredContent: receipt };
+      }
+      return { content: [{ type: "text", text }], structuredContent: data };
     } catch (error) {
       audit(ctx.store, actor, grant.deployment, Object.hasOwn(operations, op) ? op : "unknown",
-        !actor || error instanceof Denied ? "denied" : "failed", undefined, undefined, args);
+        !actor || error instanceof Denied ? "denied" : "failed", { attempted: args });
       const text = error instanceof Denied ? "Permission denied" : error instanceof ValidationError || error instanceof ConflictError || error instanceof NotFoundError
-        ? error.message : error instanceof z.ZodError ? "Invalid channel arguments" : "Channel request failed";
+        ? error.message : error instanceof OverlapError ? "Schedule overlaps another booking" : error instanceof z.ZodError ? "Invalid Cable arguments" : "Cable request failed";
       return { isError: true, content: [{ type: "text", text }] };
     }
   });

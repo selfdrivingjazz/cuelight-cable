@@ -171,7 +171,22 @@ const migrations = [
      resource TEXT NOT NULL, version INTEGER NOT NULL, snapshot TEXT NOT NULL,
      PRIMARY KEY(resource, version)
    );`,
+  `ALTER TABLE screen_overrides ADD COLUMN version INTEGER NOT NULL DEFAULT 1;
+   ALTER TABLE cable_audit ADD COLUMN parent TEXT;
+   CREATE TABLE cable_creators (
+     resource TEXT PRIMARY KEY, actor TEXT NOT NULL, name TEXT NOT NULL, origin TEXT NOT NULL
+   );
+   CREATE TABLE cable_revisions (
+     deployment TEXT NOT NULL, kind TEXT NOT NULL, resource TEXT NOT NULL, version INTEGER NOT NULL,
+     snapshot TEXT NOT NULL, PRIMARY KEY(deployment, kind, resource, version)
+   );`,
 ];
+
+export interface ScreenSettings {
+  nodeId: string;
+  version: number;
+  settings: ScreenOverrides;
+}
 
 type Row = Record<string, SQLInputValue>;
 
@@ -299,6 +314,8 @@ export class Store {
   }
 
   transaction<T>(fn: () => T): T {
+    // Block/program writes also participate in the enclosing MCP audit transaction.
+    if (this.db.isTransaction) return fn();
     this.db.exec("BEGIN IMMEDIATE");
     try {
       const result = fn();
@@ -335,18 +352,20 @@ export class Store {
     return deploymentRow(row);
   }
 
+  screen(deploymentId: string, nodeId: string): ScreenSettings {
+    const row = this.db.prepare("SELECT settings, version FROM screen_overrides WHERE deployment_id = ? AND node_id = ?").get(deploymentId, nodeId);
+    return { nodeId, version: Number(row?.version ?? 0), settings: optionalJson<ScreenOverrides>(row?.settings) ?? {} };
+  }
+
   screenOverrides(deploymentId: string, nodeId: string): ScreenOverrides {
-    const row = this.db.prepare("SELECT settings FROM screen_overrides WHERE deployment_id = ? AND node_id = ?").get(deploymentId, nodeId);
-    return row ? JSON.parse(String(row.settings)) : {};
+    return this.screen(deploymentId, nodeId).settings;
   }
 
   setScreenOverrides(deploymentId: string, nodeId: string, settings: ScreenOverrides) {
-    if (!Object.keys(settings).length) {
-      this.db.prepare("DELETE FROM screen_overrides WHERE deployment_id = ? AND node_id = ?").run(deploymentId, nodeId);
-      return;
-    }
+    // Keep a version even when resetting to inherited settings (no ABA).
     this.db.prepare(`INSERT INTO screen_overrides (deployment_id, node_id, settings) VALUES (?, ?, ?)
-      ON CONFLICT (deployment_id, node_id) DO UPDATE SET settings = excluded.settings`).run(deploymentId, nodeId, JSON.stringify(settings));
+      ON CONFLICT (deployment_id, node_id) DO UPDATE SET settings = excluded.settings, version = version + 1`)
+      .run(deploymentId, nodeId, JSON.stringify(settings));
   }
 
   private deploymentValues(input: DeploymentInput): SQLInputValue[] {
@@ -370,8 +389,8 @@ export class Store {
 
   /** Records the Cuelight web media item that shows this deployment's guide. */
   setDeploymentCuelightMedia(id: string, mediaId: string): Deployment {
-    const result = this.db.prepare("UPDATE deployments SET cuelight_media_id = ? WHERE id = ?").run(mediaId, id);
-    if (Number(result.changes) !== 1) throw new NotFoundError("deployment");
+    this.db.prepare(`UPDATE deployments SET cuelight_media_id = ?, version = version + 1, updated_at = ?
+      WHERE id = ? AND cuelight_media_id IS NOT ?`).run(mediaId, this.stamp(), id, mediaId);
     return this.deployment(id);
   }
 

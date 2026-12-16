@@ -20,7 +20,9 @@ export function usePreferences(query: URLSearchParams, settings?: Presentation, 
   // An Info press can beat the initial GET. Keep the newest local choices
   // while filling in unrelated saved fields, and never resurrect a reset.
   const latest = React.useRef(overrides);
-  const reset = React.useRef(false);
+  const latestSaved = React.useRef(overrides);
+  const localRevision = React.useRef(0);
+  const etag = React.useRef<string | null>(null);
   const [urlSettings] = React.useState(() => scrollQuery(query));
   const [urlBanner] = React.useState(() => bannerQuery(query));
   const [urlFit] = React.useState(() => fitSchema.safeParse(query.get("fit")).data);
@@ -34,32 +36,58 @@ export function usePreferences(query: URLSearchParams, settings?: Presentation, 
       if (response.ok) setInstalled((await response.json()).items);
     }).catch(() => { if (!signal.aborted) console.warn("Cannot list Cable skins"); });
     if (app) {
-      const load = async () => {
+      const load = async (revision: number) => {
         const response = await fetch(path, { signal, headers: app.headers(), credentials: "omit", redirect: "error" });
         if (!response.ok) throw new Error(`Screen settings returned HTTP ${response.status}`);
         const saved = overridesSchema.parse(await response.json());
-        if (!signal.aborted && !reset.current) {
-          latest.current = { ...saved, ...latest.current };
-          setOverrides(latest.current);
-        }
+        if (signal.aborted) return;
+        etag.current = response.headers.get("ETag");
+        latestSaved.current = saved;
+        if (revision !== localRevision.current) return;
+        latest.current = saved;
+        setOverrides(saved);
       };
-      writes.current = load().catch(() => { if (!signal.aborted) console.warn("Cannot load screen settings"); });
+      const refresh = () => {
+        const revision = localRevision.current;
+        writes.current = writes.current.then(() => load(revision)).catch(() => {
+          if (!signal.aborted) console.warn("Cannot load screen settings");
+        });
+      };
+      refresh();
+      const timer = setInterval(refresh, 60_000);
+      return () => { clearInterval(timer); controller.abort(); };
     }
     return () => controller.abort();
   }, [app, path, query]);
 
   const update = React.useCallback((patch: ScreenOverrides | null) => {
-    if (!patch) reset.current = true;
-    latest.current = patch ? { ...latest.current, ...patch } : {};
-    setOverrides(latest.current);
+    const revision = ++localRevision.current;
+    const next = patch ? { ...latest.current, ...patch } : {};
+    latest.current = next;
+    setOverrides(next);
     if (!app) return;
     writes.current = writes.current.then(async () => {
+      // Merge into saved choices if a keypress preceded the initial read,
+      // or another editor changed the same screen while it was playing.
+      if (!etag.current) {
+        const response = await fetch(path, { headers: app.headers(), credentials: "omit", redirect: "error" });
+        if (!response.ok) throw new Error(`Screen settings returned HTTP ${response.status}`);
+        latestSaved.current = overridesSchema.parse(await response.json());
+        etag.current = response.headers.get("ETag");
+      }
+      const settings = patch ? { ...latestSaved.current, ...patch } : {};
       const response = await fetch(path, {
-        method: "PUT", headers: { ...app.headers(), "Content-Type": "application/json" },
-        credentials: "omit", redirect: "error", body: JSON.stringify(latest.current),
+        method: "PUT", headers: { ...app.headers(), "Content-Type": "application/json", ...(etag.current && { "If-Match": etag.current }) },
+        credentials: "omit", redirect: "error", body: JSON.stringify(settings),
       });
       if (!response.ok) throw new Error(`Screen settings returned HTTP ${response.status}`);
-    }).catch(() => console.warn("Cannot save screen settings"));
+      latestSaved.current = settings;
+      etag.current = response.headers.get("ETag");
+      if (localRevision.current === revision) {
+        latest.current = settings;
+        setOverrides(settings);
+      }
+    }).catch(() => { etag.current = null; console.warn("Cannot save screen settings"); });
   }, [app, path]);
 
   const id = overrides.skin ?? skinId.safeParse(query.get("skin") ?? settings?.skin).data ?? classic.id;

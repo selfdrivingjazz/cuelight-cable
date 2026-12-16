@@ -10,7 +10,7 @@ Cuelight playlist and media ids, the Cable server reads their metadata through t
 operator API, and Cable streams media from Cuelight with the screen's app token.
 
 Keep Cable on a trusted network. Configure `CABLE_ACCESS` to protect editor writes
-and enable the channel MCP server. Without it, MCP is off and editor writes are open.
+and enable the Cable MCP server. Without it, MCP is off and editor writes are open.
 
 ```mermaid
 flowchart LR
@@ -61,8 +61,8 @@ Set `CABLE_ACCESS` to private JSON with `editor` (a SHA-256 hex digest) and
 text without a newline. The editor prompts on first write and remembers its own
 bearer only for that page. Use the configured public origin over HTTPS.
 
-Each grant has `sha256`, `deployment` (UUID), `scopes` (choose from `read`,
-`channels`, `lineup`, `delete`, `audit`), `maxRole` (`member` by default) and
+Each grant has `sha256`, `deployment` (UUID), `scopes` (see below),
+`maxRole` (`member` by default) and
 `principal`. For a direct caller, set `principal` to `{ "sub": "alice", "name":
 "Alice", "role": "member" }`. To grant organizer rights set both role and
 maxRole to `organizer`. Send `Authorization: Bearer …` on every Streamable HTTP
@@ -76,6 +76,30 @@ payload with Ed25519. The signature is also base64url. Claims: `type` =
 tool), `hash` (hex SHA-256 of compact JSON arguments in wire order), `iat` and
 `exp` (Unix seconds, at most 60 seconds apart), and a fresh UUID `jti`.
 The gateway bearer alone cannot execute a tool.
+
+| Scope | Operations |
+|---|---|
+| `read` | Read the granted deployment, installed skins, channels, lineups, blocks, programs and presentation. |
+| `channels` | Create channels and edit details, fit and audio beds. |
+| `lineup` | Append or reorder repeating items. |
+| `schedule` | Create and edit bookings and standalone program entries. |
+| `appearance` | Edit guide settings including skin, banner, fit and scroller. Replacing bumper pools or metadata maps requires an organizer. |
+| `screens` | Read and replace overrides for one node UUID on this deployment. |
+| `library` | Browse media and playlists, including file posters up to 256 KiB. Web captures stay off MCP. |
+| `delete` | Retire, restore, set standby or delete a channel; remove individual bookings, programs and lineup items. Members can only do this to their own work, up to five operations per minute. |
+| `audit` | Organizer: `channel_audit` shows the last 100 changes and failed attempts in this deployment or on one channel. |
+| `publish` | Organizer: create or reuse app-access media for this deployment’s fixed guide URL. |
+| `deployments` | Direct organizer only: create a deployment or delete the granted one if empty and unpublished. Issue a new grant to manage a new deployment. |
+
+Follow `nextCursor` on `tools/list`. Tools returning `nextOffset` take `offset`
+and `limit` (up to 50). `presentation` takes a channel ID and returns up to 50
+cuts; pass `nextFrom` as `from` for the next page. Library lists use
+`page.nextCursor` as `cursor`. Use `version` from a read when editing.
+`deployment_update` and `channel_update` take just the changes; `block_update`,
+`program_update` and `screen_update` replace the specified record.
+For `screen_update`, use version 0 for a screen without saved choices and
+`settings: {}` to restore inheritance. Running guides refresh within a minute.
+`skins` lists installed IDs; installing a package is a local operation.
 
 Use `channels` for versions and `lineup_add` for repeating half-hour slots.
 Pass an existing `mediaId` or a public HTTPS video or page as `webUrl`.
@@ -174,7 +198,10 @@ keyboard focus the guide takes it back so the remote keeps working.
 
 ## Scripted setup
 
-Everything the editor does is plain JSON over HTTP (no auth). Times are RFC 3339; updates are
+Use `GET /api/openapi.json` for the Cable OpenAPI 3.1 contract. With `CABLE_ACCESS`
+set, send the editor bearer for writes and for targeted screen reads. The
+examples below assume an isolated local instance without `CABLE_ACCESS`.
+Times are RFC 3339; updates are
 full replacements (`PATCH` takes the same body as `POST`) and need `If-Match` with the `ETag`
 from the last read (`"v1"`, …); deletes need it too. Errors are `{"error", "field"?}` with 400
 (validation), 404, 409 (overlap or stale `If-Match`) or 502 (Cuelight).
@@ -228,6 +255,13 @@ Lists: `GET /api/deployments`, `/api/deployments/{id}/channels`, `/api/channels/
 single items at `/api/deployments/{id}`, `/api/channels/{id}`, `/api/blocks/{id}` (`GET`,
 `PATCH`, `DELETE`). Deleting a deployment or channel deletes what it contains.
 
+`GET /api/channels/{id}/lineup` returns the repeating items and channel ETag.
+Use that `If-Match` for `POST` with `{mediaId, title?}`, `PUT` with `{order}`
+(all item IDs), or `DELETE /api/channels/{id}/lineup/{itemId}`. A URL import
+needs an attributed MCP caller. `GET` and `PUT /api/deployments/{id}/screens/{nodeId}`
+read or replace one screen’s settings; use the returned ETag with `If-Match`
+on `PUT`. The guide’s own `/screen` route still requires its Cuelight app token.
+
 ## Importing pre-split Cable data
 
 The control plane's old Cable tables, exported as `json_agg` rows (one JSON array per table),
@@ -255,6 +289,18 @@ pnpm dev          # vite on :5173, proxying /api to PORT (run `pnpm start` along
 
 `src/server/testing/fakeCuelight.ts` is a tiny in-memory Cuelight (operator media/playlists,
 web media creation, `/app/*`) used by the tests.
+
+### Cable API contract
+
+`pnpm --silent openapi` prints the same contract served by `/api/openapi.json`.
+`x-mcp-tools` lists each operation’s tool schemas, roles, scopes, effects and hints.
+`x-native-only` explains exclusions, including app-token relays, service health
+and editor connection details. The published catalog describes capabilities;
+actual discovery depends on the grant.
+
+`pnpm check:cable-contract` compares Hono routes, OpenAPI, paginated SDK
+discovery and [the coverage report](cable-coverage.tsv). After reviewing a
+contract change, run `pnpm generate:cable-contract` and commit the updated report.
 
 ### Cuelight API contract
 

@@ -16,6 +16,7 @@ export interface FakeMedia {
   appAccess?: boolean;
   mediaType?: string;
   durationSeconds?: number | null;
+  poster?: { bytes: Buffer<ArrayBuffer>; digest: string; type: string; source?: "node"; redirect?: string };
 }
 
 export interface FakePlaylistItem {
@@ -65,6 +66,7 @@ function mediaJson(media: FakeMedia, version: number) {
     updatedBy: actor,
     createdAt: created,
     updatedAt: created,
+    ...(media.poster && { thumbnail: { digest: media.poster.digest, mediaType: "image/jpeg", width: 1, height: 1, source: media.poster.source } }),
     ...(media.kind === "file"
       ? { assetId: media.assetId ?? media.id, artifact: { digest: "0".repeat(64), size: 1024, mediaType: media.mediaType ?? "video/mp4", state: "ready" }, playback: { fit: "fit", loop: true, muted: false, volume: 100, orientation: 0 } }
       : { url: media.url, appAccess: media.appAccess ?? false }),
@@ -146,6 +148,8 @@ export function createFakeCuelight(options: FakeCuelightOptions = {}) {
   });
   operator.get("/media/:id/thumbnail", (c) => {
     const item = media.get(c.req.param("id"));
+    if (item?.poster?.redirect) return c.redirect(item.poster.redirect);
+    if (item?.poster) return c.body(item.poster.bytes, 200, { "Content-Type": item.poster.type });
     return item ? c.body(thumbnailSvg(item), 200, { "Content-Type": "image/svg+xml" }) : problem(c, 404, "media not found");
   });
   operator.get("/playlists", (c) => c.json(page([...playlists.values()].map(playlistJson))));

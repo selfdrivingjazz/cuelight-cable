@@ -1,7 +1,11 @@
+import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { builtins, overridesSchema, packageLimit, parsePackage, skinId, type SkinOption } from "./shared/manifest.ts";
+import { builtins, packageLimit, parsePackage, skinId, type ScreenOverrides, type SkinOption } from "./shared/manifest.ts";
+import { z } from "zod";
+import { routes, type RouteName, type Route } from "./contract.ts";
+import { openapi, params } from "./openapi.ts";
 import { serveStatic } from "@hono/node-server/serve-static";
 import type { HttpBindings } from "@hono/node-server";
 import { Hono, type Context } from "hono";
@@ -13,10 +17,6 @@ import {
   OverlapError,
   ValidationError,
   etag,
-  parseBlockInput,
-  parseChannelInput,
-  parseDeploymentInput,
-  parseProgramInput,
   versionFromIfMatch,
   type AudioBed,
   type BlockInput,
@@ -25,9 +25,10 @@ import {
 } from "./domain.ts";
 import { buildPresentation, playableMedia, presentationJSON } from "./presentation.ts";
 import type { Store } from "./store.ts";
-import { authenticates, type Access } from "./access.ts";
+import { authenticates, Denied, type Access } from "./access.ts";
 import { effectiveBlocks } from "./rotation.ts";
-import { mcpRequest } from "./mcp.ts";
+import { executeChannel, mcpRequest } from "./mcp.ts";
+import type { ChannelCall } from "./mcp-actions.ts";
 
 export interface AppOptions {
   access?: Access;
@@ -46,6 +47,11 @@ export function guideUrl(publicUrl: string, deploymentId: string): string {
 }
 
 function errorResponse(c: Context, error: unknown) {
+  if (error instanceof Denied) return c.json({ error: "Permission denied" }, 403);
+  if (error instanceof z.ZodError) {
+    const issue = error.issues[0]!;
+    return c.json({ error: issue.message, field: String(issue.path[0] ?? "body") }, 400);
+  }
   if (error instanceof ValidationError) return c.json({ error: error.message, field: error.field }, 400);
   if (error instanceof NotFoundError) return c.json({ error: error.message }, 404);
   if (error instanceof ConflictError || error instanceof OverlapError) return c.json({ error: error.message }, 409);
@@ -55,10 +61,38 @@ function errorResponse(c: Context, error: unknown) {
   return c.json({ error: "internal error" }, 500);
 }
 
-export function createApp({ store, cuelight, catalog, publicUrl, distDir, access }: AppOptions): Hono {
-  const app = new Hono();
+type CableEnv = { Variables: { node: string; version: number } };
+export function createApp({ store, cuelight, catalog, publicUrl, distDir, access }: AppOptions) {
+  const app = new Hono<CableEnv>();
   const withGuide = (deployment: Deployment) => ({ ...deployment, guideUrl: guideUrl(publicUrl, deployment.id) });
-  const ifMatch = (c: Context) => versionFromIfMatch(c.req.header("If-Match"));
+  const ifMatch = (c: Context<CableEnv>) => c.get("version");
+
+  type Body<K extends RouteName> = (typeof routes)[K] extends { body: infer T extends z.ZodType } ? z.output<T> : undefined;
+  function route<K extends RouteName>(key: K, handle: (c: Context<CableEnv, (typeof routes)[K]["path"]>, input: Body<K>) => Response | Promise<Response>) {
+    const spec: Route = routes[key];
+    const pathParams = params(spec.path);
+    app.on(spec.method, routes[key].path, async c => {
+      // App relays and MCP have their own streaming decoders and credentials.
+      if (spec.auth === "mcp" || spec.path.startsWith("/api/v1/app/")) return handle(c, undefined as Body<K>);
+      if (access && spec.auth === "editor") {
+        const denied = authorizeEditor(c, key, access);
+        if (denied) return denied;
+      }
+      pathParams.parse(c.req.param());
+      spec.query?.parse(c.req.query());
+      if (spec.match !== undefined && (spec.match || c.req.header("If-Match") !== undefined)) {
+        c.set("version", versionFromIfMatch(c.req.header("If-Match")));
+      }
+      if (spec.auth === "app") {
+        const auth = c.req.header("Authorization");
+        const node = auth?.startsWith("Bearer ") && await cuelight.screenId(auth);
+        if (!node) return c.body(null, 401);
+        c.set("node", node);
+      }
+      const input = spec.body && spec.body.parse(await c.req.json());
+      return handle(c, input as Body<K>);
+    });
+  }
 
   async function validateBed(bed: AudioBed | null | undefined) {
     for (const track of bed?.tracks ?? []) {
@@ -97,42 +131,55 @@ export function createApp({ store, cuelight, catalog, publicUrl, distDir, access
     await validateBed(input.audioBed);
   }
 
-  app.onError((error, c) => errorResponse(c, error));
+  async function validateSkin(id?: string) {
+    if (id && !builtins.has(id) && !(await skins()).some(item => item.id === id)) {
+      throw new ValidationError("skin", "Choose an installed skin");
+    }
+  }
 
-  if (access) {
-    app.post("/mcp", (c) => c.req.header("Origin") ? c.body(null, 403) :
-      mcpRequest(c.req.raw, access, { store, catalog, importMedia: access.importMedia, signal: c.req.raw.signal }));
-    // The guide authenticates separately with Cuelight app tokens. Never trust
-    // the reverse proxy's loopback address as an editor login.
-    app.use("/api/*", async (c, next) => {
-      const { method, path } = c.req;
-      if (method === "GET" || method === "HEAD" || path.startsWith("/api/v1/app/") ||
-          method === "PUT" && /^\/api\/deployments\/[^/]+\/screen$/.test(path)) return next();
-      const origin = c.req.header("Origin");
-      const token = c.req.header("Authorization");
-      if (origin && origin !== new URL(publicUrl).origin) return c.body(null, 403);
-      if (authenticates(token, access.editor)) return next();
-      const scheduler = access.scheduler;
-      if (scheduler && !origin && !c.req.header("X-Forwarded-For") && !c.req.header("Forwarded") &&
-          (c.env as HttpBindings | undefined)?.incoming?.socket?.remoteAddress === "127.0.0.1" && authenticates(token, scheduler.sha256)) {
-        const channelId = /^\/api\/channels\/([\da-f-]+)\/blocks$/.exec(path)?.[1];
-        if (method === "POST" && channelId) {
-          const channel = store.channel(channelId);
-          if (channel.deploymentId === scheduler.deployment && !channel.recurring && channel.enabled && !channel.standby) return next();
-        }
-        const blockId = /^\/api\/blocks\/([\da-f-]+)$/.exec(path)?.[1];
-        if (method === "DELETE" && blockId && store.db.prepare(`SELECT 1 FROM blocks b JOIN channels c ON c.id = b.channel_id
-            WHERE b.id = ? AND c.deployment_id = ? AND b.scheduled_by = 'roller' AND b.version = 1
-            AND unixepoch(b.ends_at) < unixepoch()-172800`).get(blockId, scheduler.deployment)) return next();
-        return c.body(null, 403);
-      }
-      return c.json({ error: "Editor token required" }, 401);
+  function setScreen(deploymentId: string, nodeId: string, settings: ScreenOverrides, version?: number) {
+    return store.transaction(() => {
+      store.deployment(deploymentId);
+      if (version !== undefined && store.screen(deploymentId, nodeId).version !== version) throw new ConflictError("Screen settings changed");
+      store.setScreenOverrides(deploymentId, nodeId, settings);
+      return store.screen(deploymentId, nodeId);
     });
   }
 
-  app.get("/api/health", (c) => c.json({ ok: true }));
+  const services = { store, catalog, cuelight, withGuide, validateBed, validateBlock, validatePools, validateSkin, setScreen, skins };
 
-  app.get("/api/skins", async (c) => {
+  app.onError((error, c) => errorResponse(c, error));
+
+  if (access) {
+    route("mcp", (c) => c.req.header("Origin") ? c.body(null, 403) :
+      mcpRequest(c.req.raw, access, { ...services, importMedia: access.importMedia, signal: c.req.raw.signal }));
+  }
+  // Never trust the reverse proxy's loopback address as an editor login.
+  function authorizeEditor(c: Context, key: RouteName, access: Access) {
+    const origin = c.req.header("Origin");
+    const token = c.req.header("Authorization");
+    if (origin && origin !== new URL(publicUrl).origin) return c.body(null, 403);
+    if (authenticates(token, access.editor)) return;
+    const scheduler = access.scheduler;
+    if (scheduler && !origin && !c.req.header("X-Forwarded-For") && !c.req.header("Forwarded") &&
+        (c.env as HttpBindings | undefined)?.incoming?.socket?.remoteAddress === "127.0.0.1" && authenticates(token, scheduler.sha256)) {
+      const id = c.req.param("id");
+      if (key === "block_create" && id) {
+        const channel = store.channel(id);
+        if (channel.deploymentId === scheduler.deployment && !channel.recurring && channel.enabled && !channel.standby) return;
+      }
+      if (key === "block_delete" && id && store.db.prepare(`SELECT 1 FROM blocks b JOIN channels c ON c.id = b.channel_id
+          WHERE b.id = ? AND c.deployment_id = ? AND b.scheduled_by = 'roller' AND b.version = 1
+          AND unixepoch(b.ends_at) < unixepoch()-172800`).get(id, scheduler.deployment)) return;
+      return c.body(null, 403);
+    }
+    return c.json({ error: "Editor token required" }, 401);
+  }
+
+  route("health", (c) => c.json({ ok: true }));
+  route("openapi", (c) => c.json(openapi()));
+
+  async function skins() {
     const items: SkinOption[] = Array.from(builtins.values(), ({ id, name }) => ({ id, name }));
     const directory = join(distDir && existsSync(distDir) ? distDir : join(import.meta.dirname, "../../public"), "skins");
     if (existsSync(directory)) {
@@ -151,15 +198,16 @@ export function createApp({ store, cuelight, catalog, publicUrl, distDir, access
         }
       }
     }
-    return c.json({ items });
-  });
-
-  app.get("/api/config", (c) => c.json({ publicUrl, cuelightApi: cuelight.apiBase }));
-
-  app.all("/api/v1/app/*", (c) => cuelight.guideRequest(c.req.raw));
+    return items;
+  }
+  route("skins", async c => c.json({ items: await skins() }));
+  route("config", (c) => c.json({ publicUrl, cuelightApi: cuelight.apiBase }));
+  for (const key of ["appContent", "appThumbnail", "appEvents", "appControls", "appRenew"] as const) {
+    route(key, c => cuelight.guideRequest(c.req.raw));
+  }
 
   // Cuelight library (editor pickers) and connection status.
-  app.get("/api/cuelight/status", async (c) => {
+  route("status", async (c) => {
     try {
       const scopes = await cuelight.scopes();
       return c.json({ reachable: true, scopes, canWriteMedia: scopes.includes("media_write") });
@@ -167,22 +215,22 @@ export function createApp({ store, cuelight, catalog, publicUrl, distDir, access
       return c.json({ reachable: false, scopes: [], canWriteMedia: false, error: error instanceof Error ? error.message : String(error) });
     }
   });
-  app.get("/api/cuelight/media", async (c) => {
+  route("media", async (c) => {
     const kind = c.req.query("kind");
     return c.json(await cuelight.listMedia({ cursor: c.req.query("cursor"), search: c.req.query("search"), kind: kind === "file" || kind === "web" ? kind : undefined }));
   });
-  app.get("/api/cuelight/media/:id", async (c) => {
+  route("media_get", async (c) => {
     const media = await catalog.media(c.req.param("id"));
     return media ? c.json(media) : c.json({ error: "media not found in Cuelight" }, 404);
   });
-  app.get("/api/cuelight/playlists", async (c) => c.json(await cuelight.listPlaylists({ cursor: c.req.query("cursor") })));
-  app.get("/api/cuelight/playlists/:id", async (c) => {
+  route("playlists", async (c) => c.json(await cuelight.listPlaylists({ cursor: c.req.query("cursor") })));
+  route("playlist_get", async (c) => {
     const playlist = await catalog.playlist(c.req.param("id"));
     return playlist ? c.json(playlist) : c.json({ error: "playlist not found in Cuelight" }, 404);
   });
 
   // Thumbnails for the editor and the guide's preview mode (no app token).
-  app.get("/api/media/:id/thumbnail", async (c) => {
+  route("thumbnail", async (c) => {
     const upstream = await cuelight.thumbnail(c.req.param("id"), c.req.query("v"));
     if (!upstream.ok) return c.body(null, upstream.status === 404 ? 404 : 502);
     const headers = new Headers({ "Cache-Control": upstream.headers.get("Cache-Control") ?? "public, max-age=60" });
@@ -194,42 +242,48 @@ export function createApp({ store, cuelight, catalog, publicUrl, distDir, access
   });
 
   // Deployments
-  app.get("/api/deployments", (c) => c.json({ items: store.listDeployments().map(withGuide) }));
-  app.post("/api/deployments", async (c) => {
-    const input = parseDeploymentInput(await c.req.json());
+  route("deployments", (c) => c.json({ items: store.listDeployments().map(withGuide) }));
+  route("deployment_create", async (c, input) => {
+    await validateSkin(input.skin);
     await validatePools(input.bumperPools);
     const created = store.createDeployment(input);
     return c.json(withGuide(created), 201, { ETag: etag(created.version) });
   });
-  app.get("/api/deployments/:id", (c) => {
+  route("deployment_get", (c) => {
     const deployment = store.deployment(c.req.param("id"));
     return c.json(withGuide(deployment), 200, { ETag: etag(deployment.version) });
   });
-  app.patch("/api/deployments/:id", async (c) => {
+  route("deployment_update", async (c, input) => {
     const version = ifMatch(c);
-    const input = parseDeploymentInput(await c.req.json());
+    await validateSkin(input.skin);
     await validatePools(input.bumperPools);
     const updated = store.updateDeployment(c.req.param("id"), version, input);
     return c.json(withGuide(updated), 200, { ETag: etag(updated.version) });
   });
-  app.delete("/api/deployments/:id", (c) => {
+  route("deployment_delete", (c) => {
     store.deleteDeployment(c.req.param("id"), ifMatch(c));
     return c.body(null, 204);
   });
-  app.on(["GET", "PUT"], "/api/deployments/:id/screen", async (c) => {
-    const auth = c.req.header("Authorization");
-    const node = auth?.startsWith("Bearer ") && await cuelight.screenId(auth);
-    if (!node) return c.body(null, 401);
-    const deployment = store.deployment(c.req.param("id"));
-    if (c.req.method === "PUT") {
-      const settings = overridesSchema.safeParse(await c.req.json());
-      if (!settings.success) throw new ValidationError("screen", "Invalid guide settings");
-      store.setScreenOverrides(deployment.id, node, settings.data);
-      return c.body(null, 204);
-    }
-    return c.json(store.screenOverrides(deployment.id, node), 200, { "Cache-Control": "no-store" });
+  route("appScreen", c => {
+    const current = store.screen(store.deployment(c.req.param("id")).id, c.get("node"));
+    return c.json(current.settings, 200, { "Cache-Control": "no-store", ETag: etag(current.version) });
   });
-  app.get("/api/deployments/:id/presentation", compress(), async (c) => {
+  route("appScreenSet", async (c, input) => {
+    await validateSkin(input.skin);
+    const value = setScreen(c.req.param("id"), c.get("node"), input, c.req.header("If-Match") === undefined ? undefined : ifMatch(c));
+    return c.body(null, 204, { ETag: etag(value.version) });
+  });
+  route("screen_get", c => {
+    const current = store.screen(store.deployment(c.req.param("id")).id, c.req.param("nodeId"));
+    return c.json(current, 200, { "Cache-Control": "no-store", ETag: etag(current.version) });
+  });
+  route("screen_update", async (c, input) => {
+    await validateSkin(input.skin);
+    const value = setScreen(c.req.param("id"), c.req.param("nodeId"), input, ifMatch(c));
+    return c.json(value, 200, { ETag: etag(value.version) });
+  });
+  app.use(routes.presentation.path, compress());
+  route("presentation", async (c) => {
     const presentation = await buildPresentation(store, catalog, c.req.param("id"));
     const chunks = presentationJSON(presentation);
     const stream = new ReadableStream<Uint8Array>({
@@ -241,7 +295,7 @@ export function createApp({ store, cuelight, catalog, publicUrl, distDir, access
     });
     return new Response(stream, { headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
   });
-  app.post("/api/deployments/:id/cuelight-media", async (c) => {
+  route("guide_publish", async (c) => {
     const deployment = store.deployment(c.req.param("id"));
     const url = guideUrl(publicUrl, deployment.id);
     try {
@@ -256,75 +310,84 @@ export function createApp({ store, cuelight, catalog, publicUrl, distDir, access
   });
 
   // Channels
-  app.get("/api/deployments/:id/channels", (c) => c.json({ items: store.listChannels(c.req.param("id")) }));
-  app.post("/api/deployments/:id/channels", async (c) => {
-    const input = parseChannelInput(await c.req.json());
+  route("channels", (c) => c.json({ items: store.listChannels(c.req.param("id")) }));
+  route("channel_create", async (c, input) => {
     await validateBed(input.audioBed);
     const created = store.createChannel(c.req.param("id"), input);
     return c.json(created, 201, { ETag: etag(created.version) });
   });
-  app.get("/api/channels/:id", (c) => {
+  route("channel_get", (c) => {
     const channel = store.channel(c.req.param("id"));
     return c.json(channel, 200, { ETag: etag(channel.version) });
   });
-  app.patch("/api/channels/:id", async (c) => {
+  route("channel_update", async (c, input) => {
     const version = ifMatch(c);
-    const input = parseChannelInput(await c.req.json());
     await validateBed(input.audioBed);
     const updated = store.updateChannel(c.req.param("id"), version, input);
     return c.json(updated, 200, { ETag: etag(updated.version) });
   });
-  app.delete("/api/channels/:id", (c) => {
+  route("channel_delete", (c) => {
     store.deleteChannel(c.req.param("id"), ifMatch(c));
     return c.body(null, 204);
   });
 
+  // The native editor can add existing media, never import with a delegated identity.
+  async function lineup(c: Context, call: Extract<ChannelCall, { op: `lineup_${string}` }>) {
+    const actor = { id: "editor", name: "Editor", via: "editor", organizer: true, correlation: randomUUID() };
+    const channel = store.channel(call.input.channelId);
+    const value = await executeChannel({ ...services, signal: c.req.raw.signal }, channel.deploymentId, actor, call);
+    if (!("version" in value) || value.version === undefined) throw new Error("Missing lineup version");
+    return c.json(value, 200, { ETag: etag(value.version) });
+  }
+  route("lineup_get", c => lineup(c, { op: "lineup_get", input: { channelId: c.req.param("id") } }));
+  route("lineup_add", (c, input) => lineup(c, { op: "lineup_add", input: { ...input, channelId: c.req.param("id"), version: ifMatch(c) } }));
+  route("lineup_reorder", (c, input) => lineup(c, { op: "lineup_reorder", input: { ...input, channelId: c.req.param("id"), version: ifMatch(c) } }));
+  route("lineup_remove", c => lineup(c, { op: "lineup_remove", input: { channelId: c.req.param("id"), version: ifMatch(c), itemId: c.req.param("itemId") } }));
+
   // Blocks
-  app.get("/api/channels/:id/blocks", (c) => {
+  route("blocks", (c) => {
     const channel = store.channel(c.req.param("id"));
     const now = Date.now();
     return c.json({ items: c.req.query("authored") === "1" ? store.listBlocks(channel.id) :
       effectiveBlocks(store, channel, now, now + store.deployment(channel.deploymentId).guideHorizonSeconds * 1000) });
   });
-  app.post("/api/channels/:id/blocks", async (c) => {
-    const input = parseBlockInput(await c.req.json());
+  route("block_create", async (c, input) => {
     await validateBlock(input);
     const rolling = access?.scheduler && authenticates(c.req.header("Authorization"), access.scheduler.sha256);
     if (rolling && store.channel(c.req.param("id")).recurring) throw new ConflictError("Channel has a repeating lineup");
     const created = store.createBlock(c.req.param("id"), input, rolling ? "roller" : undefined);
     return c.json(created, 201, { ETag: etag(created.version) });
   });
-  app.get("/api/blocks/:id", (c) => {
+  route("block_get", (c) => {
     const block = store.block(c.req.param("id"));
     return c.json(block, 200, { ETag: etag(block.version) });
   });
-  app.patch("/api/blocks/:id", async (c) => {
+  route("block_update", async (c, input) => {
     const version = ifMatch(c);
-    const input = parseBlockInput(await c.req.json());
     await validateBlock(input);
     const updated = store.updateBlock(c.req.param("id"), version, input);
     return c.json(updated, 200, { ETag: etag(updated.version) });
   });
-  app.delete("/api/blocks/:id", (c) => {
+  route("block_delete", (c) => {
     store.deleteBlock(c.req.param("id"), ifMatch(c));
     return c.body(null, 204);
   });
 
   // Program entries
-  app.get("/api/channels/:id/programs", (c) => c.json({ items: store.listPrograms(c.req.param("id")) }));
-  app.post("/api/channels/:id/programs", async (c) => {
-    const created = store.createProgram(c.req.param("id"), parseProgramInput(await c.req.json()));
+  route("programs", (c) => c.json({ items: store.listPrograms(c.req.param("id")) }));
+  route("program_create", (c, input) => {
+    const created = store.createProgram(c.req.param("id"), input);
     return c.json(created, 201, { ETag: etag(created.version) });
   });
-  app.get("/api/programs/:id", (c) => {
+  route("program_get", (c) => {
     const program = store.program(c.req.param("id"));
     return c.json(program, 200, { ETag: etag(program.version) });
   });
-  app.patch("/api/programs/:id", async (c) => {
-    const updated = store.updateProgram(c.req.param("id"), ifMatch(c), parseProgramInput(await c.req.json()));
+  route("program_update", (c, input) => {
+    const updated = store.updateProgram(c.req.param("id"), ifMatch(c), input);
     return c.json(updated, 200, { ETag: etag(updated.version) });
   });
-  app.delete("/api/programs/:id", (c) => {
+  route("program_delete", (c) => {
     store.deleteProgram(c.req.param("id"), ifMatch(c));
     return c.body(null, 204);
   });

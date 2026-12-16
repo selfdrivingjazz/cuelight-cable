@@ -135,8 +135,8 @@ export class CuelightClient implements CuelightCatalog {
     return unwrap(await this.api.GET("/operator/me")).scopes;
   }
 
-  async media(id: string): Promise<CuelightMedia | undefined> {
-    return unwrap(await this.api.GET("/media/{mediaId}", { params: { path: { mediaId: id } } }), true);
+  async media(id: string, signal?: AbortSignal): Promise<CuelightMedia | undefined> {
+    return unwrap(await this.api.GET("/media/{mediaId}", { params: { path: { mediaId: id } }, signal, redirect: "error" }), true);
   }
 
   async listMedia(query: { cursor?: string; search?: string; kind?: "file" | "web"; limit?: number }): Promise<CuelightMediaPage> {
@@ -164,10 +164,10 @@ export class CuelightClient implements CuelightCatalog {
   }
 
   /** Streams a media thumbnail; the response is passed through as-is. */
-  async thumbnail(id: string, version?: string): Promise<Response> {
+  async thumbnail(id: string, version?: string, signal?: AbortSignal): Promise<Response> {
     const url = new URL(`${this.apiBase}/media/${encodeURIComponent(id)}/thumbnail`);
     if (version) url.searchParams.set("v", version);
-    return this.send(new Request(url, { headers: { Authorization: `Bearer ${this.token}` } }));
+    return this.send(new Request(url, { headers: { Authorization: `Bearer ${this.token}` }, redirect: "error", signal }));
   }
 }
 

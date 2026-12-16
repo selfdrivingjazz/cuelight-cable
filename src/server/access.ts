@@ -12,7 +12,9 @@ const delegate = z.strictObject({ issuer: z.string().min(1), audience: z.string(
   return key;
 }) });
 const grant = z.strictObject({
-  sha256: digest, deployment: z.uuid(), scopes: z.array(z.enum(["read", "channels", "lineup", "delete", "audit"])).min(1),
+  sha256: digest, deployment: z.uuid(), scopes: z.array(z.enum([
+    "read", "channels", "lineup", "delete", "audit", "schedule", "appearance", "library", "publish", "screens", "deployments",
+  ])).min(1),
   principal: z.union([identity, delegate]), maxRole: role.default("member"),
 });
 const access = z.strictObject({

@@ -1,0 +1,50 @@
+METHOD	PATH	OPERATION	TOOL	SCOPE	ROLE	EFFECT	READ_ONLY	DESTRUCTIVE	IDEMPOTENT	CONTRACT_SHA256
+POST	/mcp	mcp	Streamable HTTP transport	-	-	native	-	-	-	aeb52335648f774f70fcfd3461e241a0bb155e0172f34faac1795e25acc37179
+GET	/api/openapi.json	openapi	API discovery	-	-	native	-	-	-	20826212cbfbdbd45e6c79b4750515cfacb3a48ec2d3e2b6fa912f244b386bc2
+GET	/api/health	health	Process liveness	-	-	native	-	-	-	0904d8274ce4cb52acd5fe4940c2d85397ef7cc8217cf551506bc0964baf3640
+GET	/api/config	config	Editor connection configuration	-	-	native	-	-	-	ae52b0b1c6f0b5c32931252645d73666810bddb992374bba11173b6a94bb4ab0
+GET	/api/cuelight/status	status	Editor operator scopes	-	-	native	-	-	-	477ef8907bb233a7ad5be9a9cb59f904cea6ebaf339c121bbd240d65c156b3f8
+GET	/api/v1/app/media/{id}/content	appContent	Delegated to Cuelight with the screen app token	-	-	native	-	-	-	16cf9d2aa056df0a39f179e3ebdbdbe396face7ad70c97fb381a42c054e3d93d
+GET	/api/v1/app/media/{id}/thumbnail	appThumbnail	Delegated to Cuelight with the screen app token	-	-	native	-	-	-	e252f7de5445702bd62793c0f5d1bc6f08c2607310544b0dc62244d536973d33
+GET	/api/v1/app/remote/events	appEvents	Delegated to Cuelight with the screen app token	-	-	native	-	-	-	82936cb6f58be850c18409cc977d544dc72cf300b3b92ae2087b7652ee294a56
+POST	/api/v1/app/remote/controls	appControls	Delegated to Cuelight with the screen app token	-	-	native	-	-	-	b70095cf2766499aebe4df08362e2735e349467df4a8b678508f5e5d19dbf883
+POST	/api/v1/app/token:renew	appRenew	Delegated to Cuelight with the screen app token	-	-	native	-	-	-	91fe1c02034c8d6fe28efe6802b71b666c4895ede244a59760d0de846f652f36
+GET	/api/deployments/{id}/screen	appScreen	Screen app token only	-	-	native	-	-	-	754426392a6faa67bf61bbf4d0672e3e5c6182d10f4cab045b70fa945f05b36c
+PUT	/api/deployments/{id}/screen	appScreenSet	Screen app token only	-	-	native	-	-	-	d5d0f609bc421318330b15a42887de82268c72daa8cf306c1a571c7b8b8a3b47
+GET	/api/skins	skins	skins	read	member	read	true	false	true	924d1755d0a4b80d1a05c18bacb46d4173c6c29e38b1e79dc234d5537eafc2d9
+GET	/api/cuelight/media	media	media	library	member	read	true	false	true	32fbab8520d8a60b65bb4ce256688aa1b387f5c51364709db659aa1798091ece
+GET	/api/cuelight/media/{id}	media_get	media_get	library	member	read	true	false	true	51fdc2db38f158b6732b4606148aa16eca24cb5cb0af9a1e72ac1f9307f07674
+GET	/api/cuelight/playlists	playlists	playlists	library	member	read	true	false	true	77c1d5b45862ffbe1e5b68f81c3bbb430b2b73bc030f4297371f7741df2131c9
+GET	/api/cuelight/playlists/{id}	playlist_get	playlist_get	library	member	read	true	false	true	4a2c7e3dac48e4ae22ba0de7f13c9153236f920c0d1090bafd33afd3ac950d04
+GET	/api/media/{id}/thumbnail	thumbnail	thumbnail	library	member	read	true	false	true	31991a36b61ba38d0730a644b1a58bee066e8cf92efa2158842df3b6ee612632
+GET	/api/deployments	deployments	deployments	read	member	read	true	false	true	8a3a6b03cd897bf730cde8bfc6472841290528b464dbb450ccdedbee4f7c3e81
+POST	/api/deployments	deployment_create	deployment_create	deployments	organizer	create	false	false	false	97e449fcbc83a87e9ea2da3dfcc19ac495e604935221ceffb327f83abf4a169f
+GET	/api/deployments/{id}	deployment_get	deployment_get	read	member	read	true	false	true	76bd38ae9610f8dffce27f937d1130a9f1208e052eebb59bd1d15d5f6b2069be
+PATCH	/api/deployments/{id}	deployment_update	deployment_update	appearance	member	update	false	false	true	cf05f75bfa02ec0f0be12e9484ddb2234d410caa49cc897d4cd3abfefc7439f3
+DELETE	/api/deployments/{id}	deployment_delete	deployment_delete	deployments	organizer	delete	false	true	true	5f32c6a1ee376acae1e58eda6cf17276a63e0564df78efcc34f16000795c435a
+GET	/api/deployments/{id}/screens/{nodeId}	screen_get	screen_get	screens	member	read	true	false	true	af6cbc81fe50deb640ddaa7e34e7df710d0fb8df6e13b2e2778b92fbccee76de
+PUT	/api/deployments/{id}/screens/{nodeId}	screen_update	screen_update	screens	member	update	false	false	true	0f21c84bb8015feb1b5b512b63499ff684ab12911c958e35b31a6fba2d17027e
+GET	/api/deployments/{id}/presentation	presentation	presentation	read	member	read	true	false	true	2a9ba22e61458d3392b90690b1ec01b601d5a3fa584f1ac8301b2497f4deb204
+POST	/api/deployments/{id}/cuelight-media	guide_publish	guide_publish	publish	organizer	publish	false	false	false	21a9162028e47d094c9545a6ed65079b273b93e783b36b07133cb29fe34ac811
+GET	/api/deployments/{id}/channels	channels	channels	read	member	read	true	false	true	ee537478f3e2992dcf6d2070de314653df9f651e6eee5252a0d54cc333deedd7
+GET	/api/deployments/{id}/channels	channels	channel_audit	audit	organizer	read	true	false	true	ee537478f3e2992dcf6d2070de314653df9f651e6eee5252a0d54cc333deedd7
+POST	/api/deployments/{id}/channels	channel_create	channel_create	channels	member	create	false	false	false	ec3a3cc7f780ee4e5fc986221f7f83f7bd14f8707a1af221104ea57ad4ba7ae4
+GET	/api/channels/{id}	channel_get	channel_get	read	member	read	true	false	true	d3740a18c79c2f14a847ef559935f26e02f466e0d719fa2e8b818e403593751c
+PATCH	/api/channels/{id}	channel_update	channel_update	channels	member	update	false	false	true	f5957878a4ffcde2499d20f2ce3318e362dbd35e82667c703f1798108ce7f58b
+PATCH	/api/channels/{id}	channel_update	channel_standby	delete	member	delete	false	true	true	f5957878a4ffcde2499d20f2ce3318e362dbd35e82667c703f1798108ce7f58b
+PATCH	/api/channels/{id}	channel_update	channel_retire	delete	member	delete	false	true	true	f5957878a4ffcde2499d20f2ce3318e362dbd35e82667c703f1798108ce7f58b
+DELETE	/api/channels/{id}	channel_delete	channel_delete	delete	member	delete	false	true	true	ac87962cfb635fd0b87b3b3eff784305c0a48af67cc02ad4cc783eaebae88202
+GET	/api/channels/{id}/lineup	lineup_get	lineup_get	read	member	read	true	false	true	cd8d4c755ef447e9d00179d0d044494d0ad696eda05b8ac8bb48820880566a33
+POST	/api/channels/{id}/lineup	lineup_add	lineup_add	lineup	member	create	false	false	false	e1572a8646d2fe52564fbad75aedfd727fbae90e57bb986aa4cc84803242bab0
+PUT	/api/channels/{id}/lineup	lineup_reorder	lineup_reorder	lineup	member	update	false	false	true	5c638c3ce936bf219f16e7afcf6ff5fc4dbdcd45d7ba491661c4055ba88b87b9
+DELETE	/api/channels/{id}/lineup/{itemId}	lineup_remove	lineup_remove	delete	member	delete	false	true	true	2a5c8539c8455527a566888ea18ef3e2230cca057457709da6708722b8e5b4f2
+GET	/api/channels/{id}/blocks	blocks	blocks	read	member	read	true	false	true	295750debc9cc918c14ce527444b4dc8b514dde5100b7a0e49f9f4c02eb84d06
+POST	/api/channels/{id}/blocks	block_create	block_create	schedule	member	create	false	false	false	06b3ffb4acbb19953b02c0efa9189341f93620ec2e38bebf824445d6259d5e9d
+GET	/api/blocks/{id}	block_get	block_get	read	member	read	true	false	true	cdb84820026f97d6343d8e7dca8c6f7b24292ec102afa37695c91fcf2ab19b42
+PATCH	/api/blocks/{id}	block_update	block_update	schedule	member	update	false	false	true	1546bef93bc26615ad351d2d183943a18b6207b363e8ee68e6e337c985f0ff58
+DELETE	/api/blocks/{id}	block_delete	block_delete	delete	member	delete	false	true	true	8a4916d16dc14bec8e576b3a5423a67077560d3ea33e6ad89da7efa734390130
+GET	/api/channels/{id}/programs	programs	programs	read	member	read	true	false	true	b6508af582b3b0e6d668929ade02787549707ce1f5afd975a52b02d45bc23e6a
+POST	/api/channels/{id}/programs	program_create	program_create	schedule	member	create	false	false	false	a68fd028bdd8735f2bd534c6870be9981345afa0243945d175b5fb7ce979fdf3
+GET	/api/programs/{id}	program_get	program_get	read	member	read	true	false	true	ae6f4450c9f9f6322246275dafbf511fdc44662338924fc31495053af1fdadca
+PATCH	/api/programs/{id}	program_update	program_update	schedule	member	update	false	false	true	0fdef6c013501ee186ab7e3f1b509960415e7b6581ecca124fc7e028c3e8e4b7
+DELETE	/api/programs/{id}	program_delete	program_delete	delete	member	delete	false	true	true	6a081791e6e09d5ae1e48b554847211990c3fd4e63570e75d424249d10e8f432

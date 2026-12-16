@@ -1,3 +1,8 @@
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { parseAccess } from "./access.ts";
+import { parseDeploymentInput } from "./domain.ts";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -31,10 +36,68 @@ async function harness(options: FakeCuelightOptions = {}, distDir?: string) {
     const text = await response.text();
     return { status: response.status, etag: response.headers.get("ETag"), body: text ? JSON.parse(text) : undefined, contentType: response.headers.get("Content-Type") };
   };
-  return { fake, store, app, call };
+  return { fake, store, app, call, cuelight };
 }
 
 describe("Cable server", () => {
+  it("serves the SDK bounded picker data and publishes only the configured guide with app access", async () => {
+    const mediaId = randomUUID(), playlistId = randomUUID(), fileId = randomUUID();
+    // Cuelight fixtures/v1/media/phase0.jpg (one pixel).
+    const bytes = Buffer.from("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////2wBDAf//////////////////////////////////////////////////////////////////////////////////////wAARCAABAAEDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAX/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIQAxAAAAH/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/9oACAEBAAEFAqf/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oACAEDAQE/AX//xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oACAECAQE/AX//xAAUEAEAAAAAAAAAAAAAAAAAAAAA/9oARWAAAgEBIQA/2gAMAwEAAgADAAAAEP/EABQQAQAAAAAAAAAAAAAAAAAAABD/2gAIAQMBAT8Qf//EABQRAQAAAAAAAAAAAAAAAAAAABD/2gAIAQIBAT8Qf//EABQQAQAAAAAAAAAAAAAAAAAAABD/2gAIAQEAAT8Qf//Z", "base64");
+    const poster = { bytes, type: "image/jpeg", digest: createHash("sha256").update(bytes).digest("hex") };
+    const { store, fake, cuelight } = await harness({
+      media: [{ id: mediaId, kind: "web", title: "News", url: "https://example.org/?private=query", poster: { ...poster, source: "node" } },
+        { id: fileId, kind: "file", title: "File", poster }],
+      playlists: [{ id: playlistId, name: "Rotation", items: [{ id: randomUUID(), mediaId, title: "News", subtitle: "", position: 1, durationSeconds: 600 }] }],
+    });
+    const deployment = store.createDeployment(parseDeploymentInput({ name: "Guide", timezone: "UTC" }));
+    const key = randomBytes(32).toString("hex");
+    const access = parseAccess(JSON.stringify({ editor: randomBytes(32).toString("hex"), grants: [{
+      sha256: createHash("sha256").update(key).digest("hex"), deployment: deployment.id, scopes: ["library", "publish", "schedule", "channels"],
+      maxRole: "organizer", principal: { sub: "editor", name: "Editor", role: "organizer" },
+    }] }));
+    const publicUrl = "https://cable.example.org";
+    const app = createApp({ store, access, cuelight, catalog: new CachedCatalog(cuelight), publicUrl });
+    const { promise, resolve } = Promise.withResolvers<AddressInfo>();
+    servers.push(serve({ fetch: app.fetch, hostname: "127.0.0.1", port: 0 }, resolve));
+    const client = new Client({ name: "sdk", version: "1" });
+    try {
+      await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${(await promise).port}/mcp`),
+        { requestInit: { headers: { Authorization: `Bearer ${key}` } } }));
+      const run = (name: string, args = {}) => client.callTool({ name, arguments: args });
+      const list = await run("media", { kind: "web" });
+      expect(list.structuredContent).toMatchObject({ items: [{ id: mediaId, title: "News" }], page: { nextCursor: null } });
+      expect(JSON.stringify(list)).not.toContain("private=query");
+      expect(JSON.stringify(await run("media_get", { mediaId }))).not.toContain("private=query");
+      expect((await run("playlists")).structuredContent).toMatchObject({ items: [{ name: "Rotation", count: 1 }] });
+      expect((await run("playlist_get", { playlistId })).structuredContent).toMatchObject({ items: [{ mediaId }] });
+      const request = { mediaId: fileId };
+      expect((await run("thumbnail", request)).structuredContent).toEqual({ contentType: "image/jpeg", base64: bytes.toString("base64") });
+      expect((await run("thumbnail", { mediaId })).isError).toBe(true);
+      for (const change of [{ bytes: Buffer.alloc(256 * 1024 + 1) }, { digest: "0".repeat(64) }, { type: "image/svg+xml" },
+          { redirect: `/api/v1/media/${mediaId}/thumbnail` }]) {
+        fake.media.get(fileId)!.poster = { ...poster, ...change };
+        expect((await run("thumbnail", request)).isError).toBe(true);
+      }
+      expect(fake.requests).not.toContain(`GET /api/v1/media/${mediaId}/thumbnail`);
+      expect((await run("guide_publish", { url: "https://example.org/" })).isError).toBe(true);
+      const published = await run("guide_publish");
+      expect(published.structuredContent).toMatchObject({ deployment: { version: 2 }, media: { appAccess: true } });
+      expect((await run("guide_publish")).structuredContent).toEqual(published.structuredContent);
+      const guideId = store.deployment(deployment.id).cuelightMediaId!;
+      expect(fake.media.get(guideId)?.url).toBe(`${publicUrl}/guide/?deployment=${deployment.id}`);
+      const channel = await run("channel_create", { name: "Bookings" });
+      const channelId = store.listChannels(deployment.id)[0]!.id;
+      expect(channel.structuredContent).toMatchObject({ channelId });
+      const block = { startsAt: "2026-10-10T10:00:00Z", endsAt: "2026-10-10T11:00:00Z", mediaId: guideId };
+      expect((await run("block_create", { channelId, block })).isError).toBe(true);
+      expect(store.listBlocks(channelId)).toEqual([]);
+    } finally {
+      await client.close();
+      store.close();
+    }
+  });
+
   it("revalidates guide and editor HTML and caches only content-hashed assets across upgrades", async () => {
     const dir = await mkdtemp(join(tmpdir(), "cable-dist-"));
     const { app, store } = await harness({}, dir);
