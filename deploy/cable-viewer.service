@@ -1,0 +1,15 @@
+[Unit]
+Description=Cable LAN viewer
+
+[Service]
+WorkingDirectory=/data/mars/src/cuelight-cable
+EnvironmentFile=/data/mars/state/cable-viewer/viewer.env
+ExecStart=/data/mars/opt/node/bin/node src/server/viewer-main.ts
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+UMask=0077
+MemoryMax=384M
+
+[Install]
+WantedBy=default.target

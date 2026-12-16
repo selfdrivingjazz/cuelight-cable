@@ -1,5 +1,5 @@
 import * as React from "react";
-import { mediaSources, type CuelightApp } from "./cuelightApp";
+import { mediaSources, type MediaAccess } from "./cuelightApp";
 import { bedSlot, joinOffset, liveOccurrence, playbackKey, type BedSlot } from "./playout";
 import type { Occurrence, OccurrenceBed, Presentation } from "./presentation";
 import { PictureBackground } from "./components/PictureBackground";
@@ -27,7 +27,7 @@ export function useBoundary(endsAt: string | undefined, advance: () => void) {
 }
 
 interface FileSurfaceProps {
-  app?: CuelightApp;
+  app?: MediaAccess;
   occurrence: Occurrence;
   preview?: boolean;
   blur?: boolean;
@@ -115,7 +115,7 @@ export function FileSurface({ app, occurrence, preview, blur, video, muted = fal
   </>;
 }
 
-export function LivePreview({ app, occurrence, presentation }: { app?: CuelightApp; occurrence: Occurrence; presentation: Presentation }) {
+export function LivePreview({ app, occurrence, presentation }: { app?: MediaAccess; occurrence: Occurrence; presentation: Presentation }) {
   const [, redraw] = React.useReducer((value: number) => value + 1, 0);
   const current = liveOccurrence(presentation, occurrence.channelId, Date.now());
   useBoundary(current?.endsAt, redraw);
@@ -132,7 +132,7 @@ export function GalleryOverlay({ occurrence, children }: { occurrence: Occurrenc
   </aside>;
 }
 
-export function useAudioBed(ref: React.RefObject<HTMLAudioElement | null>, bed: OccurrenceBed | undefined, app: CuelightApp | undefined, volume: number, onBlocked: (blocked: boolean) => void) {
+export function useAudioBed(ref: React.RefObject<HTMLAudioElement | null>, bed: OccurrenceBed | undefined, app: MediaAccess | undefined, volume: number, onBlocked: (blocked: boolean) => void) {
   // Scalar schedule identity: metadata refreshes and visual cuts in the same
   // block do not affect the independent audio transport.
   const schedule = React.useMemo(() => bed && JSON.stringify([bed.startsAt, bed.tracks]), [bed]);
@@ -140,8 +140,9 @@ export function useAudioBed(ref: React.RefObject<HTMLAudioElement | null>, bed: 
   React.useLayoutEffect(() => { latest.current = bed; }, [bed]);
   React.useLayoutEffect(() => {
     if (ref.current) {
-      ref.current.volume = volume * (bed?.level ?? 0);
-      ref.current.muted = ref.current.volume === 0;
+      const level = volume * (bed?.level ?? 0);
+      ref.current.volume = level;
+      ref.current.muted = level === 0;
     }
   }, [ref, volume, bed?.level]);
   React.useEffect(() => {

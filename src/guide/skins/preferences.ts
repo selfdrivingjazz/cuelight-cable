@@ -29,7 +29,7 @@ export function usePreferences(query: URLSearchParams, settings?: Presentation, 
   const path = `/api/deployments/${encodeURIComponent(query.get("deployment") ?? "")}/screen`;
   const writes = React.useRef(Promise.resolve());
   React.useEffect(() => {
-    if (query.has("thumbnail")) return;
+    if (query.has("thumbnail") || !query.has("deployment")) return;
     const controller = new AbortController();
     const { signal } = controller;
     void fetch("/api/skins", { signal }).then(async response => {

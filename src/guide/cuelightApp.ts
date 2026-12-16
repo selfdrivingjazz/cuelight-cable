@@ -160,6 +160,21 @@ export interface RemoteEventPage {
 /** The node's active phone-remote session; the guide renders the QR for `url` when `showQr` is set. */
 export type RemoteDescriptor = components["schemas"]["AppRemote"];
 
+/** No screen API, credentials or deployment selection on the dedicated viewer origin. */
+export class ViewerSource implements PresentationSource {
+  async read(): Promise<unknown> {
+    const response = await fetch("/viewer/presentation", { cache: "no-store", redirect: "error" });
+    if (!response.ok) throw new PresentationError("Off air");
+    return response.json();
+  }
+
+  mediaUrl(id: string) {
+    return `${location.origin}/viewer/media/${encodeURIComponent(id)}/content`;
+  }
+}
+
+export type MediaAccess = CuelightApp | ViewerSource;
+
 export interface MediaSources {
   /** What the player loads: file bytes (absent in preview mode, without an app token) or a web page URL. */
   src?: string;
@@ -171,8 +186,9 @@ export interface MediaSources {
  * app token, web pages from their own URL; thumbnails from Cuelight, or the
  * Cable thumbnail proxy in preview mode.
  */
-export function mediaSources(app: CuelightApp | undefined, media: OccurrenceMedia, revision?: string): MediaSources {
+export function mediaSources(app: MediaAccess | undefined, media: OccurrenceMedia, revision?: string): MediaSources {
   if (media.kind === "slate") return {};
+  if (app instanceof ViewerSource) return { src: media.kind === "web" ? media.url : app.mediaUrl(media.mediaId) };
   const live = app && !app.error ? app : undefined;
   const poster = live ? live.mediaUrl(media.mediaId, "thumbnail") : `/api/media/${encodeURIComponent(media.mediaId)}/thumbnail`;
   if (media.kind === "web") return { src: media.url, poster };

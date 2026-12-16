@@ -2,7 +2,8 @@ import * as React from "react";
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, Link, Outlet, useNavigate } from "@tanstack/react-router";
 import { loadPresentation, type Occurrence, type Presentation, type PresentationSource } from "./presentation";
 import { initialRuntimeState, runtimeReducer, type RuntimeAction, type RuntimeState } from "./state";
-import { CableServerSource, GuideLinkError, mediaSources, type CuelightApp, type GuideSession, type RemoteDescriptor, type RemoteEvent } from "./cuelightApp";
+import { CableServerSource, GuideLinkError, mediaSources, ViewerSource, type CuelightApp, type GuideSession, type RemoteDescriptor, type RemoteEvent } from "./cuelightApp";
+import { PhoneGuide, ViewerControls } from "./components/Viewer";
 import { globalRemoteAction } from "./remoteActions";
 import { FileSurface, LivePreview, useAudioBed, useBoundary } from "./playback";
 import { TuneBanner } from "./components/TuneBanner";
@@ -22,6 +23,8 @@ interface RuntimeContextValue {
   dispatch: React.Dispatch<RuntimeAction>;
   /** Cuelight app access; absent in preview mode or once the app token was rejected. */
   app?: CuelightApp;
+  viewer?: ViewerSource;
+  suspended: boolean;
   /** Set when the guide link itself is unusable (no or unknown deployment); retrying cannot help. */
   linkBroken: boolean;
   /** Called when the Cuelight app API rejects the token; the guide falls back to preview mode. */
@@ -77,6 +80,8 @@ export function RuntimeProvider({ children, session, linkError, source }: Runtim
   const [attempt, setAttempt] = React.useState(0);
   const [linkBroken, setLinkBroken] = React.useState(Boolean(linkError));
   const [appLost, setAppLost] = React.useState(false);
+  const viewer = source instanceof ViewerSource ? source : undefined;
+  const [suspended, setSuspended] = React.useState(false);
   const [remote, setRemote] = React.useState<RemoteDescriptor>();
   const dispatch = React.useCallback<React.Dispatch<RuntimeAction>>((action) => {
     if (action.type === "RETRY_REVISION") setAttempt((value) => value + 1);
@@ -99,29 +104,41 @@ export function RuntimeProvider({ children, session, linkError, source }: Runtim
     let cancelled = false;
     reducerDispatch({ type: "START_REVISION_LOAD" });
     void loadPresentation(activeSource).then((value) => {
-      if (!cancelled) reducerDispatch({ type: "SYNC_REVISION", presentation: value });
+      if (cancelled) return;
+      if (viewer) setSuspended(document.hidden);
+      reducerDispatch({ type: "SYNC_REVISION", presentation: value });
     }, (error: unknown) => {
       if (!cancelled) fail(error);
     });
     let refreshing = false;
-    const timer = window.setInterval(() => {
-      if (refreshing) return;
+    const refresh = () => {
+      if (refreshing || (viewer && document.hidden)) return;
       refreshing = true;
       void loadPresentation(activeSource).then((value) => {
-        if (!cancelled) reducerDispatch({ type: "REFRESH_REVISION", presentation: value, now: Date.now() });
+        if (cancelled) return;
+        reducerDispatch({ type: "REFRESH_REVISION", presentation: value, now: Date.now() });
+        if (viewer && !document.hidden) setSuspended(false);
       }, (error: unknown) => {
-        // Transient refresh failures keep the last lineup on screen; a deleted deployment does not.
-        if (!cancelled && error instanceof GuideLinkError) fail(error);
+        if (!cancelled && (viewer || error instanceof GuideLinkError)) fail(error);
       }).finally(() => { refreshing = false; });
-    }, refreshInterval);
+    };
+    // Unmount the transports in the background. On return, renew access and
+    // rejoin both clocks even when the previous cut is still on air.
+    const visibility = () => {
+      if (document.hidden) setSuspended(true);
+      else refresh();
+    };
+    const timer = window.setInterval(refresh, refreshInterval);
+    if (viewer) document.addEventListener("visibilitychange", visibility);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", visibility);
     };
-  }, [activeSource, attempt, fail]);
+  }, [activeSource, attempt, fail, viewer]);
 
   const app = appLost ? undefined : session?.app;
-  return <RuntimeContext.Provider value={{ state, dispatch, app, linkBroken, appRejected, remote, setRemote }}>{children}</RuntimeContext.Provider>;
+  return <RuntimeContext.Provider value={{ state, dispatch, app, viewer, suspended, linkBroken, appRejected, remote, setRemote }}>{children}</RuntimeContext.Provider>;
 }
 
 function presentationOf(state: RuntimeState): Presentation | undefined {
@@ -142,10 +159,10 @@ function occurrenceForState(state: RuntimeState): Occurrence | undefined {
 }
 
 function Shell() {
-  const { state, dispatch, app, appRejected, setRemote } = useRuntime();
+  const { state, dispatch, app, viewer, appRejected, setRemote } = useRuntime();
   const navigate = useNavigate();
   const presentation = presentationOf(state);
-  const [showSplash, setShowSplash] = React.useState(true);
+  const [showSplash, setShowSplash] = React.useState(!viewer);
   const [input] = React.useState(() => new GuideInput());
   const remoteBus = React.useRef<RemoteEventBus>({ input, pending: [], delivering: false, drain: () => undefined });
   const drainRemoteEvents = React.useCallback(() => {
@@ -188,7 +205,7 @@ function Shell() {
   React.useEffect(() => () => {
     if (remoteBus.current.timer) window.clearTimeout(remoteBus.current.timer);
   }, []);
-  return <RemoteEventContext.Provider value={remoteBus}><SkinRoot state={state} app={app}><div className={`legacy-root theme-${presentation?.theme ?? "nebula"}`} data-runtime-state={state.kind} data-mode={app ? "screen" : "preview"}><Outlet /><SplashScreen active={showSplash} /></div></SkinRoot></RemoteEventContext.Provider>;
+  return <RemoteEventContext.Provider value={remoteBus}><SkinRoot state={state} app={app}><div className={`legacy-root theme-${presentation?.theme ?? "nebula"}`} data-runtime-state={state.kind} data-mode={viewer ? "viewer" : app ? "screen" : "preview"}><Outlet /><SplashScreen active={showSplash} /></div></SkinRoot></RemoteEventContext.Provider>;
 }
 
 function SyncState() {
@@ -200,7 +217,8 @@ function SyncState() {
 }
 
 function ErrorState({ onRetry }: { onRetry: () => void }) {
-  const { state, linkBroken } = useRuntime();
+  const { state, linkBroken, viewer } = useRuntime();
+  if (viewer) return <PlayerState title="Off air"><button className="button" onClick={onRetry}>Try again</button></PlayerState>;
   const message = state.kind === "error" ? state.message : undefined;
   if (linkBroken) {
     return (
@@ -228,9 +246,9 @@ function EmptyState() {
 }
 
 function GuidePage() {
-  const { state, dispatch, app, remote } = useRuntime();
+  const { state, dispatch, app, viewer, remote, suspended } = useRuntime();
   const { remoteQr } = useScreenContext();
-  const { skin, preferences, setView, view } = React.useContext(GuideStyle)!;
+  const { skin, scale, preferences, setView, view } = React.useContext(GuideStyle)!;
   const input = React.useContext(RemoteEventContext)!.current.input;
   const navigate = useNavigate();
   const presentation = "presentation" in state ? state.presentation : undefined;
@@ -274,21 +292,22 @@ function GuidePage() {
   if (state.kind === "empty-lineup") return <EmptyState />;
   if (state.kind === "diagnostics") return <DiagnosticsPage />;
   if (!presentation) return <SyncState />;
+  if (viewer && scale.narrow) return <PhoneGuide presentation={presentation} selected={selectedId} tune={tuneChannel} />;
   return <LegacyGuide
     presentation={presentation}
     selectedChannelId={selectedId}
     offline={state.kind === "stale-offline" || presentation.revision.stale}
-    mediaSources={(media) => mediaSources(app, media)}
-    renderPreview={(occurrence) => <LivePreview app={app} occurrence={occurrence} presentation={presentation} />}
+    mediaSources={(media) => mediaSources(app ?? viewer, media)}
+    renderPreview={(occurrence) => !suspended && <LivePreview app={app ?? viewer} occurrence={occurrence} presentation={presentation} />}
     remoteURL={remote?.url}
     showQR={!remoteQr && remote?.showQr}
-    onSelectChannel={(channel) => selectChannel(channel.id)}
+    onSelectChannel={(channel) => viewer ? tuneChannel(channel.id) : selectChannel(channel.id)}
     onTune={(occurrence) => tuneChannel(occurrence.channelId)}
   />;
 }
 
 function PlayerPage() {
-  const { state, dispatch } = useRuntime();
+  const { state, dispatch, suspended } = useRuntime();
   const navigate = useNavigate();
   const advance = React.useCallback(() => dispatch({ type: "ADVANCE_LIVE", now: Date.now() }), [dispatch]);
   const back = React.useCallback(() => {
@@ -297,13 +316,14 @@ function PlayerPage() {
   }, [dispatch, navigate]);
   const ready = React.useCallback(() => dispatch({ type: "PLAYER_READY" }), [dispatch]);
   const fail = React.useCallback(() => dispatch({ type: "PLAYER_FAILED", message: "The programme could not be played." }), [dispatch]);
-  useBoundary("occurrence" in state ? state.occurrence.endsAt : undefined, advance);
+  useBoundary(!suspended && "occurrence" in state ? state.occurrence.endsAt : undefined, advance);
   React.useEffect(() => {
     if (state.kind === "ready") void navigate({ to: "/" });
     if (state.kind === "warming") dispatch({ type: "ARTIFACT_READY" });
   }, [dispatch, navigate, state.kind]);
   if (state.kind === "boot" || state.kind === "revision-loading" || state.kind === "warming") return <SyncState />;
   if (state.kind === "error") return <ErrorState onRetry={() => dispatch({ type: "RETRY_REVISION" })} />;
+  if (suspended) return <SyncState />;
   if (state.kind === "player-failure") return <PlayerState title="Playback unavailable" detail={state.message}><button className="button" type="button" onClick={() => dispatch({ type: "RETRY_PLAYER" })}>Try again</button><button className="button secondary" type="button" onClick={back}>Guide</button></PlayerState>;
   if (state.kind !== "player-opening" && state.kind !== "player-ready") return <PlayerState title="No programme selected"><Link className="button" to="/">Guide</Link></PlayerState>;
   return <PlayerSurface occurrence={state.occurrence} presentation={state.presentation} ready={state.kind === "player-ready"} onReady={ready} onExpired={advance} onFailure={fail} onBack={back} />;
@@ -317,26 +337,32 @@ function PlayerSurface({ occurrence, presentation, ready, onReady, onExpired, on
   const { skin, preferences } = React.useContext(GuideStyle)!;
   const gallery = useScreenContext().galleryMode ?? presentation.gallery ?? false;
   const [volume, setVolume] = React.useState(100);
-  const [muted, setMuted] = React.useState(false);
+  const { app, viewer, dispatch } = useRuntime();
+  const access = app ?? viewer;
+  const [muted, setMuted] = React.useState(Boolean(viewer));
   const [blockedVideoKey, setBlockedVideoKey] = React.useState<string>();
   const [blockedBed, setBlockedBed] = React.useState(false);
   const video = React.useRef<HTMLVideoElement>(null);
   const audio = React.useRef<HTMLAudioElement>(null);
-  const { app } = useRuntime();
   const { frame, connect, forward } = useControlBridge(app, occurrence);
   const key = playbackKey(occurrence);
   const blockedVideo = blockedVideoKey === key;
-  const bed = app ? occurrence.audioBed : undefined;
+  const bed = access ? occurrence.audioBed : undefined;
   const bedBlocked = Boolean(bed && blockedBed);
   const programMuted = muted || occurrence.muted || bed?.policy === "replace";
-  useAudioBed(audio, bed, app, muted ? 0 : volume / 100, setBlockedBed);
+  useAudioBed(audio, bed, access, muted ? 0 : volume / 100, setBlockedBed);
   const enableAudio = React.useCallback(() => {
-    if (blockedVideo && video.current) {
+    // iOS requires play/unmute in the actual gesture, not a subsequent effect.
+    if (viewer) setMuted(false);
+    if ((blockedVideo || viewer) && video.current && !occurrence.muted && bed?.policy !== "replace") {
       const element = video.current;
-      element.muted = Boolean(programMuted);
-      void element.play().then(() => setBlockedVideoKey(undefined), () => { element.muted = true; });
+      element.muted = !viewer && muted;
+      void element.play().then(() => setBlockedVideoKey(undefined), () => {
+        element.muted = true;
+        setBlockedVideoKey(key);
+      });
     }
-    if (bedBlocked && audio.current) {
+    if ((bedBlocked || viewer) && bed && audio.current) {
       // On explicit activation, catch up with the bed clock rather than playing
       // the position at which autoplay was denied.
       const element = audio.current;
@@ -346,9 +372,10 @@ function PlayerSurface({ occurrence, presentation, ready, onReady, onExpired, on
         const elapsed = Math.max(0, (now - slot.startsAt) / 1000);
         element.currentTime = Number.isFinite(element.duration) ? Math.min(elapsed, Math.max(0, element.duration - 0.05)) : elapsed;
       }
-      void element.play().then(() => setBlockedBed(false), () => undefined);
+      if (viewer) element.muted = bed.level === 0;
+      void element.play().then(() => setBlockedBed(false), () => setBlockedBed(true));
     }
-  }, [bed, bedBlocked, blockedVideo, programMuted]);
+  }, [bed, bedBlocked, blockedVideo, key, muted, occurrence.muted, viewer]);
   const handleRemote = React.useCallback((event: RemoteEvent) => {
     if (forward(event)) return;
     if (event.type !== "key") return;
@@ -368,13 +395,28 @@ function PlayerSurface({ occurrence, presentation, ready, onReady, onExpired, on
           else { connect(); onReady(); }
         }} />
       </WebStage>
-    : <FileSurface key={`${key}:${Boolean(app)}`} app={app} occurrence={occurrence} blur={blur} video={video} muted={programMuted || blockedVideo} volume={volume / 100 * ((occurrence.volume ?? 100) / 100)} onReady={onReady} onExpired={onExpired} onFailure={onFailure} onBlocked={() => setBlockedVideoKey(key)} />;
+    : <FileSurface key={`${key}:${Boolean(access)}`} app={access} occurrence={occurrence} blur={blur} video={video} muted={programMuted || blockedVideo} volume={volume / 100 * ((occurrence.volume ?? 100) / 100)} onReady={onReady} onExpired={onExpired} onFailure={onFailure} onBlocked={() => setBlockedVideoKey(key)} />;
+  const change = (direction: 1 | -1) => {
+    const rows = presentation.channels;
+    const index = rows.findIndex(c => c.id === occurrence.channelId);
+    const now = Date.now();
+    for (let step = 1; step < rows.length; step++) {
+      const row = rows[(index + direction * step + rows.length) % rows.length]!;
+      const next = liveOccurrence(presentation, row.id, now);
+      if (next) {
+        dispatch({ type: "TUNE_LIVE", occurrence: next });
+        return;
+      }
+    }
+  };
+  const silent = muted || blockedVideo || bedBlocked;
   const band = gallery && occurrence.media.kind === "web";
   return <section className="player-surface" data-band={band || undefined} aria-label="Cable player">
     <div className="player-viewport">{media}</div>
     <audio ref={audio} preload="auto" />
     <TuneBanner key={occurrence.channelId} occurrence={occurrence} presentation={presentation} skin={skin} settings={preferences} ready={ready} gallery={gallery} />
-    {(blockedVideo || bedBlocked) && <button type="button" className="button cable-enable-audio" onClick={enableAudio}>Enable audio</button>}
+    {viewer ? <ViewerControls back={onBack} change={change} toggle={silent ? enableAudio : () => setMuted(true)} silent={silent} />
+      : (blockedVideo || bedBlocked) && <button type="button" className="button cable-enable-audio" onClick={enableAudio}>Enable audio</button>}
   </section>;
 }
 

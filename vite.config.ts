@@ -7,6 +7,7 @@ const root = import.meta.dirname;
 export default defineConfig({
   plugins: [react()],
   build: {
+    manifest: true,
     rollupOptions: {
       input: { editor: resolve(root, "index.html"), guide: resolve(root, "guide/index.html") },
     },

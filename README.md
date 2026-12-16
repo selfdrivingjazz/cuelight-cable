@@ -54,6 +54,66 @@ media item).
 | `PORT` | `4190` | Listen port. |
 | `HOST` | `127.0.0.1` | Listen address. Use `0.0.0.0` so screens on the LAN can load the guide. |
 
+### Watch on a private LAN
+
+Run `node src/server/viewer-main.ts` from the built checkout as a **separate**
+service, never on the editor origin. The viewer listens only on `127.0.0.1:4191`.
+At its HTTPS root, tap a channel to tune live, **Sound on** to listen, and **Guide**
+to return. Reopening a background tab rejoins the current program. Unapproved
+web pages, including games, show a slate. Approved sites load in the viewer's
+browser and must permit framing.
+
+Use a private directory (0700), a separate environment file (0600), and a new
+Cuelight operator with **only** `media_read`. Never reuse the editor's bearer.
+For the example user unit `deploy/cable-viewer.service`, the one-time issuance
+command on the control host (as the service user) is:
+
+```bash
+set -eo pipefail
+umask 077
+dir=/data/mars/state/cable-viewer
+install -d -m 700 "$dir"
+test ! -e "$dir/token"
+systemd-run --user --quiet --wait --pipe --collect \
+  -p EnvironmentFile=/data/mars/state/cuelight/cuelight-control.env \
+  -- /data/mars/opt/cuelight/current/cuelight-control admin token create \
+  --actor-name cable-viewer --scopes media_read |
+  jq -er '.secret | select(type=="string" and length>0)' > "$dir/token.new"
+mv "$dir/token.new" "$dir/token"
+```
+
+Example `viewer.env` in that directory:
+
+```ini
+VIEWER_DEPLOYMENT=5d76d1d2-770d-4cee-ba3c-c79473920ea5
+VIEWER_CABLE_URL=http://127.0.0.1:4190
+VIEWER_CONTROL_URL=https://saturn.tail59f599.ts.net:8470
+VIEWER_CA_FILE=/data/mars/state/cuelight/tls/server-root.pem
+VIEWER_TOKEN_FILE=/data/mars/state/cable-viewer/token
+VIEWER_WEB_FILE=/data/mars/state/cable-viewer/weather.json
+VIEWER_MBIT=100
+```
+
+Omit `VIEWER_CA_FILE` for publicly trusted control and `VIEWER_WEB_FILE` to
+disable web programs. The latter is a JSON array of reviewed, exact HTTPS URLs,
+including their queries. Include only public, credential-free URLs on external
+origins you trust. Restart the viewer after changing the files or guide build.
+Stopping the viewer does not stop the private Cable or control services.
+
+On a dedicated TLS host, restrict source networks to the LAN and overwrite
+`X-Real-IP` from the socket peer. Forward only query-free GET/HEAD for `/`,
+`/assets/*`, `/skins/*`, `/viewer/presentation` and `/viewer/media/<id>/content`
+to 4191. Preserve cookies and byte ranges. Deny everything else, omit request
+URLs and headers from logs, and never fall back to the editor or control.
+Use a dedicated hostname: cookies are not scoped to ports.
+
+Guide refresh grants a three-minute, IP-bound HttpOnly cookie. The viewer checks
+each requested file against the selected deployment's current three-minute
+playout window (cached for 15 seconds) and pins its content digest. The limits
+are 180 requests/minute and six simultaneous media transfers per IP, 48 transfers
+in total and `VIEWER_MBIT` Mbit/s aggregate media throughput (default 100).
+Only publish content cleared for all viewers on that network.
+
 ### Agent access
 
 Set `CABLE_ACCESS` to private JSON with `editor` (a SHA-256 hex digest) and
