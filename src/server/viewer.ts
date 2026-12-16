@@ -6,7 +6,7 @@ import { extname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { gzipSync } from "node:zlib";
-import { request, type Dispatcher } from "undici";
+import { getGlobalDispatcher, interceptors, request, type Dispatcher } from "undici";
 import type { Presentation } from "./presentation.ts";
 import { viewerByteLimit, viewerLineup, viewerWindowMs, type ViewerFile } from "./viewer-lineup.ts";
 
@@ -69,9 +69,9 @@ function finish(res: ServerResponse, status: number, text = "") {
 
 // Count decoded bytes, not Content-Length: private Cable streams gzip and an
 // older server may ignore the projection parameter. Cancel at the first excess.
-async function boundedJSON(response: Response, limit: number): Promise<unknown> {
-  if (!response.ok || !response.body) {
-    await response.body?.cancel();
+async function boundedJSON(response: Dispatcher.ResponseData, limit: number): Promise<unknown> {
+  if (response.statusCode !== 200) {
+    await response.body.dump({ limit: 1024 });
     throw new Error("Off air");
   }
   const decoder = new TextDecoder();
@@ -118,13 +118,16 @@ export function createViewer(options: ViewerOptions) {
   const pageCsp = `default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; frame-src ${[...frameOrigins].join(" ") || "'none'"}`;
   const pace = throttle(options.bytesPerSecond);
   const auth = { authorization: `Bearer ${token}`, "accept-encoding": "identity" };
+  // Fetch forbids Cable's default port (4190). request doesn't follow redirects;
+  // decode before applying the byte budget, including for compressed responses.
+  const projection = getGlobalDispatcher().compose(interceptors.decompress({ maxSize: viewerByteLimit }));
   async function readGuide() {
     const signal = AbortSignal.timeout(12_000);
-    const me = await fetch(`${control}/api/v1/operator/me`, { dispatcher, signal, headers: auth, redirect: "error" });
+    const me = await request(`${control}/api/v1/operator/me`, { dispatcher, signal, headers: auth });
     const { scopes } = await boundedJSON(me, 64 * 1024) as { scopes: string[] };
     if (!scopes || scopes.length !== 1 || scopes[0] !== "media_read") throw new Error("Expected media_read only");
-    const response = await fetch(`${upstream.origin}/api/deployments/${deployment}/viewer-presentation`, {
-      headers: { authorization: `Bearer ${cableToken}` }, redirect: "error", signal,
+    const response = await request(`${upstream.origin}/api/deployments/${deployment}/viewer-presentation`, {
+      headers: { authorization: `Bearer ${cableToken}`, "accept-encoding": "gzip" }, dispatcher: projection, signal,
     });
     const source = await boundedJSON(response, viewerByteLimit) as Presentation;
     const { files, guide } = viewerLineup(source, web, Date.now());
@@ -153,7 +156,7 @@ export function createViewer(options: ViewerOptions) {
     const type = headers["content-type"];
     const validType = typeof type === "string" && (file.mime === "audio" ? /^audio\/[\w.+-]+$/.test(type) : type === file.mime);
     if (![200, 206].includes(statusCode) || !validType || headers.etag !== `"${file.digest}"`) {
-      body.destroy();
+      await body.dump({ limit: 1024 });
       return finish(res, statusCode === 416 ? 416 : 502, "Off air");
     }
     for (const key of ["content-type", "content-length", "accept-ranges", "content-range", "etag"]) {

@@ -2,6 +2,7 @@ import { once } from "node:events";
 import { gzipSync } from "node:zlib";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import { Agent, buildConnector, getGlobalDispatcher, setGlobalDispatcher } from "undici";
 import { afterEach, expect, it, vi } from "vitest";
 import { createViewer } from "./viewer.ts";
 
@@ -41,15 +42,20 @@ async function station() {
       { ...cut, media: { kind: "web", mediaId: "game", url: "https://private.example/game" } }],
   };
   const held = new Set<ServerResponse>();
-  const state = { offline: false, oversized: false, scopes: ["media_read"], hold: false, etag: '"digest"', upstream: [] as string[] };
+  const state = { offline: false, oversized: false, redirect: false, scopes: ["media_read"], hold: false, etag: '"digest"', upstream: [] as string[] };
   const upstream = await listen(createServer((req, res) => {
     state.upstream.push(req.url!);
     if (req.url === "/api/deployments/mars/viewer-presentation" && req.headers.authorization === "Bearer private-cable" && !state.offline) {
+      if (state.redirect) return res.writeHead(302, { Location: "/unexpected" }).end();
       if (state.oversized) {
         // Valid JSON with a tiny compressed Content-Length. The decoded stream
         // must be rejected before it can grant an otherwise playable station.
         res.setHeader("Content-Encoding", "gzip");
         return res.end(gzipSync(JSON.stringify(guide) + " ".repeat(8 * 1024 * 1024)));
+      }
+      if (req.headers["accept-encoding"] === "gzip") {
+        res.setHeader("Content-Encoding", "gzip");
+        return res.end(gzipSync(JSON.stringify(guide)));
       }
       return res.end(JSON.stringify(guide));
     }
@@ -66,8 +72,8 @@ async function station() {
     if (req.headers.range === "bytes=1-2") return res.writeHead(206, { "Content-Range": "bytes 1-2/4" }).end("bc");
     res.end("abcd");
   }));
-  const start = (deployment: string) => listen(createViewer({
-    cable: upstream, control: upstream, deployment, token: "private", cableToken: "private-cable", web: new Set([weather]), bytesPerSecond: 12500000,
+  const start = (deployment: string, cable = upstream) => listen(createViewer({
+    cable, control: upstream, deployment, token: "private", cableToken: "private-cable", web: new Set([weather]), bytesPerSecond: 12500000,
     assets: new Map([["/", { data: Buffer.from("guide"), type: "text/html" }]]),
   }));
   const base = await start("mars");
@@ -77,8 +83,34 @@ async function station() {
     expect(result.status).toBe(200);
     return result.headers.get("set-cookie")!.split(";")[0]!;
   }
-  return { state, guide, held, get, start, grant };
+  return { state, guide, held, get, start, grant, upstream };
 }
+
+it("reads the compressed guide on Cable's Fetch-blocked default port without following redirects", async () => {
+  const { start, upstream, state } = await station();
+  // Exercise the real origin and HTTP client without reserving a developer's 4190.
+  const previous = getGlobalDispatcher();
+  const connect = buildConnector({});
+  const agent = new Agent({ connect(options, callback) {
+    return connect(options.port === "4190" ? { ...options, port: new URL(upstream).port } : options, callback);
+  } });
+  setGlobalDispatcher(agent);
+  try {
+    const base = await start("mars", "http://127.0.0.1:4190");
+    const response = await fetch(base + presentation);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ channels: [{ id: "live" }] });
+    state.redirect = true;
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 16_000);
+    const denied = await fetch(base + presentation);
+    expect(denied.status).toBe(503);
+    expect(denied.headers.has("set-cookie")).toBe(false);
+    expect(state.upstream).not.toContain("/unexpected");
+  } finally {
+    setGlobalDispatcher(previous);
+    await agent.close();
+  }
+});
 
 it("serves only exact paths and methods; no private fallthrough", async () => {
   const { get, state } = await station();
