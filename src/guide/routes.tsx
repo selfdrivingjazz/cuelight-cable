@@ -125,7 +125,6 @@ export function RuntimeProvider({ children, session, linkError, source }: Runtim
       void loadPresentation(activeSource).then((value) => {
         if (cancelled) return;
         if (viewer) setSuspended(document.hidden);
-        setOffline(!navigator.onLine);
         reducerDispatch(loaded
           ? { type: "REFRESH_REVISION", presentation: value, now: Date.now(), holdChannel: Boolean(window.cuelightAssets && session?.app && value.assetRevision) }
           : { type: "SYNC_REVISION", presentation: value });
@@ -134,12 +133,16 @@ export function RuntimeProvider({ children, session, linkError, source }: Runtim
         if (cancelled) return;
         if (!loaded || viewer || error instanceof GuideLinkError) fail(error);
         if (session?.app && window.cuelightAssets && !(error instanceof GuideLinkError)) {
-          setOffline(true);
+          // A broken schedule says nothing about the current site's health.
           retry = window.setTimeout(refresh, 15_000);
         }
       }).finally(() => { refreshing = false; });
     };
     const disconnected = () => setOffline(true);
+    const connected = () => {
+      setOffline(false);
+      refresh();
+    };
     refresh();
     // Unmount the transports in the background. On return, renew access and
     // rejoin both clocks even when the previous cut is still on air.
@@ -151,14 +154,14 @@ export function RuntimeProvider({ children, session, linkError, source }: Runtim
     if (viewer) document.addEventListener("visibilitychange", visibility);
     if (session?.app && window.cuelightAssets) {
       window.addEventListener("offline", disconnected);
-      window.addEventListener("online", refresh);
+      window.addEventListener("online", connected);
     }
     return () => {
       cancelled = true;
       window.clearTimeout(retry);
       window.clearInterval(timer);
       window.removeEventListener("offline", disconnected);
-      window.removeEventListener("online", refresh);
+      window.removeEventListener("online", connected);
       document.removeEventListener("visibilitychange", visibility);
     };
   }, [activeSource, attempt, fail, session, viewer]);
@@ -489,7 +492,7 @@ function WebProgram({ frame, url, title, assets, onReady, onFailure }: {
 }) {
   const isolated = Boolean(window.cuelightAssets) && new URL(url).origin === location.origin;
   const source = sandboxSource(url, location.origin, isolated);
-  const { visible, onLoad } = useFrameHealth(source, assets, onReady, onFailure);
+  const { frameName, visible, onLoad } = useFrameHealth(source, assets, onReady, onFailure);
   const sandbox = isolated
     ? "allow-scripts allow-forms allow-pointer-lock" : "allow-scripts allow-same-origin allow-forms allow-pointer-lock";
   React.useEffect(() => {
@@ -509,7 +512,7 @@ function WebProgram({ frame, url, title, assets, onReady, onFailure }: {
       window.clearTimeout(timer);
     };
   }, [frame]);
-  return <iframe ref={frame} className="player-content-media player-web" style={{ visibility: visible ? "visible" : "hidden" }}
+  return <iframe ref={frame} name={frameName} className="player-content-media player-web" style={{ visibility: visible ? "visible" : "hidden" }}
     src={source} title={title} tabIndex={-1} allow="autoplay; fullscreen" sandbox={sandbox} onLoad={onLoad} />;
 }
 

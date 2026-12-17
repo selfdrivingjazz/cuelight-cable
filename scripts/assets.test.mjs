@@ -62,6 +62,7 @@ test("native guide plays cached cuts across an outage, slates misses and rejoins
   };
   const nominations = [], network = [];
   let reachable = true;
+  let scheduleFailure;
   let probes = 0;
   await page.clock.install({ time: new Date(start - 1000) });
   await page.clock.pauseAt(new Date(start));
@@ -69,7 +70,7 @@ test("native guide plays cached cuts across an outage, slates misses and rejoins
     if (parent !== window) return;
     window.resolved = [];
     const listeners = new Set();
-    window.failNavigation = origin => listeners.forEach(callback => callback(origin));
+    window.failNavigation = failure => listeners.forEach(callback => callback(failure));
     window.cuelightAssets = {
       async resolveAsset(id, revision) {
         window.resolved.push([id, revision]);
@@ -95,7 +96,7 @@ test("native guide plays cached cuts across an outage, slates misses and rejoins
       nominations.push(request.postDataJSON());
       return route.fulfill({ status: 204 });
     }
-    if (path.endsWith("/presentation")) return route.fulfill({ json: lineup });
+    if (path.endsWith("/presentation")) return route.fulfill(scheduleFailure ?? { json: lineup });
     if (path.endsWith("/signals:sequence")) return route.fulfill({ json: { seq: 10 } });
     if (path.endsWith("/signals:exchange")) return;
     if (path.endsWith("/events")) return;
@@ -158,13 +159,27 @@ test("native guide plays cached cuts across an outage, slates misses and rejoins
   await player.locator("iframe").waitFor();
   assert.ok(probes > 0);
   assert.deepEqual(nominations.at(-1), { channelId: "Weather" });
-  // An HTTP failure reported by the native child-frame observer overrides load.
+  const weather = player.locator("iframe");
+  const frameName = await weather.getAttribute("name");
+  assert.match(frameName, /^[0-9a-f]{32}$/);
+  // A failing schedule is independent of an already healthy programme.
+  for (const failure of [{ status: 500 }, { json: { invalid: true } }]) {
+    scheduleFailure = failure;
+    const refreshed = page.waitForResponse(r => r.url().endsWith("/presentation"));
+    await page.clock.fastForward(60_000);
+    assert.equal((await refreshed).status(), failure.status ?? 200);
+    assert.equal(await weather.getAttribute("name"), frameName);
+  }
+  // A same-origin failure belonging to another frame cannot cancel this one.
+  await page.evaluate(() => window.failNavigation({ origin: "https://forecast.test", frameName: "f".repeat(32) }));
+  assert.equal(await weather.getAttribute("name"), frameName);
+  // A failure after a redirect still belongs to this navigation.
   const reported = page.waitForRequest(request => {
     if (!request.url().endsWith("/signals:exchange")) return false;
     const { state } = request.postDataJSON();
     return state.state === "error" && state.channel?.name === "Weather";
   });
-  await page.evaluate(() => window.failNavigation("https://forecast.test"));
+  await page.evaluate(frameName => window.failNavigation({ origin: "https://redirect.test", frameName }), frameName);
   await Promise.all([slate.waitFor(), reported]);
   assert.equal(await page.locator("iframe").count(), 0);
   reachable = false;
@@ -172,7 +187,11 @@ test("native guide plays cached cuts across an outage, slates misses and rejoins
   await slate.waitFor();
   reachable = true;
   await page.clock.fastForward(15_000);
-  await player.locator("iframe").waitFor();
+  await weather.waitFor();
+  const retried = await weather.getAttribute("name");
+  assert.notEqual(retried, frameName);
+  await page.evaluate(frameName => window.failNavigation({ origin: "https://forecast.test", frameName }), frameName);
+  assert.equal(await weather.getAttribute("name"), retried);
   await page.keyboard.press("PageUp");
   await player.locator('iframe[src$="/game/"]').waitFor();
   const game = page.frames().find(frame => frame.url().endsWith("/game/"));
@@ -183,4 +202,95 @@ test("native guide plays cached cuts across an outage, slates misses and rejoins
   await page.context().setOffline(false);
   await player.locator('iframe[src$="/game/"]').waitFor();
   assert.deepEqual(errors, []);
+});
+
+test("after five minutes offline, expired video and bed handles renew in place", async t => {
+  const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
+  t.after(() => server.close());
+  const browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(4000);
+  await page.clock.install({ time: new Date(start - 1000) });
+  await page.clock.pauseAt(new Date(start));
+  // A seekable ten-minute PCM track for both HTML media elements. Revoking
+  // a handle forces a real failed byte request, not a synthetic error event.
+  await page.addInitScript(() => {
+    const size = 600 * 8000;
+    const bytes = new Uint8Array(size + 44).fill(128);
+    const view = new DataView(bytes.buffer);
+    const tag = (offset, text) => bytes.set(new TextEncoder().encode(text), offset);
+    tag(0, "RIFF");
+    view.setUint32(4, size + 36, true);
+    tag(8, "WAVEfmt ");
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, 8000, true);
+    view.setUint32(28, 8000, true);
+    view.setUint16(32, 1, true);
+    view.setUint16(34, 8, true);
+    tag(36, "data");
+    view.setUint32(40, size, true);
+    const file = new Blob([bytes], { type: "audio/wav" });
+    window.resolved = [];
+    window.cuelightAssets = {
+      async resolveAsset(id, revision) {
+        const url = URL.createObjectURL(file);
+        window.resolved.push({ id, revision, url });
+        return url;
+      },
+    };
+  });
+  const song = "b".repeat(64);
+  const lineup = {
+    assetRevision: "first", revision: { id: "a", digest: "a", generatedAt: at(0), timezone: "UTC", stale: false },
+    bridge: { protocolVersion: "2", state: "online" }, theme: "nebula", channels: channels.slice(0, 1), blocks: [],
+    occurrences: [{ ...cut("film", 0, 600), seekPolicy: "restart",
+      audioBed: { startsAt: at(0), level: 0.7, policy: "mix", tracks: [{ mediaId: "bed", durationSeconds: 600, artifactRevision: song }] } }],
+  };
+  const network = [];
+  await page.route("**/api/**", route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/content")) network.push(path);
+    if (path.endsWith("/presentation")) return route.fulfill({ json: lineup });
+    if (path.endsWith("/signals:exchange") || path.endsWith("/events")) return;
+    return route.fulfill({ json: { seq: 1, items: [] } });
+  });
+  await page.goto(`${server.resolvedUrls.local[0]}guide/?deployment=guide#cuelight-token=app-token&cuelight-api=https://control.test/api/v1`);
+  await page.locator('[data-runtime-state="ready"]').waitFor();
+  await page.context().setOffline(true);
+  await page.keyboard.press("Enter");
+  await page.locator('[data-runtime-state="player-ready"]').waitFor();
+  await page.waitForFunction(() => document.querySelector("audio")?.readyState >= 2);
+  await page.clock.fastForward(301_000);
+  const expired = await page.evaluate(async () => {
+    const elements = [document.querySelector("video"), document.querySelector("audio")];
+    const urls = elements.map(element => element.src);
+    await Promise.all(elements.map((element, index) => {
+      element.pause();
+      const seek = Promise.withResolvers();
+      element.addEventListener("seeked", seek.resolve, { once: true });
+      element.currentTime = index === 0 ? 257 : 301;
+      return seek.promise;
+    }));
+    window.resolved.length = 0;
+    for (const element of elements) {
+      URL.revokeObjectURL(element.src);
+      element.load();
+    }
+    return urls;
+  });
+  await page.waitForFunction(old => ["video", "audio"].every((tag, i) => {
+    const item = document.querySelector(tag);
+    return item && item.src !== old[i] && item.readyState >= 2 && !item.paused && !item.seeking;
+  }), expired, { polling: 20 });
+  const result = await page.evaluate(() => ({
+    video: document.querySelector("video").currentTime, bed: document.querySelector("audio").currentTime,
+    resolved: window.resolved.map(({ id, revision }) => [id, revision]).sort(),
+  }));
+  assert.deepEqual(result.resolved, [["bed", song], ["film", digest]]);
+  assert.ok(result.video >= 256.9 && result.video < 261, JSON.stringify(result));
+  assert.ok(result.bed >= 300.9 && result.bed < 305, JSON.stringify(result));
+  assert.deepEqual(network, []);
 });

@@ -28,6 +28,10 @@ export function useBoundary(endsAt: string | undefined, advance: () => void) {
   }, [endsAt, advance]);
 }
 
+// A long programme can outlive multiple local handles. Bound renewal during
+// an error burst so an unreadable file still falls through to streaming.
+const renewalCooldown = 10_000;
+
 interface FileSurfaceProps {
   app?: MediaAccess;
   assets?: AssetAccess;
@@ -54,6 +58,9 @@ export function FileSurface({ app, assets, occurrence, preview, blur, video, mut
   const fallbackVideo = React.useRef<HTMLVideoElement>(null);
   const videoRef = video ?? fallbackVideo;
   const started = React.useRef(false);
+  const position = React.useRef(0);
+  const recovering = React.useRef<MediaSources | undefined>(undefined);
+  const renewAfter = React.useRef(0);
   const deadline = React.useRef<number | undefined>(undefined);
   const unavailable = () => {
     if (preview) setMissing(true);
@@ -98,9 +105,21 @@ export function FileSurface({ app, assets, occurrence, preview, blur, video, mut
     window.clearTimeout(deadline.current);
     if (!expired()) onReady?.();
   };
-  const failed = () => {
+  const failed = async () => {
     window.clearTimeout(deadline.current);
-    if (expired()) return;
+    if (recovering.current === sources || expired()) return;
+    recovering.current = sources;
+    if (videoRef.current?.currentTime) position.current = videoRef.current.currentTime;
+    if (sources.local && assets && file && performance.now() >= renewAfter.current) {
+      renewAfter.current = performance.now() + renewalCooldown;
+      const fresh = await localAsset(assets, file, artifactRevision);
+      if (recovering.current !== sources || expired()) return;
+      if (fresh && fresh !== sources.src) {
+        started.current = false;
+        setSources({ src: fresh, local: true });
+        return;
+      }
+    }
     if (assets?.offline) return unavailable();
     const next = mediaSources(app, occurrence.media, occurrence.artifactRevision);
     // The old grant may expire during a range request on a long programme.
@@ -117,14 +136,18 @@ export function FileSurface({ app, assets, occurrence, preview, blur, video, mut
   };
   React.useLayoutEffect(() => {
     watch();
-    return () => window.clearTimeout(deadline.current);
+    return () => {
+      recovering.current = undefined;
+      window.clearTimeout(deadline.current);
+    };
   }, [file, sources.src]);
   const start = (element: HTMLVideoElement) => {
     if (started.current) return;
     const offset = joinOffset(occurrence, Date.now(), element.duration);
     if (offset === undefined) { onExpired(); return; }
     started.current = true;
-    if (offset > 0) element.currentTime = offset;
+    const resume = position.current || offset;
+    if (resume > 0) element.currentTime = resume;
     const playing = () => { if (element.isConnected) ready(); };
     void element.play().then(playing, (error: unknown) => {
       if (!element.isConnected || expired()) return;
@@ -142,6 +165,9 @@ export function FileSurface({ app, assets, occurrence, preview, blur, video, mut
   if (occurrence.media.kind === "video" && sources.src) {
     return <>
       <video key={sources.src} ref={videoRef} className={className} src={sources.src} poster={poster} preload="auto" playsInline muted={muted || preview} loop={occurrence.loop ?? false} onLoadedMetadata={(event) => start(event.currentTarget)} onError={failed}
+        onTimeUpdate={file ? event => {
+          if (event.currentTarget.readyState > 0) position.current = event.currentTarget.currentTime;
+        } : undefined}
         onWaiting={watch} onPlaying={() => window.clearTimeout(deadline.current)} />
       {blur && <PictureBackground key={`blur:${sources.src}`} source={videoRef} />}
     </>;
@@ -152,7 +178,7 @@ export function FileSurface({ app, assets, occurrence, preview, blur, video, mut
     // Weather pages need their own storage. Never give an embedded page
     // that shares Cable's origin script access to the parent.
     const external = new URL(web).origin !== location.origin;
-    return <iframe className={className} title={occurrence.title} src={web} tabIndex={-1} inert
+    return <iframe name={frame.frameName} className={className} title={occurrence.title} src={web} tabIndex={-1} inert
       onLoad={frame.onLoad} style={{ visibility: frame.visible ? "visible" : "hidden" }}
       sandbox={external ? "allow-scripts allow-same-origin" : "allow-scripts"} allow="autoplay 'none'" referrerPolicy="no-referrer" />;
   }
@@ -208,6 +234,8 @@ export function useAudioBed(ref: React.RefObject<HTMLAudioElement | null>, bed: 
     let slot: BedSlot | undefined;
     let timer: number | undefined;
     let local = false;
+    let renewing = false;
+    let renewAfter = 0;
     let retry: number | undefined;
     const clear = () => {
       element.muted = true;
@@ -219,6 +247,8 @@ export function useAudioBed(ref: React.RefObject<HTMLAudioElement | null>, bed: 
     };
     const select = async (next: BedSlot) => {
       window.clearTimeout(retry);
+      renewing = false;
+      renewAfter = 0;
       const { mediaId, artifactRevision } = next.track;
       if (assets) clear();
       const cached = assets && await localAsset(assets, mediaId, artifactRevision);
@@ -250,15 +280,28 @@ export function useAudioBed(ref: React.RefObject<HTMLAudioElement | null>, bed: 
         if (active && error instanceof DOMException && error.name === "NotAllowedError") onBlocked(true);
       });
     };
-    const recover = () => {
-      if (!slot) return;
-      const url = app.mediaUrl(slot.track.mediaId, "content", slot.track.artifactRevision);
+    const recover = async () => {
+      if (!slot || renewing) return;
+      const current = slot;
+      const { mediaId, artifactRevision } = current.track;
+      if (assets && local && performance.now() >= renewAfter) {
+        renewing = true;
+        renewAfter = performance.now() + renewalCooldown;
+        const fresh = await localAsset(assets, mediaId, artifactRevision);
+        if (!active || current !== slot) return;
+        renewing = false;
+        if (fresh && fresh !== element.src) {
+          // loaded() rejoins this independent bed at its wall-clock position.
+          element.src = fresh;
+          return;
+        }
+      }
+      const url = app.mediaUrl(mediaId, "content", artifactRevision);
       if (!assets?.offline && (local || url !== element.src)) {
         local = false;
         element.src = url;
       } else if (assets) {
         clear();
-        const current = slot;
         if (!assets.offline) retry = window.setTimeout(() => void select(current), 15_000);
       }
     };

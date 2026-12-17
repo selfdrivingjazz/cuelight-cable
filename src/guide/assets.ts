@@ -1,9 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CuelightApp } from "./cuelightApp";
 
 interface AssetBridge {
   resolveAsset(id: string, sha256: string): Promise<string | null>;
-  onFrameFailure(callback: (origin: string) => void): () => void;
+  onFrameFailure(callback: (failure: { frameName: string; origin: string }) => void): () => void;
 }
 
 declare global {
@@ -57,6 +57,12 @@ export function useNominations(app: CuelightApp | undefined, deploymentId: strin
 export function useFrameHealth(url: string | undefined, assets: AssetAccess | undefined, ready: () => void, failed: () => void) {
   const callbacks = useRef({ ready, failed });
   const [visible, setVisible] = useState(!assets);
+  // Match the direct child through redirects, not a site shared by several
+  // frames. A retry mounts a new frame, so late failures cannot take it down.
+  const bridge = assets?.bridge;
+  const frameName = useMemo(() => url && bridge
+    ? Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, "0")).join("")
+    : undefined, [url, bridge]);
   const loaded = useRef<() => void>(() => {});
   useLayoutEffect(() => { callbacks.current = { ready, failed }; });
   useLayoutEffect(() => {
@@ -65,7 +71,6 @@ export function useFrameHealth(url: string | undefined, assets: AssetAccess | un
     let navigated = false;
     let healthy = false;
     const controller = new AbortController();
-    const { origin } = new URL(url);
     const fail = () => {
       if (!active) return;
       active = false;
@@ -80,7 +85,7 @@ export function useFrameHealth(url: string | undefined, assets: AssetAccess | un
       callbacks.current.ready();
     };
     loaded.current = () => { navigated = true; reveal(); };
-    const unsubscribe = assets.bridge.onFrameFailure(site => { if (site === origin) fail(); });
+    const unsubscribe = assets.bridge.onFrameFailure(failure => { if (failure.frameName === frameName) fail(); });
     const probe = async () => {
       if (!active) return;
       if (assets.offline || !navigator.onLine) return fail();
@@ -102,6 +107,6 @@ export function useFrameHealth(url: string | undefined, assets: AssetAccess | un
       window.clearTimeout(deadline);
       window.clearInterval(timer);
     };
-  }, [assets, url]);
-  return { visible, onLoad: assets ? () => loaded.current() : ready };
+  }, [assets, url, frameName]);
+  return { frameName, visible, onLoad: assets ? () => loaded.current() : ready };
 }
