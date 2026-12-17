@@ -4,7 +4,8 @@ import { loadPresentation, type Occurrence, type Presentation, type Presentation
 import { initialRuntimeState, runtimeReducer, type RuntimeAction, type RuntimeState } from "./state";
 import { CableServerSource, GuideLinkError, mediaSources, ViewerSource, type CuelightApp, type GuideSession, type RemoteDescriptor, type RemoteEvent } from "./cuelightApp";
 import { PhoneGuide, ViewerControls } from "./components/Viewer";
-import { globalRemoteAction } from "./remoteActions";
+import { globalRemoteAction, type GlobalRemoteAction } from "./remoteActions";
+import { useTuning } from "./tuning";
 import { FileSurface, LivePreview, useAudioBed, useBoundary } from "./playback";
 import { TuneBanner } from "./components/TuneBanner";
 import { WebStage } from "./components/WebStage";
@@ -179,24 +180,28 @@ function Shell() {
     }, 75);
   }, []);
   remoteBus.current.drain = drainRemoteEvents;
-  const relayRemoteEvent = React.useCallback((event: RemoteEvent) => {
+  const apply = React.useCallback((action: GlobalRemoteAction) => {
     input.pause();
     setShowSplash(false);
-    const action = event.type === "key" && presentation ? globalRemoteAction(presentation, state, event.key) : undefined;
-    if (action?.type === "guide") {
+    if (action.type === "guide") {
       dispatch({ type: "BACK_TO_GUIDE" });
       void navigate({ to: "/" });
       return;
     }
-    if (action?.type === "tune") {
+    if (action.type === "tune") {
       dispatch({ type: "TUNE_LIVE", occurrence: action.occurrence });
       void navigate({ to: "/player" });
-      return;
     }
-    if (action?.type === "off-air") return;
+  }, [dispatch, input, navigate]);
+  useTuning(app, state, apply, appRejected);
+  const relayRemoteEvent = React.useCallback((event: RemoteEvent) => {
+    const action = event.type === "key" && presentation ? globalRemoteAction(presentation, state, event.key) : undefined;
+    if (action) return apply(action);
+    input.pause();
+    setShowSplash(false);
     remoteBus.current.pending.push(event);
     remoteBus.current.drain();
-  }, [dispatch, input, navigate, presentation, state]);
+  }, [apply, input, presentation, state]);
   useRemoteInput(app, relayRemoteEvent, setRemote, appRejected);
   useKeyboardRemote(relayRemoteEvent);
   React.useEffect(() => {

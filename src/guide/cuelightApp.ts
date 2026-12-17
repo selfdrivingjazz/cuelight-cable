@@ -136,9 +136,17 @@ export class CuelightApp {
     return `${this.api}/app/media/${encodeURIComponent(mediaId)}/${part}?${query}`;
   }
 
+  async tuning(report: components["schemas"]["TuningReport"], signal: AbortSignal): Promise<components["schemas"]["TuningCommand"] | null> {
+    const response = await this.fetcher(`${this.api}/app/remote/tuning`, { method: "POST", cache: "no-store", credentials: "omit",
+      headers: { ...this.headers(), "Content-Type": "application/json" }, body: JSON.stringify(report), signal });
+    if (response.status === 401 || response.status === 403) throw this.reject();
+    if (!response.ok) throw new Error(`Remote tuning returned HTTP ${response.status}.`);
+    return (await response.json()).command;
+  }
+
   /** One long-poll of the screen's remote events. */
   async remoteEvents(after: number, waitSeconds: number, signal: AbortSignal): Promise<RemoteEventPage> {
-    const response = await this.fetcher(`${this.api}/app/remote/events?after=${after}&waitSeconds=${waitSeconds}`, { cache: "no-store", credentials: "omit", headers: this.headers(), signal });
+    const response = await this.fetcher(`${this.api}/app/remote/events?after=${after}&waitSeconds=${waitSeconds}&tuning=1`, { cache: "no-store", credentials: "omit", headers: this.headers(), signal });
     if (response.status === 401 || response.status === 403) throw this.reject();
     if (!response.ok) throw new Error(`Remote events returned HTTP ${response.status}.`);
     const page = await response.json() as Partial<components["schemas"]["AppRemoteEventPage"]>;

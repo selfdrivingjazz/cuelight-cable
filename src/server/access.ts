@@ -1,7 +1,7 @@
 import { createHash, createPublicKey, randomUUID, timingSafeEqual, verify } from "node:crypto";
 import { z } from "zod";
 import type { Store } from "./store.ts";
-import { controlImport, type ImportMedia } from "./control-import.ts";
+import { controlClient, type ImportMedia, type ControlScreen } from "./control-import.ts";
 
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const role = z.enum(["member", "organizer"]);
@@ -13,7 +13,7 @@ const delegate = z.strictObject({ issuer: z.string().min(1), audience: z.string(
 }) });
 const grant = z.strictObject({
   sha256: digest, deployment: z.uuid(), scopes: z.array(z.enum([
-    "read", "channels", "lineup", "delete", "audit", "schedule", "appearance", "library", "publish", "screens", "deployments",
+    "read", "channels", "lineup", "delete", "audit", "schedule", "appearance", "library", "publish", "screens", "deployments", "tune",
   ])).min(1),
   principal: z.union([identity, delegate]), maxRole: role.default("member"),
 });
@@ -25,15 +25,15 @@ const access = z.strictObject({
   const keys = [a.editor, a.scheduler?.sha256, ...a.grants.map(g => g.sha256)];
   return new Set(keys).size === keys.length;
 });
-export type Access = z.output<typeof access> & { importMedia?: ImportMedia };
+export type Access = z.output<typeof access> & { importMedia?: ImportMedia; controlScreen?: ControlScreen };
 export type Grant = Access["grants"][number];
 export type ViewerGrant = z.output<typeof localGrant>;
 export interface Actor { id: string; name: string; organizer: boolean; via: string; correlation: string }
 export class Denied extends Error {}
 
 export function parseAccess(raw: string, importer?: string): Access {
-  const importMedia = importer === undefined ? undefined : controlImport(importer);
-  try { return { ...access.parse(JSON.parse(raw)), importMedia }; }
+  const client = importer === undefined ? undefined : controlClient(importer);
+  try { return { ...access.parse(JSON.parse(raw)), ...client }; }
   catch { throw new Error("Invalid CABLE_ACCESS configuration"); }
 }
 

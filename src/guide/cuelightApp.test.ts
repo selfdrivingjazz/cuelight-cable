@@ -132,7 +132,7 @@ describe("remote events", () => {
       ], nextSequence: 6, remote: { url: "https://cue.example/r/2", showQr: true, expiresAt: new Date().toISOString() } });
     });
     const page = await app.remoteEvents(4, 25, new AbortController().signal);
-    expect(url).toBe("https://cue.example/api/v1/app/remote/events?after=4&waitSeconds=25");
+    expect(url).toBe("https://cue.example/api/v1/app/remote/events?after=4&waitSeconds=25&tuning=1");
     expect(init).toMatchObject({ credentials: "omit", cache: "no-store", headers: { Authorization: "Bearer tok" } });
     expect(page.next).toBe(6);
     expect(page.events[0]).toEqual({ sequence: 5, type: "control", revision: "fixture-revision", controlId: "door", value: "east" });

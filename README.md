@@ -170,6 +170,7 @@ The gateway bearer alone cannot execute a tool.
 | `schedule` | Create and edit bookings and standalone program entries. |
 | `appearance` | Edit guide settings including skin, banner, fit and scroller. Replacing bumper pools or metadata maps requires an organizer. |
 | `screens` | Read and replace overrides for one node UUID on this deployment. |
+| `tune` | Change one screen’s channel or read its current Cable view. |
 | `library` | Browse media and playlists, including file posters up to 256 KiB. Web captures stay off MCP. |
 | `delete` | Retire, restore, set standby or delete a channel; remove individual bookings, programs and lineup items. Members can only do this to their own work, up to five operations per minute. |
 | `audit` | Organizer: `channel_audit` shows the last 100 changes and failed attempts in this deployment or on one channel. |
@@ -185,6 +186,16 @@ cuts; pass `nextFrom` as `from` for the next page. Library lists use
 For `screen_update`, use version 0 for a screen without saved choices and
 `settings: {}` to restore inheritance. Running guides refresh within a minute.
 `skins` lists installed IDs; installing a package is a local operation.
+
+Use `tune` with `{"node":"mars37","channel":"DooM tv"}` or a channel number.
+Instead of `channel`, pass `direction` (`up`, `down` or `guide`). If the
+screen isn't on Cable this replaces its assignment with the published guide.
+Check `confirmed` or call `now_playing` with `{"node":"mars37"}`. A pending
+command expires after 45 seconds; a report older than 25 seconds is unknown.
+The editor API uses `POST /api/deployments/{id}/tune` with the same body and
+`GET /api/deployments/{id}/now-playing?node=mars37`. Give the signed control
+bridge below a `tune` scope with `cableMediaId` pinned to the published app.
+Reload screens still running an older guide. Phone input can stay off.
 
 Use `channels` for versions and `lineup_add` for repeating half-hour slots.
 Pass an existing `mediaId` or a public HTTPS video or page as `webUrl`.

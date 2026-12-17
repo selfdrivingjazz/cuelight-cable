@@ -16,6 +16,7 @@ export interface Context {
   catalog: CuelightCatalog;
   cuelight: CuelightClient;
   importMedia?: Access["importMedia"];
+  controlScreen?: Access["controlScreen"];
   signal: AbortSignal;
   withGuide(deployment: Deployment): Deployment & { guideUrl: string };
   skins(): Promise<SkinOption[]>;
@@ -34,14 +35,15 @@ interface Change {
   after?: RecordVersion;
   parent?: string;
   attempted?: Record<string, unknown>;
+  nodeId?: string;
 }
 export function audit(store: Store, actor: Actor | undefined, deployment: string, operation: string,
-  outcome: "ok" | "failed" | "denied", { before, after, parent, attempted }: Change) {
+  outcome: "ok" | "failed" | "denied", { before, after, parent, attempted, nodeId }: Change) {
   const resource = attempted && z.uuid().safeParse(attempted.blockId ?? attempted.programId ?? attempted.nodeId ?? attempted.channelId ?? attempted.deploymentId).data;
   const version = attempted && z.int().min(operation === "screen_update" ? 0 : 1).safeParse(attempted.version).data;
   store.db.prepare(`INSERT INTO cable_audit(at,actor,origin,operation,deployment,resource,previous_version,version,outcome,correlation,attempted_version,parent)
     VALUES (unixepoch(),?,?,?,?,?,?,?,?,?,?,?)`).run(actor?.id ?? null, actor?.via ?? "unverified", operation, deployment,
-    after?.id ?? before?.id ?? resource ?? null, before?.version ?? null, after?.version ?? null,
+    after?.id ?? before?.id ?? nodeId ?? resource ?? null, before?.version ?? null, after?.version ?? null,
     outcome, actor?.correlation ?? randomUUID(), version ?? null, parent ?? null);
 }
 
@@ -109,6 +111,33 @@ export async function executeAction(ctx: Context, deployment: string, actor: Act
     audit(store, actor, deployment, op, "ok", { before, after, parent });
   }
   switch (op) {
+    case "now_playing":
+    case "tune": {
+      const mediaId = current.cuelightMediaId;
+      if (!ctx.controlScreen || !mediaId) throw new ValidationError("node", "Remote tuning is not configured for this guide.");
+      let key: string | undefined, channelId: string | undefined;
+      if (op === "tune") {
+        if (input.direction) {
+          key = { up: "ChannelUp", down: "ChannelDown", guide: "Guide" }[input.direction];
+        } else {
+          const normalize = (s: string) => s.normalize("NFKC").trim().toLowerCase().replace(/\s+/g, " ");
+          const query = normalize(String(input.channel));
+          const matches = store.listChannels(deployment).filter(c => c.enabled &&
+            (/^\d+$/.test(query) ? c.number === Number(query) : normalize(c.name) === query));
+          if (matches.length !== 1) throw new ValidationError("channel", matches.length ? "Use the channel number." : "No active channel matches.");
+          const channel = matches[0]!;
+          key = `ChannelNumber:${channel.number}`;
+          channelId = channel.id;
+        }
+      }
+      const result = await ctx.controlScreen(actor, { node: input.node, mediaId, key, channelId }, ctx.signal);
+      audit(store, actor, deployment, op, "ok", { nodeId: result.nodeId, parent: channelId ?? result.channel?.id ?? key });
+      if (result.state === "unsupported") result.message = "This screen’s Cable guide is too old for remote tuning. Reload the guide.";
+      if (result.state === "pending") result.message = "Waiting for the screen. Check now_playing before trying again.";
+      if (result.state === "unknown") result.message = "No recent report from this screen.";
+      if (result.state === "error") result.message = "The screen could not play this channel.";
+      return result;
+    }
     case "skins": return { items: await ctx.skins() };
     case "deployments": return { items: [withGuide(current)] };
     case "deployment_get": return withGuide(current);

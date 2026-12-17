@@ -38,6 +38,38 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     return page;
   };
 
+  await t.test("a cold guide receives one channel command, reports actual playback and returns to the grid", async () => {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(4000);
+    await page.clock.setFixedTime(new Date(start));
+    await page.route("**/presentation", route => route.fulfill({ json: lineup }));
+    await page.route("**/api/skins", route => route.fulfill({ json: { items: [] } }));
+    await page.route("**/deployments/screen/screen", route => route.fulfill({ json: {} }));
+    await page.route("**/media/site/thumbnail?*", route => route.fulfill({ status: 404 }));
+    await page.route("**/remote/events?*", route => route.request().url().includes("waitSeconds=0")
+      ? route.fulfill({ json: { events: [], nextSequence: 0 } }) : undefined);
+    await page.route("**/remote/controls", route => route.fulfill({ status: 204 }));
+    await page.route("https://forecast.test/", route => route.fulfill({ contentType: "text/html", body: "Forecast" }));
+    const reports = [];
+    const returned = page.waitForRequest(r => r.url().endsWith("/remote/tuning") && r.postDataJSON().ack === "2");
+    await page.route("**/remote/tuning", async route => {
+      const report = route.request().postDataJSON();
+      reports.push(report);
+      if (!report.ack) return route.fulfill({ json: { command: { id: "1", key: "ChannelNumber:2", channelId: "Forecast" } } });
+      if (report.ack === "1" && report.state === "playing") return route.fulfill({ json: { command: { id: "2", key: "Guide" } } });
+      if (report.ack === "2") return route.fulfill({ json: { command: null } });
+    });
+    await page.goto(`${server.resolvedUrls.local[0]}guide/?deployment=screen#cuelight-token=test&cuelight-api=https://cue.test`);
+    await returned;
+    assert.equal(reports[0].state, "guide");
+    const playing = reports.find(r => r.state === "playing");
+    assert.equal(playing.ack, "1");
+    assert.equal(playing.channel.number, 2);
+    assert.equal(playing.program, "Local weather");
+    assert.equal(reports.at(-1).state, "guide");
+    await page.close();
+  });
+
   await t.test("the default bar expires after four seconds and stays gone across the next ad", async () => {
     const page = await open();
     const transition = page.locator(".tune-transition"), bar = page.locator(".tune-banner");

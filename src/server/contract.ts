@@ -23,6 +23,15 @@ const remove = { ...editor, match: true, status: 204 } as const;
 const screenView = z.object({ nodeId: z.uuid(), version: z.int().nonnegative(), settings: overridesSchema });
 const screenPath = "/api/deployments/:id/screens/:nodeId";
 const screenApp = "/api/deployments/:id/screen";
+const screenQuery = z.strictObject({ node: z.string().trim().min(1).max(200).describe("Exact screen name or node ID") });
+const tuneRequest = screenQuery.extend({
+  channel: z.union([z.int().min(1).max(9999), z.string().trim().min(1).max(100)]).optional(),
+  direction: z.enum(["up", "down", "guide"]).optional(),
+}).refine(input => (input.channel === undefined) !== (input.direction === undefined));
+export const screenStatus = z.object({ node: z.string(), nodeId: z.uuid(), confirmed: z.boolean(),
+  state: z.enum(["guide", "playing", "opening", "error", "unknown", "not_assigned", "unsupported", "pending"]),
+  channel: z.object({ id: z.string(), number: z.int(), name: z.string() }).optional(),
+  program: z.string().optional(), message: z.string().optional() });
 const lineupPath = "/api/channels/:id/lineup";
 const lineupSource = z.strictObject({ mediaId: z.uuid(), title: id.max(100).optional() });
 const lineupOrder = z.strictObject({ order: z.array(z.uuid()).min(1).max(100) });
@@ -47,6 +56,7 @@ export const routes = {
   appThumbnail: { ...app, method: "GET", path: "/api/v1/app/media/:id/thumbnail", native: protocol, result: "binary" },
   appEvents: { ...app, method: "GET", path: "/api/v1/app/remote/events", native: protocol, result: passthrough },
   appControls: { ...app, method: "POST", path: "/api/v1/app/remote/controls", native: protocol, body: passthrough, status: 204 },
+  appTuning: { ...app, method: "POST", path: "/api/v1/app/remote/tuning", native: protocol, body: passthrough, result: passthrough },
   appRenew: { ...app, method: "POST", path: "/api/v1/app/token:renew", native: protocol, result: passthrough },
   appScreen: { ...app, ...read, method: "GET", path: screenApp, result: overridesSchema },
   appScreenSet: { ...app, ...read, method: "PUT", path: screenApp, match: false, body: overridesSchema, status: 204 },
@@ -61,6 +71,8 @@ export const routes = {
   deployment_get: { ...read, method: "GET", path: "/api/deployments/:id", result: deploymentView },
   deployment_update: { ...update, method: "PATCH", path: "/api/deployments/:id", body: deploymentBody, result: deploymentView },
   deployment_delete: { ...remove, method: "DELETE", path: "/api/deployments/:id" },
+  tune: { ...editor, method: "POST", path: "/api/deployments/:id/tune", body: tuneRequest, result: screenStatus },
+  now_playing: { ...editor, method: "GET", path: "/api/deployments/:id/now-playing", query: screenQuery, result: screenStatus },
   screen_get: { ...editor, ...read, method: "GET", path: screenPath, result: screenView },
   screen_update: { ...update, method: "PUT", path: screenPath, body: overridesSchema, result: screenView },
   presentation: { method: "GET", path: "/api/deployments/:id/presentation", query: z.strictObject({}), result: schema.presentationView },
@@ -103,11 +115,13 @@ const mediaId = z.uuid();
 const blockId = z.uuid();
 const programId = z.uuid();
 type Scope = Grant["scopes"][number];
-type Effect = "read" | "create" | "update" | "delete" | "publish";
+type Effect = "read" | "create" | "update" | "delete" | "publish" | "tune";
 function operation<T extends z.ZodObject>(route: RouteName, scope: Scope, effect: Effect, description: string, input: T, role: "member" | "organizer" = "member") {
   return { route, scope, effect, description, input, role };
 }
 export const operations = {
+  tune: operation("tune", "tune", "tune", "Tune one screen. Give either channel (number or exact name) or direction (up, down, guide). Replaces non-Cable content. Only confirmed=true verifies the change.", tuneRequest),
+  now_playing: operation("now_playing", "tune", "read", "Read the screen’s current Cable channel and program or guide state.", screenQuery),
   channels: operation("channels", "read", "read", "List numbers, now and next. Pass nextOffset as offset for more. Pass channelId to see the ordered lineup and item IDs.", z.strictObject({ channelId: channelId.optional(), ...list })),
   channel_get: operation("channel_get", "read", "read", "Read channel settings and version.", z.strictObject({ channelId })),
   channel_create: operation("channel_create", "channels", "create", "Create an empty channel. Omit number to take the first free slot (default 2–99).", z.strictObject({ ...fields, first: range.optional(), last: range.optional(), standby: z.boolean().optional() })),
@@ -152,6 +166,6 @@ export const names = Object.keys(operations) as Operation[];
 export const tools: Tool[] = names.map(name => {
   const { description, input, role, effect } = operations[name];
   return { name, description, inputSchema: z.toJSONSchema(input, { io: "input" }) as Tool["inputSchema"],
-    _meta: { "mcp/role": role }, annotations: { readOnlyHint: effect === "read", destructiveHint: effect === "delete",
-      idempotentHint: effect !== "create" && effect !== "publish" } };
+    _meta: { "mcp/role": role }, annotations: { readOnlyHint: effect === "read", destructiveHint: effect === "delete" || effect === "tune",
+      idempotentHint: effect !== "create" && effect !== "publish" && effect !== "tune" } };
 });

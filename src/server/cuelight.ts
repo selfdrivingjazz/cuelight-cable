@@ -94,13 +94,13 @@ export class CuelightClient implements CuelightCatalog {
     const { method } = request;
     const media = (method === "GET" || method === "HEAD") && /^\/api\/v1\/app\/media\/[\w-]+\/(content|thumbnail)$/.test(url.pathname);
     const events = method === "GET" && url.pathname === "/api/v1/app/remote/events";
-    const controls = method === "POST" && url.pathname === "/api/v1/app/remote/controls";
+    const controls = method === "POST" && (url.pathname === "/api/v1/app/remote/controls" || url.pathname === "/api/v1/app/remote/tuning");
     const renew = method === "POST" && url.pathname === "/api/v1/app/token:renew";
     if (!media && !events && !controls && !renew) return new Response(null, { status: 404 });
 
     const target = new URL(this.apiBase);
     target.pathname = url.pathname;
-    for (const key of media ? ["v"] : events ? ["after", "waitSeconds"] : []) {
+    for (const key of media ? ["v"] : events ? ["after", "waitSeconds", "tuning"] : []) {
       const value = url.searchParams.get(key);
       if (value !== null) target.searchParams.set(key, value);
     }

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "./app.ts";
 import { parseAccess } from "./access.ts";
 import { CuelightClient } from "./cuelight.ts";
-import type { ImportMedia } from "./control-import.ts";
+import type { ControlScreen, ImportMedia } from "./control-import.ts";
 import { parseChannelInput, parseDeploymentInput } from "./domain.ts";
 import { buildPresentation } from "./presentation.ts";
 import { Store } from "./store.ts";
@@ -12,12 +12,12 @@ const hash = (key: string) => createHash("sha256").update(key).digest("hex");
 const keys = generateKeyPairSync("ed25519");
 const stores: Store[] = [];
 afterEach(() => { vi.useRealTimers(); for (const s of stores.splice(0)) s.close(); });
-function harness(importMedia?: ImportMedia) {
+function harness(importMedia?: ImportMedia, controlScreen?: ControlScreen) {
   const store = new Store(":memory:");
   stores.push(store);
   const deployment = store.createDeployment(parseDeploymentInput({ name: "Mars Cable", timezone: "America/Los_Angeles" }));
   const other = store.createDeployment(parseDeploymentInput({ name: "Other", timezone: "UTC" }));
-  const scopes = ["read", "channels", "lineup", "delete", "audit", "schedule", "appearance", "library", "publish", "screens", "deployments"];
+  const scopes = ["read", "channels", "lineup", "delete", "audit", "schedule", "appearance", "library", "publish", "screens", "deployments", "tune"];
   const issuer = "https://example.org";
   const audience = "http://127.0.0.1:4190/mcp";
   const access = parseAccess(JSON.stringify({ editor: hash("editor"), scheduler: { sha256: hash("scheduler"), deployment: deployment.id }, grants: [
@@ -30,6 +30,7 @@ function harness(importMedia?: ImportMedia) {
       publicKey: keys.publicKey.export({ type: "spki", format: "der" }).toString("base64url") } },
   ] }));
   access.importMedia = importMedia;
+  access.controlScreen = controlScreen;
   const cuelight = new CuelightClient({ url: "http://localhost", token: "unused" });
   const catalog = { media: async (id: string) => ({ id, kind: "file" as const, title: "Clip", durationSeconds: 600,
     tags: [], appAccess: false, version: 1, createdBy: "a", updatedBy: "a", createdAt: "", updatedAt: "", assetId: id,
@@ -47,6 +48,33 @@ function harness(importMedia?: ImportMedia) {
 }
 
 describe("Cable MCP", () => {
+  it("resolves enabled channels before sending an attributed, deployment-bound screen command", async () => {
+    const node = "Room", nodeId = randomUUID(), mediaId = randomUUID();
+    const send = vi.fn<ControlScreen>().mockResolvedValue({ node, nodeId, state: "guide", confirmed: true });
+    const { store, deployment, rpc } = harness(undefined, send);
+    store.setDeploymentCuelightMedia(deployment.id, mediaId);
+    const { channelId } = await rpc("alice", "channel_create", { name: "DooM tv", number: 66 });
+    const input = { node, channel: " DOOM  TV " };
+    expect(await rpc("author", "tune", input)).toHaveProperty("error");
+    for (const args of [{ node }, { node, channel: 999 }, { ...input, direction: "up" }, { ...input, mediaId }]) {
+      expect(await rpc("bob", "tune", args)).toHaveProperty("error");
+    }
+    expect(send).not.toHaveBeenCalled();
+    for (const channel of [input.channel, 66, "66"]) {
+      await rpc("bob", "tune", { node, channel });
+      expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ name: "bob" }), { node, mediaId, key: "ChannelNumber:66", channelId }, expect.any(AbortSignal));
+    }
+    expect(store.db.prepare("SELECT actor,parent FROM cable_audit WHERE resource=? AND operation='tune' LIMIT 1").get(nodeId))
+      .toMatchObject({ actor: JSON.stringify(["local", "bob"]), parent: channelId });
+    for (const [direction, key] of Object.entries({ up: "ChannelUp", down: "ChannelDown", guide: "Guide" })) {
+      await rpc("bob", "tune", { node, direction });
+      expect(send).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ node, mediaId, key }), expect.anything());
+    }
+    send.mockResolvedValue({ node, nodeId, state: "unsupported", confirmed: false });
+    expect(await rpc("bob", "now_playing", { node })).toMatchObject({ confirmed: false, message: expect.stringContaining("too old") });
+    await rpc("alice", "channel_retire", { channelId, version: 1 });
+    expect(await rpc("bob", "tune", input)).toHaveProperty("error");
+  });
   it("intersects scope, direct role, and delegated requester role on every page and call", async () => {
     const { rpc, issuer, audience, store, deployment } = harness();
     async function names(token: string) {

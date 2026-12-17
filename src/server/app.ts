@@ -4,7 +4,7 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { builtins, packageLimit, parsePackage, skinId, type ScreenOverrides, type SkinOption } from "./shared/manifest.ts";
 import { z } from "zod";
-import { routes, type RouteName, type Route } from "./contract.ts";
+import { operations, routes, type RouteName, type Route } from "./contract.ts";
 import { openapi, params } from "./openapi.ts";
 import { serveStatic } from "@hono/node-server/serve-static";
 import type { HttpBindings } from "@hono/node-server";
@@ -28,7 +28,7 @@ import type { Store } from "./store.ts";
 import { authenticates, Denied, type Access, type ViewerGrant } from "./access.ts";
 import { effectiveBlocks } from "./rotation.ts";
 import { executeChannel, mcpRequest } from "./mcp.ts";
-import type { ChannelCall } from "./mcp-actions.ts";
+import { executeAction, type ChannelCall } from "./mcp-actions.ts";
 
 export interface AppOptions {
   access?: Access;
@@ -155,7 +155,8 @@ export function createApp({ store, cuelight, catalog, publicUrl, distDir, access
     });
   }
 
-  const services = { store, catalog, cuelight, withGuide, validateBed, validateBlock, validatePools, validateSkin, setScreen, skins };
+  const services = { store, catalog, cuelight, withGuide, validateBed, validateBlock, validatePools, validateSkin, setScreen, skins,
+    controlScreen: access?.controlScreen };
 
   app.onError((error, c) => errorResponse(c, error));
 
@@ -211,7 +212,13 @@ export function createApp({ store, cuelight, catalog, publicUrl, distDir, access
   }
   route("skins", async c => c.json({ items: await skins() }));
   route("config", (c) => c.json({ publicUrl, cuelightApi: cuelight.apiBase }));
-  for (const key of ["appContent", "appThumbnail", "appEvents", "appControls", "appRenew"] as const) {
+  function editorScreen(c: Context<CableEnv>, deployment: string, call: Parameters<typeof executeAction>[3]) {
+    const actor = { id: JSON.stringify(["local", "editor"]), name: "Cable editor", via: "editor", organizer: true, correlation: randomUUID() };
+    return executeAction({ ...services, signal: c.req.raw.signal }, deployment, actor, call);
+  }
+  route("tune", async (c, input) => c.json(await editorScreen(c, c.req.param("id"), { op: "tune", input })));
+  route("now_playing", async c => c.json(await editorScreen(c, c.req.param("id"), { op: "now_playing", input: operations.now_playing.input.parse(c.req.query()) })));
+  for (const key of ["appContent", "appThumbnail", "appEvents", "appControls", "appTuning", "appRenew"] as const) {
     route(key, c => cuelight.guideRequest(c.req.raw));
   }
 
