@@ -27,10 +27,12 @@ import { buildPresentation, playableMedia, presentationJSON } from "./presentati
 import type { Store } from "./store.ts";
 import { authenticates, Denied, type Access, type ViewerGrant } from "./access.ts";
 import { effectiveBlocks } from "./rotation.ts";
+import { selectAssets } from "./assets.ts";
 import { executeChannel, mcpRequest } from "./mcp.ts";
 import { executeAction, type ChannelCall } from "./mcp-actions.ts";
 
 export interface AppOptions {
+  appAssets?: ReadonlyMap<string, string>;
   access?: Access;
   viewer?: ViewerGrant;
   store: Store;
@@ -63,7 +65,7 @@ function errorResponse(c: Context, error: unknown) {
 }
 
 type CableEnv = { Variables: { node: string; version: number } };
-export function createApp({ store, cuelight, catalog, publicUrl, distDir, access, viewer }: AppOptions) {
+export function createApp({ store, cuelight, catalog, publicUrl, distDir, access, viewer, appAssets }: AppOptions) {
   const app = new Hono<CableEnv>();
   const withGuide = (deployment: Deployment) => ({ ...deployment, guideUrl: guideUrl(publicUrl, deployment.id) });
   const ifMatch = (c: Context<CableEnv>) => c.get("version");
@@ -94,9 +96,14 @@ export function createApp({ store, cuelight, catalog, publicUrl, distDir, access
       }
       if (spec.auth === "app") {
         const auth = c.req.header("Authorization");
-        const node = auth?.startsWith("Bearer ") && await cuelight.screenId(auth);
-        if (!node) return c.body(null, 401);
-        c.set("node", node);
+        if (!auth?.startsWith("Bearer ")) return c.body(null, 401);
+        const context = await cuelight.screenContext(auth, c.req.raw.signal);
+        if (!context?.nodeId) return c.body(null, 401);
+        if (key === "appAssets") {
+          const id = c.req.param("id")!;
+          if (!appAssets?.has(id) || !context.mediaId || store.deployment(id).cuelightMediaId !== context.mediaId) return c.body(null, 403);
+        }
+        c.set("node", context.nodeId);
       }
       const input = spec.body && spec.body.parse(await c.req.json());
       return handle(c, input as Body<K>);
@@ -280,6 +287,12 @@ export function createApp({ store, cuelight, catalog, publicUrl, distDir, access
     store.deleteDeployment(c.req.param("id"), ifMatch(c));
     return c.body(null, 204);
   });
+  route("appAssets", async (c, { channelId }) => {
+    const id = c.req.param("id");
+    const assets = await selectAssets(store, catalog, id, channelId, Date.now());
+    await cuelight.nominateAssets(appAssets!.get(id)!, c.req.header("Authorization")!.slice(7), id, assets, c.req.raw.signal);
+    return c.body(null, 204);
+  });
   route("appScreen", c => {
     const current = store.screen(store.deployment(c.req.param("id")).id, c.get("node"));
     return c.json(current.settings, 200, { "Cache-Control": "no-store", ETag: etag(current.version) });
@@ -302,7 +315,7 @@ export function createApp({ store, cuelight, catalog, publicUrl, distDir, access
   route("presentation", c => present(c.req.param("id"), false));
   route("viewerPresentation", c => present(c.req.param("id"), true));
   async function present(id: string, bounded: boolean) {
-    const presentation = await buildPresentation(store, catalog, id, new Date(), bounded);
+    const presentation = await buildPresentation(store, catalog, id, new Date(), bounded, !bounded && appAssets?.has(id));
     const chunks = presentationJSON(presentation);
     const stream = new ReadableStream<Uint8Array>({
       pull(controller) {

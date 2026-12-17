@@ -158,7 +158,11 @@ export function useControlBridge(app: CuelightApp | undefined, occurrence: Pick<
       current.current = controls ? { ...next, child: data.revision } : null;
       void publish(app, next);
     };
-    target.postMessage({ type: "cuelight:connect", version: 1 }, new URL(url).origin, [port2]);
+    // A same-site game sandboxed away from the native bridge has an opaque
+    // origin. Only the tuned frame receives this input-only port.
+    const origin = new URL(url).origin;
+    const opaque = origin === location.origin && !frame.current!.sandbox.contains("allow-same-origin");
+    target.postMessage({ type: "cuelight:connect", version: 1 }, opaque ? "*" : origin, [port2]);
   }, [app, url, disconnect]);
 
   const forward = useCallback((event: RemoteEvent) => {

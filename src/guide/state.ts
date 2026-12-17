@@ -9,9 +9,9 @@ export type RuntimeState =
   | { kind: "stale-offline"; presentation: Presentation; selectedId: string | null }
   | { kind: "empty-lineup"; presentation: Presentation }
   | { kind: "warming"; presentation: Presentation; occurrence: Occurrence }
-  | { kind: "player-opening"; presentation: Presentation; occurrence: Occurrence }
+  | { kind: "player-opening"; presentation: Presentation; occurrence: Occurrence; retrying?: boolean }
   | { kind: "player-ready"; presentation: Presentation; occurrence: Occurrence }
-  | { kind: "player-failure"; presentation: Presentation; occurrence: Occurrence; message: string }
+  | { kind: "player-failure"; presentation: Presentation; occurrence: Occurrence; message: string; gap?: boolean }
   | { kind: "diagnostics"; presentation: Presentation };
  
 export type RuntimeAction =
@@ -19,8 +19,8 @@ export type RuntimeAction =
   | { type: "REVISION_FAILED"; message: string }
   | { type: "RETRY_REVISION" }
   | { type: "SYNC_REVISION"; presentation: Presentation }
-  | { type: "REFRESH_REVISION"; presentation: Presentation; now: number }
-  | { type: "ADVANCE_LIVE"; now: number }
+  | { type: "REFRESH_REVISION"; presentation: Presentation; now: number; holdChannel?: boolean }
+  | { type: "ADVANCE_LIVE"; now: number; holdChannel?: boolean }
   | { type: "SELECT_CHANNEL"; channelId: string }
   | { type: "SELECT_PROGRAM"; occurrence: Occurrence }
   | { type: "TUNE_LIVE"; occurrence: Occurrence }
@@ -58,11 +58,11 @@ export function runtimeReducer(state: RuntimeState, action: RuntimeAction): Runt
         return synced;
       }
       return "occurrence" in state
-        ? reconcilePlayer(state, action.presentation, action.now)
+        ? reconcilePlayer(state, action.presentation, action.now, action.holdChannel)
         : { ...state, presentation: action.presentation };
     }
     case "ADVANCE_LIVE":
-      return "occurrence" in state ? reconcilePlayer(state, state.presentation, action.now) : state;
+      return "occurrence" in state ? reconcilePlayer(state, state.presentation, action.now, action.holdChannel) : state;
     case "SELECT_CHANNEL":
       if (state.kind !== "ready" && state.kind !== "stale-offline") return state;
       return { ...state, selectedId: action.channelId };
@@ -84,7 +84,7 @@ export function runtimeReducer(state: RuntimeState, action: RuntimeAction): Runt
       return { kind: "player-failure", presentation: state.presentation, occurrence: state.occurrence, message: action.message };
     case "RETRY_PLAYER":
       if (state.kind !== "player-failure") return state;
-      return { kind: "player-opening", presentation: state.presentation, occurrence: state.occurrence };
+      return { kind: "player-opening", presentation: state.presentation, occurrence: state.occurrence, retrying: true };
     case "BACK_TO_GUIDE":
       if (!("presentation" in state)) return state;
       if (state.kind === "stale-offline") return state;
@@ -104,10 +104,13 @@ export function runtimeReducer(state: RuntimeState, action: RuntimeAction): Runt
   }
 }
 
-function reconcilePlayer(state: Extract<RuntimeState, { occurrence: Occurrence }>, presentation: Presentation, now: number): RuntimeState {
+function reconcilePlayer(state: Extract<RuntimeState, { occurrence: Occurrence }>, presentation: Presentation, now: number, holdChannel?: boolean): RuntimeState {
   const occurrence = liveOccurrence(presentation, state.occurrence.channelId, now);
+  if (!occurrence && holdChannel && presentation.channels.some(channel => channel.id === state.occurrence.channelId && channel.enabled)) {
+    return { kind: "player-failure", presentation, occurrence: state.occurrence, message: "Off air", gap: true };
+  }
   if (!occurrence) return { kind: "ready", presentation, mode: "guide", selectedId: state.occurrence.channelId };
-  if (playbackKey(occurrence) === playbackKey(state.occurrence)) {
+  if (!(state.kind === "player-failure" && state.gap) && playbackKey(occurrence) === playbackKey(state.occurrence)) {
     return occurrence === state.occurrence && presentation === state.presentation ? state : { ...state, presentation, occurrence };
   }
   return { kind: "player-opening", presentation, occurrence };

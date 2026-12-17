@@ -34,6 +34,7 @@ const occurrenceSchema = z.object({
 const blockSchema = z.object({ id: z.string(), channelId: z.string(), startsAt: z.iso.datetime(), endsAt: z.iso.datetime(), title: z.string(), source: z.enum(["playlist", "media", "segments"]) });
 const channelSchema = z.object({ id: z.string(), number: z.number().int().positive(), name: z.string(), callsign: z.string(), accent: z.string(), enabled: z.boolean(), fit: fitSchema.optional(), standbyMessage: z.string().optional() });
 export const presentationSchema = z.object({
+  assetRevision: z.string().min(1).optional(),
   ...scrollSchema.partial().shape,
   ...bannerSchema.partial().shape,
   fit: fitSchema.optional(),

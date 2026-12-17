@@ -1,8 +1,10 @@
 import { resolve } from "node:path";
+import { z } from "zod";
 import { parseAccess, parseViewerGrant, type Access, type ViewerGrant } from "./access.ts";
 
 export interface ServerConfig {
   access?: Access;
+  appAssets?: ReadonlyMap<string, string>;
   viewer?: ViewerGrant;
   host: string;
   port: number;
@@ -19,6 +21,19 @@ export function dbPathFromEnv(env: NodeJS.ProcessEnv = process.env): string {
   return env.CABLE_DB_PATH?.trim() || defaultDbPath;
 }
 
+function assetGrants(raw: string | undefined) {
+  if (raw === undefined) return;
+  const grant = z.strictObject({ deploymentId: z.uuid(), token: z.string().regex(/^[\w.~+/-]+=*$/), id: z.uuid().optional() });
+  try {
+    const entries = z.array(grant).parse(JSON.parse(raw));
+    const grants = new Map(entries.map(({ deploymentId, token }) => [deploymentId, token]));
+    if (entries.length === grants.size) return grants;
+  } catch {
+    // Never include configuration values (including JSON parse errors) in logs.
+  }
+  throw new Error("Invalid CABLE_APP_ASSETS configuration");
+}
+
 /** Reads server configuration from the environment; throws listing every missing variable. */
 export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfig {
   const missing = ["CUELIGHT_URL", "CUELIGHT_TOKEN"].filter((name) => !env[name]?.trim());
@@ -33,6 +48,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
     publicUrl: (env.CABLE_PUBLIC_URL?.trim() || `http://${host.includes(":") ? `[${host}]` : host}:${port}`).replace(/\/+$/, ""),
     dbPath: dbPathFromEnv(env),
     access,
+    appAssets: assetGrants(env.CABLE_APP_ASSETS),
     viewer: parseViewerGrant(env, access),
     cuelightUrl: env.CUELIGHT_URL!.trim().replace(/\/+$/, ""),
     cuelightToken: env.CUELIGHT_TOKEN!.trim(),

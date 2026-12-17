@@ -249,7 +249,9 @@ export class CableServerSource implements PresentationSource {
   async read(): Promise<unknown> {
     let response: Response;
     try {
-      response = await this.fetcher(`/api/deployments/${encodeURIComponent(this.deploymentId)}/presentation`, { cache: "no-store", headers: { Accept: "application/json" } });
+      response = await this.fetcher(`/api/deployments/${encodeURIComponent(this.deploymentId)}/presentation`, {
+        cache: "no-store", headers: { Accept: "application/json" }, signal: AbortSignal.timeout(20_000),
+      });
     } catch {
       throw new PresentationError("The Cable guide could not be reached.");
     }
