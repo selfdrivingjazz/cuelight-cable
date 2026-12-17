@@ -66,7 +66,17 @@ media IDs** of the videos, bumpers and audio tracks allowed to play offline.
 Set `CABLE_APP_ASSETS` on the private Cable server to a JSON array of
 `{"deploymentId":"…","token":"…"}` entries using the returned grant token.
 Keep it in a private service environment file, never in the guide URL or viewer.
-Restart Cable. Omit the variable to leave all deployments streaming.
+Restart Cable and reassign the guide to open a new session. Omit the variable
+to leave all deployments streaming. Check any same-origin games and their
+phone input before enabling caching: the desktop guide isolates those frames.
+
+For games that wrap an isolated child, append `#cable-sandbox=play/` to
+the wrapper's directory URL before rollout. For example, change The Bell
+Below's media URL from `/bell-below/` to `/bell-below/#cable-sandbox=play/`.
+A desktop guide with the bridge loads `/bell-below/play/` in its own
+sandbox so the game can verify its parent and accept remote controls.
+Other clients still load the wrapper. Only one child directory on the
+guide's origin is allowed. Its scripts must load in an opaque frame.
 
 Tune to a channel while online. The guide prioritizes the current programme
 and audio, then the next 30 minutes. Misses still stream. The open guide can

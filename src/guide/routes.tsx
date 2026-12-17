@@ -10,6 +10,7 @@ import { useFrameHealth, useNominations, type AssetAccess } from "./assets";
 import { FileSurface, LivePreview, useAudioBed, useBoundary } from "./playback";
 import { TuneBanner } from "./components/TuneBanner";
 import { WebStage } from "./components/WebStage";
+import { sandboxSource } from "./sandbox";
 import { defaultFit } from "../server/shared/fit";
 import { useScreenContext } from "./skins/screen";
 import { bedSlot } from "../server/shared/bed";
@@ -486,8 +487,10 @@ function PlayerSurface({ occurrence, presentation, ready, onReady, onExpired, on
 function WebProgram({ frame, url, title, assets, onReady, onFailure }: {
   frame: React.RefObject<HTMLIFrameElement | null>; url: string; title: string; assets?: AssetAccess; onReady(): void; onFailure(): void;
 }) {
-  const { visible, onLoad } = useFrameHealth(url, assets, onReady, onFailure);
-  const sandbox = window.cuelightAssets && new URL(url).origin === location.origin
+  const isolated = Boolean(window.cuelightAssets) && new URL(url).origin === location.origin;
+  const source = sandboxSource(url, location.origin, isolated);
+  const { visible, onLoad } = useFrameHealth(source, assets, onReady, onFailure);
+  const sandbox = isolated
     ? "allow-scripts allow-forms allow-pointer-lock" : "allow-scripts allow-same-origin allow-forms allow-pointer-lock";
   React.useEffect(() => {
     let timer: number | undefined;
@@ -507,7 +510,7 @@ function WebProgram({ frame, url, title, assets, onReady, onFailure }: {
     };
   }, [frame]);
   return <iframe ref={frame} className="player-content-media player-web" style={{ visibility: visible ? "visible" : "hidden" }}
-    src={url} title={title} tabIndex={-1} allow="autoplay; fullscreen" sandbox={sandbox} onLoad={onLoad} />;
+    src={source} title={title} tabIndex={-1} allow="autoplay; fullscreen" sandbox={sandbox} onLoad={onLoad} />;
 }
 
 function PlacardPage() {
