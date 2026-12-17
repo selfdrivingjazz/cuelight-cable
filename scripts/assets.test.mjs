@@ -204,7 +204,7 @@ test("native guide plays cached cuts across an outage, slates misses and rejoins
   assert.deepEqual(errors, []);
 });
 
-test("after five minutes offline, expired video and bed handles renew in place", async t => {
+for (const seekPolicy of ["restart", "live"]) test(`expired offline handles recover after an eight-second stall (${seekPolicy})`, async t => {
   const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
   t.after(() => server.close());
   const browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
@@ -246,7 +246,7 @@ test("after five minutes offline, expired video and bed handles renew in place",
   const lineup = {
     assetRevision: "first", revision: { id: "a", digest: "a", generatedAt: at(0), timezone: "UTC", stale: false },
     bridge: { protocolVersion: "2", state: "online" }, theme: "nebula", channels: channels.slice(0, 1), blocks: [],
-    occurrences: [{ ...cut("film", 0, 600), seekPolicy: "restart",
+    occurrences: [{ ...cut("film", 0, 600), seekPolicy,
       audioBed: { startsAt: at(0), level: 0.7, policy: "mix", tracks: [{ mediaId: "bed", durationSeconds: 600, artifactRevision: song }] } }],
   };
   const network = [];
@@ -264,16 +264,21 @@ test("after five minutes offline, expired video and bed handles renew in place",
   await page.locator('[data-runtime-state="player-ready"]').waitFor();
   await page.waitForFunction(() => document.querySelector("audio")?.readyState >= 2);
   await page.clock.fastForward(301_000);
-  const expired = await page.evaluate(async () => {
+  await page.evaluate(async policy => {
     const elements = [document.querySelector("video"), document.querySelector("audio")];
-    const urls = elements.map(element => element.src);
     await Promise.all(elements.map((element, index) => {
       element.pause();
       const seek = Promise.withResolvers();
       element.addEventListener("seeked", seek.resolve, { once: true });
-      element.currentTime = index === 0 ? 257 : 301;
+      element.currentTime = index === 0 && policy === "restart" ? 257 : 301;
       return seek.promise;
     }));
+  }, seekPolicy);
+  // The transports are stalled, but the station and independent bed clock advance.
+  await page.clock.fastForward(8000);
+  const expired = await page.evaluate(() => {
+    const elements = [document.querySelector("video"), document.querySelector("audio")];
+    const urls = elements.map(element => element.src);
     window.resolved.length = 0;
     for (const element of elements) {
       URL.revokeObjectURL(element.src);
@@ -290,7 +295,9 @@ test("after five minutes offline, expired video and bed handles renew in place",
     resolved: window.resolved.map(({ id, revision }) => [id, revision]).sort(),
   }));
   assert.deepEqual(result.resolved, [["bed", song], ["film", digest]]);
-  assert.ok(result.video >= 256.9 && result.video < 261, JSON.stringify(result));
-  assert.ok(result.bed >= 300.9 && result.bed < 305, JSON.stringify(result));
+  const expected = seekPolicy === "restart" ? 257 : 309;
+  assert.ok(result.video >= expected - 0.1 && result.video < expected + 4, JSON.stringify(result));
+  assert.ok(result.bed >= 308.9 && result.bed < 313, JSON.stringify(result));
+  if (seekPolicy === "live") assert.ok(Math.abs(result.video - result.bed) < 1, JSON.stringify(result));
   assert.deepEqual(network, []);
 });

@@ -58,6 +58,7 @@ export function FileSurface({ app, assets, occurrence, preview, blur, video, mut
   const fallbackVideo = React.useRef<HTMLVideoElement>(null);
   const videoRef = video ?? fallbackVideo;
   const started = React.useRef(false);
+  const restart = occurrence.seekPolicy !== "live";
   const position = React.useRef(0);
   const recovering = React.useRef<MediaSources | undefined>(undefined);
   const renewAfter = React.useRef(0);
@@ -109,7 +110,7 @@ export function FileSurface({ app, assets, occurrence, preview, blur, video, mut
     window.clearTimeout(deadline.current);
     if (recovering.current === sources || expired()) return;
     recovering.current = sources;
-    if (videoRef.current?.currentTime) position.current = videoRef.current.currentTime;
+    if (restart && videoRef.current?.currentTime) position.current = videoRef.current.currentTime;
     if (sources.local && assets && file && performance.now() >= renewAfter.current) {
       renewAfter.current = performance.now() + renewalCooldown;
       const fresh = await localAsset(assets, file, artifactRevision);
@@ -146,7 +147,7 @@ export function FileSurface({ app, assets, occurrence, preview, blur, video, mut
     const offset = joinOffset(occurrence, Date.now(), element.duration);
     if (offset === undefined) { onExpired(); return; }
     started.current = true;
-    const resume = position.current || offset;
+    const resume = restart ? position.current : offset;
     if (resume > 0) element.currentTime = resume;
     const playing = () => { if (element.isConnected) ready(); };
     void element.play().then(playing, (error: unknown) => {
@@ -165,7 +166,7 @@ export function FileSurface({ app, assets, occurrence, preview, blur, video, mut
   if (occurrence.media.kind === "video" && sources.src) {
     return <>
       <video key={sources.src} ref={videoRef} className={className} src={sources.src} poster={poster} preload="auto" playsInline muted={muted || preview} loop={occurrence.loop ?? false} onLoadedMetadata={(event) => start(event.currentTarget)} onError={failed}
-        onTimeUpdate={file ? event => {
+        onTimeUpdate={file && restart ? event => {
           if (event.currentTarget.readyState > 0) position.current = event.currentTarget.currentTime;
         } : undefined}
         onWaiting={watch} onPlaying={() => window.clearTimeout(deadline.current)} />
