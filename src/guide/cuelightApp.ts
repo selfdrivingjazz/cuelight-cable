@@ -143,19 +143,19 @@ export class CuelightApp {
       method: "POST", cache: "no-store", credentials: "omit", redirect: "error", signal,
       headers: { ...this.headers(), "Content-Type": "application/json" }, body: JSON.stringify(body),
     });
+    let response: Response | undefined;
     // Reserve once per changed report; heartbeats reuse that sequence. A
     // replacement page can have a clock far behind the legacy proxy.
     if (report.state && report.seq === undefined) {
       const sequence = await this.fetcher(`${this.api}/app/signals:sequence`, {
         cache: "no-store", credentials: "omit", redirect: "error", headers: this.headers(), signal,
       });
-      if ((sequence.status === 401 || sequence.status === 403) && token === this.current) throw this.reject();
-      if (!sequence.ok) throw new Error(`Report sequence returned HTTP ${sequence.status}.`);
-      report.seq = (await sequence.json()).seq;
+      if (sequence.ok) report.seq = (await sequence.json()).seq;
+      else response = sequence;
     }
-    let response = await post("signals:exchange", report);
-    // Only a missing endpoint identifies an older controller. Probe again on
-    // the next poll, so the same page switches over after a control update.
+    response ??= await post("signals:exchange", report);
+    // A rolled-back Cable lacks sequence allocation; old control lacks
+    // exchange. Only a missing endpoint permits falling back to a legacy poll.
     if (response.status === 404 || response.status === 405) {
       await response.body?.cancel();
       response = await post("remote/tuning", legacy);

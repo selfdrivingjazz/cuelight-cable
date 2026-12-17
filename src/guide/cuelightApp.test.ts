@@ -133,6 +133,22 @@ describe("screen exchanges", () => {
     }
   });
 
+  it.each([404, 405])("polls only the old guide protocol when Cable lacks sequence discovery (%i)", async status => {
+    const paths: string[] = [];
+    const legacy = { state: "guide" } as const;
+    const app = new CuelightApp("tok", "https://cue.example/api/v1", async (input, init) => {
+      const path = new URL(String(input)).pathname;
+      paths.push(path);
+      if (path.endsWith("/signals:sequence")) return json({}, status);
+      expect(JSON.parse(String(init?.body))).toEqual(legacy);
+      return json({ command: { id: "old", key: "ChannelDown", expiresAt: new Date(Date.now() + 45_000).toISOString() } });
+    });
+    const ack = { id: crypto.randomUUID(), result: "accepted" } as const;
+    const command = await app.exchange({ waitSeconds: 10, state: legacy, ack, causedBy: ack.id }, legacy, new AbortController().signal);
+    expect(command).toMatchObject({ id: "old", legacy: true, payload: { key: "ChannelDown" } });
+    expect(paths).toEqual(["/api/v1/app/signals:sequence", "/api/v1/app/remote/tuning"]);
+  });
+
   it("keeps a command received during the switch bound to the new mailbox", async () => {
     const id = crypto.randomUUID(), expiresAt = new Date(Date.now() + 45_000).toISOString();
     const app = new CuelightApp("tok", "https://cue.example/api/v1", async input =>

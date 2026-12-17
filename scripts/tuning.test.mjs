@@ -173,6 +173,26 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     return { page, reports, phone, startScreen, send, next, reply: signal => pending.fulfill({ json: { generation: 8, signal } }) };
   }
 
+  await t.test("an open guide keeps tuning after the Cable server rolls back", async () => {
+    const { page, startScreen, reports } = await screen();
+    await startScreen();
+    const legacy = [];
+    await page.route("**/signals:sequence", route => route.fulfill({ status: 404 }));
+    await page.route("**/remote/tuning", route => {
+      const report = route.request().postDataJSON();
+      legacy.push(report);
+      if (!report.ack && report.state === "playing") {
+        return route.fulfill({ json: { command: { id: "rollback", key: "Guide", expiresAt: at(45) } } });
+      }
+    });
+    const back = page.waitForRequest(r => r.url().endsWith("/remote/tuning") && r.postDataJSON().ack === "rollback");
+    await page.keyboard.press("Enter");
+    assert.equal((await back).postDataJSON().state, "guide");
+    assert.equal(legacy.find(r => r.state === "playing").channel.id, "Ad Break");
+    assert.equal(reports.length, 1, "no modern exchange after sequence discovery returns 404");
+    await page.close();
+  });
+
   await t.test("steps wrap both ways, re-delivery cannot step twice and local input clears the cause", async () => {
     const { page, startScreen, send, next, reports, reply } = await screen();
     await page.route("https://forecast.test/", route => route.fulfill({ contentType: "text/html", body: "Forecast" }));
