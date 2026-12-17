@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { serve, type ServerType } from "@hono/node-server";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "./app.ts";
 import { configFromEnv } from "./config.ts";
 import { CachedCatalog, CuelightClient } from "./cuelight.ts";
@@ -380,13 +380,38 @@ describe("Cable server", () => {
     await call("POST", path, { ...receipt, state: "opening", channel: target }, headers);
     await call("POST", path, { ...receipt, state: "playing", channel: target, program: "Shorts" }, headers);
     await call("POST", path, { ...receipt, state: "playing", channel, rejected: true }, headers);
-    expect(reports[1]).toMatchObject({ state: { state: "opening", channel: target }, causedBy: id,
-      ack: { id, result: "accepted", status: { channelId: target.id } } });
-    expect(reports[2]).toMatchObject({ causedBy: id, state: { state: "playing", channel: target, program: "Shorts" } });
+    // A phone retune to the same target during opening is indistinguishable
+    // from normal playback on 0.5.2: both echo the original receipt.
+    expect(reports[1]).toMatchObject({ state: { state: "opening", channel: target },
+      ack: { id, result: "accepted", status: { channelId: target.id, legacy: true } } });
+    expect(reports[1]).not.toHaveProperty("causedBy");
+    expect(reports[2]).toMatchObject({ state: { state: "playing", channel: target, program: "Shorts" } });
+    expect(reports[2]).not.toHaveProperty("causedBy");
     expect(reports[3]).toMatchObject({ state: { state: "playing", channel }, ack: { id, result: "failed" } });
     expect(reports[3]).not.toHaveProperty("causedBy");
     expect(reports[3]!.seq).toBeGreaterThan(Number(reports[2]!.seq));
     expect((await call("POST", path, { state: "guide", padding: "x".repeat(16384) }, headers)).status).toBe(413);
+  });
+
+  it("reserves newer sequences for the replacement guide, even within the same millisecond", async ({ onTestFinished }) => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now());
+    onTestFinished(() => clock.mockRestore());
+    const reports: Record<string, unknown>[] = [];
+    const { call, fake } = await harness({ signals: report => {
+      reports.push(report);
+      return { generation: 2, signal: null };
+    } });
+    const headers = { Authorization: `Bearer ${fake.appToken}` };
+    const sequence = "/api/v1/app/signals:sequence";
+    expect((await call("GET", sequence)).status).toBe(401);
+    expect((await call("GET", sequence, undefined, { Authorization: `Bearer ${fake.operatorToken}` })).status).toBe(401);
+    await call("POST", "/api/v1/app/remote/tuning", { state: "guide" }, headers);
+    const first = (await call("GET", sequence, undefined, headers)).body.seq;
+    const second = (await call("GET", sequence, undefined, headers)).body.seq;
+    expect(first).toBeGreaterThan(Number(reports[0]!.seq));
+    expect(second).toBeGreaterThan(first);
+    await call("POST", "/api/v1/app/remote/tuning", { state: "guide" }, headers);
+    expect(reports[1]!.seq).toBeGreaterThan(second);
   });
 
   it("relays signals only with the app bearer, not query credentials or any player route", async () => {

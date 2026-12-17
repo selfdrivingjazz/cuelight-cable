@@ -58,6 +58,7 @@ export const routes = {
   appControls: { ...app, method: "POST", path: "/api/v1/app/remote/controls", native: protocol, body: passthrough, status: 204 },
   appTuning: { ...app, method: "POST", path: "/api/v1/app/remote/tuning", native: protocol, body: passthrough, result: passthrough },
   appSignals: { ...app, method: "POST", path: "/api/v1/app/signals:exchange", native: protocol, body: passthrough, result: passthrough },
+  appSequence: { ...app, method: "GET", path: "/api/v1/app/signals:sequence", result: z.object({ seq: z.int().positive() }) },
   appRenew: { ...app, method: "POST", path: "/api/v1/app/token:renew", native: protocol, result: passthrough },
   appScreen: { ...app, ...read, method: "GET", path: screenApp, result: overridesSchema },
   appScreenSet: { ...app, ...read, method: "PUT", path: screenApp, match: false, body: overridesSchema, status: 204 },

@@ -79,7 +79,15 @@ export class CuelightClient implements CuelightCatalog {
     }
   }
 
-  private legacySequence = 0;
+  private reportSequence = 0;
+
+  // Both already-open guides and their replacements use Cable's clock.
+  // Allocate before any async work so a delayed opening report can't
+  // overwrite a subsequent playing report.
+  private nextReportSequence() {
+    this.reportSequence = Math.max(Date.now(), this.reportSequence + 1);
+    return this.reportSequence;
+  }
 
   private async screenContext(authorization: string, signal?: AbortSignal) {
     const response = await this.send(new Request(`${this.apiBase}/app/context`, {
@@ -100,10 +108,11 @@ export class CuelightClient implements CuelightCatalog {
     const { method } = request;
     const media = (method === "GET" || method === "HEAD") && /^\/api\/v1\/app\/media\/[\w-]+\/(content|thumbnail)$/.test(url.pathname);
     const events = method === "GET" && url.pathname === "/api/v1/app/remote/events";
+    const sequence = method === "GET" && url.pathname === "/api/v1/app/signals:sequence";
     const tuning = method === "POST" && url.pathname === "/api/v1/app/remote/tuning";
     const controls = tuning || method === "POST" && (url.pathname === "/api/v1/app/remote/controls" || url.pathname === "/api/v1/app/signals:exchange");
     const renew = method === "POST" && url.pathname === "/api/v1/app/token:renew";
-    if (!media && !events && !controls && !renew) return new Response(null, { status: 404 });
+    if (!media && !events && !controls && !renew && !sequence) return new Response(null, { status: 404 });
 
     const target = new URL(this.apiBase);
     target.pathname = url.pathname;
@@ -119,11 +128,10 @@ export class CuelightClient implements CuelightCatalog {
       const value = request.headers.get(key);
       if (value) headers.set(key, value);
     }
-    // Allocate before asynchronous work so a delayed opening report can't
-    // replace a later playing report from an already-open legacy guide.
-    const seq = tuning ? this.legacySequence = Math.max(Date.now(), this.legacySequence + 1) : 0;
-    const context = tuning && await this.screenContext(auth, request.signal);
-    if (tuning && !context) return new Response(null, { status: 401 });
+    const seq = tuning || sequence ? this.nextReportSequence() : 0;
+    const context = seq && await this.screenContext(auth, request.signal);
+    if (seq && !context) return new Response(null, { status: 401 });
+    if (sequence) return Response.json({ seq }, { headers: { "Cache-Control": "no-store" } });
     const upstream = context && context.signals ? await bridgeLegacyGuide(request, seq, body =>
       this.send(new Request(`${this.apiBase}/app/signals:exchange`, {
         method, headers, signal: request.signal, redirect: "error", body: JSON.stringify(body),

@@ -7,7 +7,7 @@ const response = z.object({
   node: z.string(), nodeId: z.uuid(), mediaId: z.uuid().optional(), generation: z.int().nonnegative(),
   delivery: z.enum(["not_assigned", "unknown", "pending", "accepted", "ignored", "unsupported", "failed", "expired", "superseded"]),
   signalId: z.uuid().optional(), causedBy: z.uuid().optional(), seq: z.int().positive().optional(), state: z.unknown().optional(),
-  ack: z.object({ id: z.uuid(), result: z.string(), status: z.object({ channelId: z.string().optional(), guide: z.boolean().optional() }).optional() }).optional(),
+  ack: z.object({ id: z.uuid(), result: z.string(), status: z.object({ channelId: z.string().optional(), guide: z.boolean().optional(), legacy: z.boolean().optional() }).optional() }).optional(),
 });
 
 type Call = (name: "node_signal" | "get_program_state", args: Record<string, unknown>) => Promise<unknown>;
@@ -35,7 +35,8 @@ export async function controlGuide(call: Call, { node, mediaId, key, channelId }
       if (current.signalId !== requestId || current.nodeId !== first.nodeId || current.generation !== first.generation ||
           current.mediaId !== mediaId) return unconfirmed("error");
       if (delivery === "pending") return unconfirmed("pending");
-      if (delivery !== "accepted" || ack?.id !== requestId || ack.result !== "accepted" || current.causedBy !== requestId) return unconfirmed("error");
+      if (delivery !== "accepted" || ack?.id !== requestId || ack.result !== "accepted") return unconfirmed("error");
+      if (!ack.status?.legacy && current.causedBy !== requestId) return unconfirmed("error");
       if (key === "Guide") {
         if (!ack.status?.guide || ack.status.channelId) return unconfirmed("error");
       } else {
@@ -49,6 +50,9 @@ export async function controlGuide(call: Call, { node, mediaId, key, channelId }
       return unconfirmed(key ? "error" : "unknown");
     }
     if (key && (key === "Guide" ? view.state !== "guide" : view.channel?.id !== resolved)) return unconfirmed("error");
+    if (key && ack?.status?.legacy) {
+      return { ...screen, ...view, confirmed: false, message: "This guide can’t confirm the change. Check now_playing or reload the guide." };
+    }
     const waitMs = Math.floor(deadline - performance.now());
     if (seq < afterSeq || (seq === afterSeq && view.state !== "opening")) return unconfirmed("error");
     if (!key || view.state !== "opening" || waitMs <= 0 || seq === afterSeq) {

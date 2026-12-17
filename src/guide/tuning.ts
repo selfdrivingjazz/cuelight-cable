@@ -25,7 +25,6 @@ export function useTuning(app: CuelightApp | undefined, state: RuntimeState, app
   const localInput = useCallback(() => acknowledge(r => r && !r.superseded ? { ...r, superseded: true } : r), []);
   const latest = useRef({ state, apply });
   latest.current = { state, apply };
-  const sequence = useRef(0);
   const report = app && view(state);
   const target = receipt?.ack.status?.channelId;
   if (report && receipt?.ack.result === "accepted" && !receipt.superseded &&
@@ -38,8 +37,7 @@ export function useTuning(app: CuelightApp | undefined, state: RuntimeState, app
     const state: CableState = JSON.parse(payload);
     const ack = receipt?.ack;
     const causal = ack?.result === "accepted" && !receipt?.superseded;
-    const seq = sequence.current = Math.max(Date.now(), sequence.current + 1);
-    const exchange: SignalExchange = { state, seq, waitSeconds: 10, ack: receipt?.legacy ? undefined : ack,
+    const exchange: SignalExchange = { state, waitSeconds: 10, ack: receipt?.legacy ? undefined : ack,
       causedBy: causal && !receipt?.legacy ? ack.id : undefined };
     const legacy: LegacyReport = receipt?.legacy ? { ...state, ack: receipt.ack.id,
       ackChannelId: target as string | undefined, rejected: !causal } : state;

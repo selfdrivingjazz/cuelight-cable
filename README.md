@@ -200,7 +200,10 @@ Give the signed control bridge below `node_signal`, `program_state` and
 guide, `signalTypes` to `["cable.tune.v1"]` and `nodeIds` to the allowed
 screen IDs (or `["*"]` for all screens). Keep the Cable `tune` scope.
 Upgrade Cable first. On control 0.5.2 keep its `tune` scope and `cableMediaId`
-until the control upgrade. Guides already open on 0.5.2 can stay open.
+until the control upgrade. Guides already open on 0.5.2 can still change
+channels, but can’t distinguish a remote tune from local input to the same
+channel. Until they reload, `tune` returns `confirmed: false`. Use
+`now_playing` to check what the screen shows.
 
 Use `channels` for versions and `lineup_add` for repeating half-hour slots.
 Pass an existing `mediaId` or a public HTTPS video or page as `webUrl`.

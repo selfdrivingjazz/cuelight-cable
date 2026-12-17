@@ -41,6 +41,19 @@ it("pins the first resolved channel, generation and cause across the playback wa
   expect(await controlGuide(async () => guide, { ...input, key: "Guide" }, signalId)).toEqual({ node, nodeId, confirmed: true, state: "guide" });
 });
 
+it("reports an old guide's same-channel receipt without confirming the sender caused playback", async () => {
+  const legacy = { ...ack, status: { ...ack.status, legacy: true } };
+  for (const snapshot of [opening, playing]) {
+    const reply = { ...snapshot, ack: legacy, causedBy: undefined };
+    expect(await controlGuide(async () => reply, input, signalId)).toMatchObject({
+      confirmed: false, state: snapshot.state.state, channel, message: expect.stringContaining("now_playing"),
+    });
+    expect(await controlGuide(async () => reply, { node, mediaId }, signalId)).toMatchObject({
+      confirmed: snapshot.state.state === "playing", state: snapshot.state.state,
+    });
+  }
+});
+
 it("reports actual phone playback without a cause but not stale, malformed or other-program state", async () => {
   const now = (reply: object) => controlGuide(async () => ({ ...screen, delivery: "unknown", ...reply }), { node, mediaId }, signalId);
   expect(await now({ seq: 1, state: playing.state })).toEqual({ node, nodeId, confirmed: true, ...playing.state });

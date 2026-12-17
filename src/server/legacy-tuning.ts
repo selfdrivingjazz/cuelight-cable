@@ -20,8 +20,10 @@ export async function bridgeLegacyGuide(request: Request, seq: number, post: (bo
     if (rejected || ackChannelId !== state.channel?.id || (!ackChannelId && state.state !== "guide")) {
       body.ack = { id, result: "failed" };
     } else {
-      body.ack = accepted(id, ackChannelId);
-      body.causedBy = id;
+      // A 0.5.2 page echoes the same receipt even after a phone or local
+      // tune to the same opening channel. It can attest acceptance, not cause.
+      const receipt = accepted(id, ackChannelId);
+      body.ack = { ...receipt, status: { ...receipt.status, legacy: true } };
     }
   }
   const response = await post(body);

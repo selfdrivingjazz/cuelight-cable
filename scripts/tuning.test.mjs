@@ -6,6 +6,12 @@ import { preview } from "vite";
 
 const start = Date.parse("2026-01-01T12:00:00Z");
 const at = seconds => new Date(start + seconds * 1000).toISOString();
+// The replacement screen's clock trails the server and the previous legacy poll.
+const lastLegacySeq = start + 60_000;
+async function sequenceServer(page) {
+  let seq = lastLegacySeq;
+  await page.route("**/signals:sequence", route => route.fulfill({ json: { seq: ++seq } }));
+}
 const channels = ["Ad Break", "Forecast"].map((name, n) => ({
   name, number: n + 1, id: name, callsign: name, enabled: true, accent: "#ffffff",
 }));
@@ -43,6 +49,7 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     const page = await browser.newPage();
     page.setDefaultTimeout(4000);
     await page.clock.setFixedTime(new Date(start));
+    await sequenceServer(page);
     await page.route("**/presentation", route => route.fulfill({ json: lineup }));
     await page.route("**/api/skins", route => route.fulfill({ json: { items: [] } }));
     await page.route("**/deployments/screen/screen", route => route.fulfill({ json: {} }));
@@ -75,6 +82,7 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     const page = await browser.newPage();
     page.setDefaultTimeout(4000);
     await page.clock.setFixedTime(new Date(start));
+    await sequenceServer(page);
     const schedule = structuredClone(lineup);
     schedule.occurrences[0].title = "界".repeat(1000);
     await page.route("**/presentation", route => route.fulfill({ json: schedule }));
@@ -116,6 +124,7 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     const page = await browser.newPage();
     page.setDefaultTimeout(4000);
     await page.clock.setFixedTime(new Date(start));
+    await sequenceServer(page);
     await page.route("**/presentation", route => route.fulfill({ json: schedule }));
     await page.route("**/api/skins", route => route.fulfill({ json: { items: [] } }));
     await page.route("**/deployments/screen/screen", route => route.fulfill({ json: {} }));
@@ -136,6 +145,7 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
       const request = route.request();
       assert.equal(request.headers().authorization, "Bearer test");
       const body = request.postDataJSON();
+      assert.ok(body.seq > lastLegacySeq, "a slow screen clock must not put reports behind the legacy guide");
       assert.ok(Buffer.byteLength(JSON.stringify(body.state)) <= 8192);
       reports.push(body);
       pending = route;
