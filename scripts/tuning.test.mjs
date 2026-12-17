@@ -57,16 +57,15 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
       reports.push(report);
       if (!report.ack) return route.fulfill({ json: { command: { id: "1", key: "ChannelNumber:2", channelId: "Forecast" } } });
       if (report.ack === "1" && report.state === "playing") return route.fulfill({ json: { command: { id: "2", key: "Guide" } } });
-      if (report.ack === "2") return route.fulfill({ json: { command: null } });
     });
     await page.goto(`${server.resolvedUrls.local[0]}guide/?deployment=screen#cuelight-token=test&cuelight-api=https://cue.test`);
-    await returned;
+    const guide = (await returned).postDataJSON();
     assert.equal(reports[0].state, "guide");
     const playing = reports.find(r => r.state === "playing");
     assert.equal(playing.ack, "1");
     assert.equal(playing.channel.number, 2);
     assert.equal(playing.program, "Local weather");
-    assert.equal(reports.at(-1).state, "guide");
+    assert.equal(guide.state, "guide");
     await page.close();
   });
 
