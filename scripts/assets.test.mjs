@@ -60,7 +60,7 @@ test("native guide plays cached cuts across an outage, slates misses and rejoins
       cut("game", 0, 1200, "Game", { kind: "web", mediaId: "game", url: `${origin}game/` }),
     ],
   };
-  const nominations = [], network = [], reports = [];
+  const nominations = [], network = [];
   let reachable = true;
   let probes = 0;
   await page.clock.install({ time: new Date(start - 1000) });
@@ -97,7 +97,7 @@ test("native guide plays cached cuts across an outage, slates misses and rejoins
     }
     if (path.endsWith("/presentation")) return route.fulfill({ json: lineup });
     if (path.endsWith("/signals:sequence")) return route.fulfill({ json: { seq: 10 } });
-    if (path.endsWith("/signals:exchange")) { reports.push(request.postDataJSON().state); return; }
+    if (path.endsWith("/signals:exchange")) return;
     if (path.endsWith("/events")) return;
     if (path.endsWith("/controls")) return route.fulfill({ status: 204 });
     return route.fulfill({ json: { items: [] } });
@@ -159,8 +159,13 @@ test("native guide plays cached cuts across an outage, slates misses and rejoins
   assert.ok(probes > 0);
   assert.deepEqual(nominations.at(-1), { channelId: "Weather" });
   // An HTTP failure reported by the native child-frame observer overrides load.
+  const reported = page.waitForRequest(request => {
+    if (!request.url().endsWith("/signals:exchange")) return false;
+    const { state } = request.postDataJSON();
+    return state.state === "error" && state.channel?.name === "Weather";
+  });
   await page.evaluate(() => window.failNavigation("https://forecast.test"));
-  await slate.waitFor();
+  await Promise.all([slate.waitFor(), reported]);
   assert.equal(await page.locator("iframe").count(), 0);
   reachable = false;
   await page.clock.fastForward(15_000);
@@ -177,6 +182,5 @@ test("native guide plays cached cuts across an outage, slates misses and rejoins
   assert.equal(await page.locator("iframe").count(), 0);
   await page.context().setOffline(false);
   await player.locator('iframe[src$="/game/"]').waitFor();
-  assert.ok(reports.some(state => state.state === "error" && state.channel?.name === "Weather"));
   assert.deepEqual(errors, []);
 });
