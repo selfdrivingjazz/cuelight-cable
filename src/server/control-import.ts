@@ -9,6 +9,7 @@ import type { Actor } from "./access.ts";
 import { screenStatus } from "./contract.ts";
 import { ValidationError } from "./domain.ts";
 import { controlGuide } from "./screen-control.ts";
+import pkg from "../../package.json" with { type: "json" };
 
 const settings = z.strictObject({ url: z.url(), issuer: z.string().min(1), caFile: z.string().min(1),
   bearer: z.string().regex(/^[\w-]{43,128}$/), privateKey: z.string() });
@@ -32,7 +33,7 @@ export function controlClient(raw: string): { importMedia: ImportMedia; controlS
     } });
     type Call = (op: "import_media" | "cable_tune" | "cable_now_playing" | "node_signal" | "get_program_state", args: Record<string, unknown>) => Promise<unknown>;
     async function run<T>(actor: Actor, signal: AbortSignal, timeout: number, work: (call: Call, client: Client) => Promise<T>) {
-      const client = new Client({ name: "cuelight-cable", version: "0.3.6" });
+      const client = new Client({ name: "cuelight-cable", version: pkg.version });
       const deadline = AbortSignal.any([signal, AbortSignal.timeout(timeout)]);
       const transport = new StreamableHTTPClientTransport(endpoint, {
         fetch: (destination, init) => {

@@ -7,7 +7,8 @@ guide tunes to whatever is on air.
 
 Cable owns only its schedule (SQLite). Media and playlists live in Cuelight: blocks store
 Cuelight playlist and media ids, the Cable server reads their metadata through the Cuelight
-operator API, and Cable streams media from Cuelight with the screen's app token.
+operator API, and Cable streams media with the screen's app token or plays
+[verified local copies](#keep-upcoming-files-on-desktop-screens) on opted-in screens.
 
 Keep Cable on a trusted network. Configure `CABLE_ACCESS` to protect editor writes
 and enable the Cable MCP server. Without it, MCP is off and editor writes are open.
@@ -53,6 +54,29 @@ media item).
 | `CABLE_PUBLIC_URL` | `http://HOST:PORT` | Origin screens use to reach this server; guide URLs are built from it. |
 | `PORT` | `4190` | Listen port. |
 | `HOST` | `127.0.0.1` | Listen address. Use `0.0.0.0` so screens on the LAN can load the guide. |
+
+### Keep upcoming files on desktop screens
+
+Requires Cuelight control and desktop player 0.7.0 or later. Start with one
+deployment. Publish its guide, then have a Cuelight security administrator
+[authorize the app and its files](https://github.com/selfdrivingjazz/cuelight#cache-files-for-an-app).
+Use the published guide's origin, web media ID, deployment UUID and the **file
+media IDs** of the videos, bumpers and audio tracks allowed to play offline.
+
+Set `CABLE_APP_ASSETS` on the private Cable server to a JSON array of
+`{"deploymentId":"…","token":"…"}` entries using the returned grant token.
+Keep it in a private service environment file, never in the guide URL or viewer.
+Restart Cable. Omit the variable to leave all deployments streaming.
+
+Tune to a channel while online. The guide prioritizes the current programme
+and audio, then the next 30 minutes. Misses still stream. The open guide can
+continue with cached files on its last valid schedule. It cannot fetch new
+listings or open a website without a connection. Restarting the player requires
+a connection to launch the guide again. Browsers and Android still stream.
+
+To stop caching, revoke the grant in Cuelight and remove the matching entry
+from the server configuration. Offline screens learn about revocation when
+they reconnect; existing authority expires in at most six hours.
 
 ### Watch on a private LAN
 
