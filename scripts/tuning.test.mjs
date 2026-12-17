@@ -55,8 +55,8 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     await page.route("**/remote/tuning", async route => {
       const report = route.request().postDataJSON();
       reports.push(report);
-      if (!report.ack) return route.fulfill({ json: { command: { id: "1", key: "ChannelNumber:2", channelId: "Forecast" } } });
-      if (report.ack === "1" && report.state === "playing") return route.fulfill({ json: { command: { id: "2", key: "Guide" } } });
+      if (!report.ack) return route.fulfill({ json: { command: { id: "1", expiresAt: at(45), key: "ChannelNumber:2", channelId: "Forecast" } } });
+      if (report.ack === "1" && report.state === "playing") return route.fulfill({ json: { command: { id: "2", expiresAt: at(45), key: "Guide" } } });
     });
     await page.goto(`${server.resolvedUrls.local[0]}guide/?deployment=screen#cuelight-token=test&cuelight-api=https://cue.test`);
     const guide = (await returned).postDataJSON();
@@ -66,6 +66,46 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     assert.equal(playing.channel.number, 2);
     assert.equal(playing.program, "Local weather");
     assert.equal(guide.state, "guide");
+    await page.close();
+  });
+
+  await t.test("an expired command and a phone change during ChannelUp cannot claim playback", async () => {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(4000);
+    await page.clock.setFixedTime(new Date(start));
+    const schedule = structuredClone(lineup);
+    schedule.occurrences[0].title = "界".repeat(1000);
+    await page.route("**/presentation", route => route.fulfill({ json: schedule }));
+    await page.route("**/api/skins", route => route.fulfill({ json: { items: [] } }));
+    await page.route("**/deployments/screen/screen", route => route.fulfill({ json: {} }));
+    await page.route("**/media/site/thumbnail?*", route => route.fulfill({ status: 404 }));
+    await page.route("**/remote/controls", route => route.fulfill({ status: 204 }));
+    await page.route("https://forecast.test/", () => {}); // Keep the first target opening.
+    const phone = Promise.withResolvers();
+    await page.route("**/remote/events?*", async route => {
+      if (route.request().url().includes("waitSeconds=0")) return route.fulfill({ json: { events: [], nextSequence: 0 } });
+      if (route.request().url().includes("after=0")) {
+        await phone.promise;
+        await route.fulfill({ json: { events: [{ type: "key", key: "ChannelNumber:1", sequence: 1 }], nextSequence: 1 } });
+      }
+    });
+    const reports = [];
+    await page.route("**/remote/tuning", route => {
+      const report = route.request().postDataJSON();
+      reports.push(report);
+      if (!report.ack) return route.fulfill({ json: { command: { id: "late", expiresAt: at(-1), key: "ChannelUp" } } });
+      if (report.ack === "late") return route.fulfill({ json: { command: { id: "step", expiresAt: at(45), key: "ChannelUp" } } });
+      if (report.ack === "step" && report.state === "opening") phone.resolve();
+    });
+    const played = page.waitForRequest(r => r.url().endsWith("/remote/tuning") && r.postDataJSON().state === "playing");
+    await page.goto(`${server.resolvedUrls.local[0]}guide/?deployment=screen#cuelight-token=test&cuelight-api=https://cue.test`);
+    const actual = (await played).postDataJSON();
+    assert.equal(reports[1].state, "guide");
+    assert.equal(reports[1].rejected, true);
+    assert.equal(reports[2].ackChannelId, "Forecast");
+    assert.equal(actual.channel.id, "Ad Break");
+    assert.equal(actual.rejected, true);
+    assert.equal(actual.program, "界".repeat(682));
     await page.close();
   });
 
