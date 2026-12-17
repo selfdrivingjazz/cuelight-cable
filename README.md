@@ -193,9 +193,14 @@ screen isn't on Cable this replaces its assignment with the published guide.
 Check `confirmed` or call `now_playing` with `{"node":"mars37"}`. A pending
 command expires after 45 seconds; a report older than 25 seconds is unknown.
 The editor API uses `POST /api/deployments/{id}/tune` with the same body and
-`GET /api/deployments/{id}/now-playing?node=mars37`. Give the signed control
-bridge below a `tune` scope with `cableMediaId` pinned to the published app.
-Reload screens still running an older guide. Phone input can stay off.
+`GET /api/deployments/{id}/now-playing?node=mars37`. Phone input can stay off.
+
+Give the signed control bridge below `node_signal`, `program_state` and
+`launch_program` scopes. Set `programMediaId` to this deployment’s published
+guide, `signalTypes` to `["cable.tune.v1"]` and `nodeIds` to the allowed
+screen IDs (or `["*"]` for all screens). Keep the Cable `tune` scope.
+Upgrade Cable first. On control 0.5.2 keep its `tune` scope and `cableMediaId`
+until the control upgrade. Guides already open on 0.5.2 can stay open.
 
 Use `channels` for versions and `lineup_add` for repeating half-hour slots.
 Pass an existing `mediaId` or a public HTTPS video or page as `webUrl`.
@@ -250,7 +255,7 @@ Each deployment's page shows its **Guide URL**:
 2. In Cuelight, assign that web media item to a screen.
 
 The screen opens the guide with `#cuelight-token=…&cuelight-api=…` appended. The guide strips
-the fragment and uses Cable's own origin for media, remote input, game controls and token
+the fragment and uses Cable's own origin for media, signals, remote input, game controls and token
 renewal. Cable relays only these `/api/v1/app/` calls to `CUELIGHT_URL` with the screen's
 token. Screens need no separate route to the controller from the guide. Don't log request
 URLs on your reverse proxy: media requests include `access_token` in the query string.

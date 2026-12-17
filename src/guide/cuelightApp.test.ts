@@ -119,6 +119,30 @@ describe("Cable server presentation source", () => {
   });
 });
 
+describe("screen exchanges", () => {
+  it("does not downgrade after a rejected or failed exchange", async () => {
+    for (const status of [401, 403, 409, 429, 503]) {
+      const paths: string[] = [];
+      const app = new CuelightApp("tok", "https://cue.example/api/v1", async input => {
+        paths.push(new URL(String(input)).pathname);
+        return json({}, status);
+      });
+      await expect(app.exchange({ waitSeconds: 10 }, { state: "guide" }, new AbortController().signal)).rejects.toThrow();
+      expect(paths).toEqual(["/api/v1/app/signals:exchange"]);
+      expect(Boolean(app.error)).toBe(status === 401 || status === 403);
+    }
+  });
+
+  it("keeps a command received during the switch bound to the new mailbox", async () => {
+    const id = crypto.randomUUID(), expiresAt = new Date(Date.now() + 45_000).toISOString();
+    const app = new CuelightApp("tok", "https://cue.example/api/v1", async input =>
+      String(input).endsWith("/signals:exchange") ? json({}, 405) :
+        json({ command: { id: `sig:${id}`, key: "ChannelUp", expiresAt } }));
+    const cmd = await app.exchange({ waitSeconds: 10 }, { state: "guide" }, new AbortController().signal);
+    expect(cmd).toMatchObject({ id, legacy: false, type: "cable.tune.v1", payload: { key: "ChannelUp" } });
+  });
+});
+
 describe("remote events", () => {
   it("long-polls the Cuelight app API and maps the page", async () => {
     let url = "";

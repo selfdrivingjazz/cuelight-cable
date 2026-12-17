@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { EventEmitter, once } from "node:events";
 import test from "node:test";
 import { chromium } from "playwright";
 import { preview } from "vite";
@@ -51,6 +52,7 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     await page.route("**/remote/controls", route => route.fulfill({ status: 204 }));
     await page.route("https://forecast.test/", route => route.fulfill({ contentType: "text/html", body: "Forecast" }));
     const reports = [];
+    await page.route("**/signals:exchange", route => route.fulfill({ status: 405 }));
     const returned = page.waitForRequest(r => r.url().endsWith("/remote/tuning") && r.postDataJSON().ack === "2");
     await page.route("**/remote/tuning", async route => {
       const report = route.request().postDataJSON();
@@ -97,6 +99,7 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
       if (report.ack === "late") return route.fulfill({ json: { command: { id: "step", expiresAt: at(45), key: "ChannelUp" } } });
       if (report.ack === "step" && report.state === "opening") phone.resolve();
     });
+    await page.route("**/signals:exchange", route => route.fulfill({ status: 404 }));
     const played = page.waitForRequest(r => r.url().endsWith("/remote/tuning") && r.postDataJSON().state === "playing");
     await page.goto(`${server.resolvedUrls.local[0]}guide/?deployment=screen#cuelight-token=test&cuelight-api=https://cue.test`);
     const actual = (await played).postDataJSON();
@@ -106,6 +109,133 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     assert.equal(actual.channel.id, "Ad Break");
     assert.equal(actual.rejected, true);
     assert.equal(actual.program, "界".repeat(682));
+    await page.close();
+  });
+
+  async function screen(schedule = lineup) {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(4000);
+    await page.clock.setFixedTime(new Date(start));
+    await page.route("**/presentation", route => route.fulfill({ json: schedule }));
+    await page.route("**/api/skins", route => route.fulfill({ json: { items: [] } }));
+    await page.route("**/deployments/screen/screen", route => route.fulfill({ json: {} }));
+    await page.route("**/media/site/thumbnail?*", route => route.fulfill({ status: 404 }));
+    await page.route("**/remote/controls", route => route.fulfill({ status: 204 }));
+    const phone = Promise.withResolvers();
+    await page.route("**/remote/events?*", async route => {
+      if (route.request().url().includes("waitSeconds=0")) return route.fulfill({ json: { events: [], nextSequence: 0 } });
+      if (route.request().url().includes("after=0")) {
+        const key = await phone.promise;
+        await route.fulfill({ json: { events: [{ type: "key", key, sequence: 1 }], nextSequence: 1 } });
+      }
+    });
+    const reports = [];
+    const polls = new EventEmitter();
+    let pending;
+    await page.route("**/signals:exchange", route => {
+      const request = route.request();
+      assert.equal(request.headers().authorization, "Bearer test");
+      const body = request.postDataJSON();
+      assert.ok(Buffer.byteLength(JSON.stringify(body.state)) <= 8192);
+      reports.push(body);
+      pending = route;
+      polls.emit("exchange", body);
+    });
+    const next = async predicate => {
+      const signal = AbortSignal.timeout(4000);
+      for (;;) {
+        const [body] = await once(polls, "exchange", { signal });
+        if (predicate(body)) return body;
+      }
+    };
+    const startScreen = async () => {
+      const ready = next(r => r.state.state === "guide");
+      await page.goto(`${server.resolvedUrls.local[0]}guide/?deployment=screen#cuelight-token=test&cuelight-api=https://cue.test`);
+      await ready;
+    };
+    const send = async (payload, predicate, overrides = {}) => {
+      const signal = { id: crypto.randomUUID(), generation: 8, expiresAt: at(45), type: "cable.tune.v1", payload, ...overrides };
+      const result = next(r => r.ack?.id === signal.id && predicate(r));
+      await pending.fulfill({ json: { generation: 8, signal } });
+      await result;
+      return reports.at(-1);
+    };
+    return { page, reports, phone, startScreen, send, next, reply: signal => pending.fulfill({ json: { generation: 8, signal } }) };
+  }
+
+  await t.test("steps wrap both ways, re-delivery cannot step twice and local input clears the cause", async () => {
+    const { page, startScreen, send, next, reports, reply } = await screen();
+    await page.route("https://forecast.test/", route => route.fulfill({ contentType: "text/html", body: "Forecast" }));
+    await startScreen();
+    const playing = r => r.state.state === "playing";
+    const first = await send({ key: "ChannelNumber:2", channelId: "Forecast" }, playing);
+    assert.equal(first.state.program, "Local weather");
+    const up = await send({ key: "ChannelUp" }, playing);
+    assert.equal(up.state.channel.number, 1);
+    assert.equal(up.ack.status.channelId, "Ad Break");
+    assert.equal(up.causedBy, up.ack.id);
+    const heartbeat = next(r => r.ack?.id === up.ack.id);
+    await reply({ id: up.ack.id, generation: 8, expiresAt: at(45), type: "cable.tune.v1", payload: { key: "ChannelUp" } });
+    await heartbeat;
+    assert.deepEqual(reports.at(-1), up);
+    const down = await send({ key: "ChannelDown" }, playing);
+    assert.equal(down.state.channel.number, 2);
+    assert.equal(down.ack.status.channelId, "Forecast");
+    assert.ok(down.seq > up.seq);
+    const guide = await send({ key: "Guide" }, r => r.state.state === "guide");
+    assert.equal(guide.causedBy, guide.ack.id);
+    assert.deepEqual(guide.ack.status, { guide: true });
+    const local = next(r => !r.causedBy && r.seq > guide.seq);
+    await page.keyboard.press("g");
+    await local;
+    assert.equal(reports.at(-1).state.state, "guide");
+    await page.close();
+  });
+
+  await t.test("rejects stale, expired, mismatched and unsupported signals without executing keys", async () => {
+    const { page, startScreen, send } = await screen();
+    await startScreen();
+    for (const [payload, overrides, result] of [
+      [{ key: "ChannelUp" }, { expiresAt: at(0) }, "ignored"],
+      [{ key: "ChannelUp" }, { generation: 7 }, "ignored"],
+      [{ key: "ChannelUp" }, { type: "slides.next" }, "unsupported"],
+      [{ key: "ChannelNumber:1", channelId: "Forecast" }, {}, "failed"],
+      [{ key: "ChannelNumber:1" }, {}, "failed"],
+      [{ key: "ChannelUp", extra: true }, {}, "failed"],
+    ]) {
+      const body = await send(payload, () => true, overrides);
+      assert.equal(body.ack.result, result);
+      assert.equal(body.state.state, "guide");
+      assert.equal(body.causedBy, undefined);
+    }
+    await page.close();
+  });
+
+  await t.test("a phone tune to the same opening channel permanently removes causality; bounds UTF-8 titles", async () => {
+    const schedule = structuredClone(lineup);
+    schedule.channels[1].name = "界".repeat(500);
+    schedule.occurrences.at(-1).title = "界".repeat(682) + "𠮷".repeat(500);
+    const { page, startScreen, send, next, phone, reports } = await screen(schedule);
+    const load = Promise.withResolvers();
+    await page.route("https://forecast.test/", async route => {
+      await load.promise;
+      await route.fulfill({ contentType: "text/html", body: "Forecast" });
+    });
+    await startScreen();
+    const opening = await send({ key: "ChannelUp" }, r => r.state.state === "opening");
+    assert.equal(opening.causedBy, opening.ack.id);
+    assert.equal(opening.ack.status.channelId, "Forecast");
+    const local = next(r => !r.causedBy && r.state.state === "opening");
+    phone.resolve("ChannelNumber:2");
+    await local;
+    const played = next(r => r.state.state === "playing");
+    load.resolve();
+    await played;
+    const actual = reports.at(-1);
+    assert.equal(actual.causedBy, undefined);
+    assert.equal(actual.state.channel.id, "Forecast");
+    assert.equal(actual.state.channel.name, "界".repeat(170));
+    assert.equal(actual.state.program, "界".repeat(682));
     await page.close();
   });
 

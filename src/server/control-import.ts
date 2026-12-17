@@ -8,6 +8,7 @@ import { z } from "zod";
 import type { Actor } from "./access.ts";
 import { screenStatus } from "./contract.ts";
 import { ValidationError } from "./domain.ts";
+import { controlGuide } from "./screen-control.ts";
 
 const settings = z.strictObject({ url: z.url(), issuer: z.string().min(1), caFile: z.string().min(1),
   bearer: z.string().regex(/^[\w-]{43,128}$/), privateKey: z.string() });
@@ -29,18 +30,21 @@ export function controlClient(raw: string): { importMedia: ImportMedia; controlS
       ca: readFileSync(caFile), rejectUnauthorized: true,
       lookup: (_host, _options, done) => done(null, "127.0.0.1", 4),
     } });
-    async function call(actor: Actor, op: "import_media" | "cable_tune" | "cable_now_playing", args: Record<string, unknown>, signal: AbortSignal) {
+    type Call = (op: "import_media" | "cable_tune" | "cable_now_playing" | "node_signal" | "get_program_state", args: Record<string, unknown>) => Promise<unknown>;
+    async function run<T>(actor: Actor, signal: AbortSignal, timeout: number, work: (call: Call, client: Client) => Promise<T>) {
       const client = new Client({ name: "cuelight-cable", version: "0.3.6" });
-      const deadline = AbortSignal.any([signal, AbortSignal.timeout(op === "import_media" ? 250_000 : 15_000)]);
+      const deadline = AbortSignal.any([signal, AbortSignal.timeout(timeout)]);
       const transport = new StreamableHTTPClientTransport(endpoint, {
         fetch: (destination, init) => {
           if (String(destination) !== url) throw new Error("Unexpected control destination");
           const headers = new Headers(init?.headers);
           headers.set("Authorization", `Bearer ${bearer}`);
-          if (typeof init?.body === "string" && JSON.parse(init.body).method === "tools/call") {
+          const rpc = typeof init?.body === "string" && JSON.parse(init.body);
+          if (rpc?.method === "tools/call") {
+            const { name: op, arguments: args } = rpc.params;
             const iat = Math.floor(Date.now() / 1000);
             const claims = { type: "mcp-delegation-v1", iss: issuer, aud: url, sub: actor.id, name: actor.name,
-              via: "cable", role: "member", op, iat, exp: iat + 45, jti: randomUUID(),
+              via: "service:cable", role: "member", op, iat, exp: iat + 45, jti: randomUUID(),
               hash: createHash("sha256").update(JSON.stringify(args)).digest("hex") };
             const encoded = Buffer.from(JSON.stringify(claims)).toString("base64url");
             headers.set("X-MCP-Delegation", `${encoded}.${sign(null, Buffer.from(encoded), key).toString("base64url")}`);
@@ -49,9 +53,8 @@ export function controlClient(raw: string): { importMedia: ImportMedia; controlS
             signal: init?.signal ? AbortSignal.any([deadline, init.signal]) : deadline });
         },
       });
-      try {
-        await client.connect(transport, { signal: deadline });
-        const result = await client.callTool({ name: op, arguments: args }, undefined, { signal: deadline, timeout: 250_000 });
+      const call: Call = async (op, args) => {
+        const result = await client.callTool({ name: op, arguments: args }, undefined, { signal: deadline, timeout });
         const [item] = z.array(z.object({ type: z.literal("text"), text: z.string() })).parse(result.content);
         if (result.isError) {
           if (item?.text === "Too Many Requests") throw new ValidationError("node", "Too many channel changes. Wait 10 seconds and try again.");
@@ -60,11 +63,32 @@ export function controlClient(raw: string): { importMedia: ImportMedia; controlS
           throw new Error("Control operation failed");
         }
         return JSON.parse(item!.text) as unknown;
+      };
+      try {
+        await client.connect(transport, { signal: deadline });
+        return await work(call, client);
       } finally { await client.close(); }
     }
     return {
-      importMedia: async (actor, source, signal) => z.object({ id: z.uuid() }).parse(await call(actor, "import_media", { url: source }, signal)).id,
-      controlScreen: async (actor, input, signal) => screenStatus.parse(await call(actor, input.key ? "cable_tune" : "cable_now_playing", input, signal)),
+      importMedia: (actor, source, signal) => run(actor, signal, 250_000, async call =>
+        z.object({ id: z.uuid() }).parse(await call("import_media", { url: source })).id),
+      controlScreen: (actor, input, signal) => run(actor, signal, 15_000, async (call, client) => {
+        // Discover on each operation so a controller upgrade needs no Cable
+        // restart. Never replay a possibly executed command on another protocol.
+        let cursor: string | undefined;
+        const names = new Set<string>();
+        do {
+          const page = await client.listTools({ cursor });
+          for (const { name } of page.tools) names.add(name);
+          cursor = page.nextCursor;
+        } while (cursor);
+        if (names.has("node_signal") || names.has("get_program_state")) {
+          return controlGuide(call, input, actor.correlation.toLowerCase());
+        }
+        const legacy = input.key ? "cable_tune" : "cable_now_playing";
+        if (!names.has(legacy)) throw new Error("Control lacks screen access");
+        return screenStatus.parse(await call(legacy, input));
+      }),
     };
   } catch { throw new Error("Invalid CABLE_CONTROL_IMPORT configuration"); }
 }

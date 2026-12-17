@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import createClient from "openapi-fetch";
 import { Agent, type Dispatcher } from "undici";
 import type { components, paths } from "../cuelight-api.d.ts";
+import { bridgeLegacyGuide } from "./legacy-tuning.ts";
 
 export type CuelightMedia = components["schemas"]["Media"];
 export type CuelightMediaPage = components["schemas"]["MediaPage"];
@@ -78,14 +79,19 @@ export class CuelightClient implements CuelightCatalog {
     }
   }
 
-  async screenId(authorization: string): Promise<string | undefined> {
+  private legacySequence = 0;
+
+  private async screenContext(authorization: string, signal?: AbortSignal) {
     const response = await this.send(new Request(`${this.apiBase}/app/context`, {
-      headers: { Authorization: authorization }, redirect: "error",
+      headers: { Authorization: authorization }, redirect: "error", signal,
     }));
     if (response.status === 401 || response.status === 403) return undefined;
     if (!response.ok) throw new CuelightError(response.status, "Screen context unavailable");
-    const context = await response.json() as components["schemas"]["AppContext"];
-    return context.nodeId;
+    return await response.json() as components["schemas"]["AppContext"];
+  }
+
+  async screenId(authorization: string): Promise<string | undefined> {
+    return (await this.screenContext(authorization))?.nodeId;
   }
 
   /** Relay only the guide's app calls. Never use the editor client or its operator token. */
@@ -94,7 +100,8 @@ export class CuelightClient implements CuelightCatalog {
     const { method } = request;
     const media = (method === "GET" || method === "HEAD") && /^\/api\/v1\/app\/media\/[\w-]+\/(content|thumbnail)$/.test(url.pathname);
     const events = method === "GET" && url.pathname === "/api/v1/app/remote/events";
-    const controls = method === "POST" && (url.pathname === "/api/v1/app/remote/controls" || url.pathname === "/api/v1/app/remote/tuning");
+    const tuning = method === "POST" && url.pathname === "/api/v1/app/remote/tuning";
+    const controls = tuning || method === "POST" && (url.pathname === "/api/v1/app/remote/controls" || url.pathname === "/api/v1/app/signals:exchange");
     const renew = method === "POST" && url.pathname === "/api/v1/app/token:renew";
     if (!media && !events && !controls && !renew) return new Response(null, { status: 404 });
 
@@ -112,7 +119,15 @@ export class CuelightClient implements CuelightCatalog {
       const value = request.headers.get(key);
       if (value) headers.set(key, value);
     }
-    const upstream = await this.send(new Request(target, {
+    // Allocate before asynchronous work so a delayed opening report can't
+    // replace a later playing report from an already-open legacy guide.
+    const seq = tuning ? this.legacySequence = Math.max(Date.now(), this.legacySequence + 1) : 0;
+    const context = tuning && await this.screenContext(auth, request.signal);
+    if (tuning && !context) return new Response(null, { status: 401 });
+    const upstream = context && context.signals ? await bridgeLegacyGuide(request, seq, body =>
+      this.send(new Request(`${this.apiBase}/app/signals:exchange`, {
+        method, headers, signal: request.signal, redirect: "error", body: JSON.stringify(body),
+      }))) : await this.send(new Request(target, {
       method, headers, signal: request.signal, redirect: "error",
       ...(controls ? { body: request.body, duplex: "half" as const } : {}),
     }));

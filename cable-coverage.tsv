@@ -9,6 +9,7 @@ GET	/api/v1/app/media/{id}/thumbnail	appThumbnail	Delegated to Cuelight with the
 GET	/api/v1/app/remote/events	appEvents	Delegated to Cuelight with the screen app token	-	-	native	-	-	-	82936cb6f58be850c18409cc977d544dc72cf300b3b92ae2087b7652ee294a56
 POST	/api/v1/app/remote/controls	appControls	Delegated to Cuelight with the screen app token	-	-	native	-	-	-	b70095cf2766499aebe4df08362e2735e349467df4a8b678508f5e5d19dbf883
 POST	/api/v1/app/remote/tuning	appTuning	Delegated to Cuelight with the screen app token	-	-	native	-	-	-	c3c0c21d004765b3d60834b00184cca55643315faf30e33622e757b19bc8d1d3
+POST	/api/v1/app/signals:exchange	appSignals	Delegated to Cuelight with the screen app token	-	-	native	-	-	-	22a098795d79764e358cd7483e8e4147d1805365444b2ef5da6a455f7150c365
 POST	/api/v1/app/token:renew	appRenew	Delegated to Cuelight with the screen app token	-	-	native	-	-	-	91fe1c02034c8d6fe28efe6802b71b666c4895ede244a59760d0de846f652f36
 GET	/api/deployments/{id}/screen	appScreen	Screen app token only	-	-	native	-	-	-	754426392a6faa67bf61bbf4d0672e3e5c6182d10f4cab045b70fa945f05b36c
 PUT	/api/deployments/{id}/screen	appScreenSet	Screen app token only	-	-	native	-	-	-	d5d0f609bc421318330b15a42887de82268c72daa8cf306c1a571c7b8b8a3b47

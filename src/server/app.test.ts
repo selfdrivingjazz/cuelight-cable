@@ -351,6 +351,60 @@ describe("Cable server", () => {
     expect((await app.request(events, { headers: { Origin: "null" } })).status).toBe(401);
   });
 
+  it("keeps a pre-upgrade poll on 0.5.2 and never uses the operator token", async () => {
+    const command = { key: "ChannelUp", id: randomUUID(), expiresAt: new Date(Date.now() + 45000).toISOString() };
+    const { call, fake } = await harness({ legacyTune: () => ({ command }) });
+    const headers = { Authorization: `Bearer ${fake.appToken}` };
+    const path = "/api/v1/app/remote/tuning";
+    expect((await call("POST", path, { state: "guide" }, headers)).body).toEqual({ command });
+    expect((await call("POST", path, { state: "guide" }, { Authorization: `Bearer ${fake.operatorToken}` })).status).toBe(401);
+  });
+
+  it("bridges an open 0.5.2 guide without retargeting an old receipt or confirming a phone change", async () => {
+    const id = randomUUID(), expiresAt = new Date(Date.now() + 45000).toISOString();
+    const signal = { type: "cable.tune.v1", id, generation: 2, expiresAt, payload: { key: "ChannelDown" } };
+    const reports: Record<string, unknown>[] = [];
+    const { call, fake } = await harness({ signals: report => {
+      reports.push(report);
+      return { generation: 2, signal: reports.length === 1 ? signal : null };
+    } });
+    const headers = { Authorization: `Bearer ${fake.appToken}` };
+    const path = "/api/v1/app/remote/tuning";
+    const channel = { id: randomUUID(), name: "Movie Night", number: 3 };
+    const command = (await call("POST", path, { state: "playing", channel, ack: randomUUID(), ackChannelId: channel.id }, headers)).body.command;
+    expect(command).toEqual({ id: `sig:${id}`, key: "ChannelDown", expiresAt });
+    expect(reports[0]).not.toHaveProperty("ack");
+    expect(reports[0]).not.toHaveProperty("causedBy");
+    const target = { ...channel, number: 2, id: randomUUID() };
+    const receipt = { ack: command.id, ackChannelId: target.id };
+    await call("POST", path, { ...receipt, state: "opening", channel: target }, headers);
+    await call("POST", path, { ...receipt, state: "playing", channel: target, program: "Shorts" }, headers);
+    await call("POST", path, { ...receipt, state: "playing", channel, rejected: true }, headers);
+    expect(reports[1]).toMatchObject({ state: { state: "opening", channel: target }, causedBy: id,
+      ack: { id, result: "accepted", status: { channelId: target.id } } });
+    expect(reports[2]).toMatchObject({ causedBy: id, state: { state: "playing", channel: target, program: "Shorts" } });
+    expect(reports[3]).toMatchObject({ state: { state: "playing", channel }, ack: { id, result: "failed" } });
+    expect(reports[3]).not.toHaveProperty("causedBy");
+    expect(reports[3]!.seq).toBeGreaterThan(Number(reports[2]!.seq));
+    expect((await call("POST", path, { state: "guide", padding: "x".repeat(16384) }, headers)).status).toBe(413);
+  });
+
+  it("relays signals only with the app bearer, not query credentials or any player route", async () => {
+    const reports: object[] = [];
+    const { call, fake } = await harness({ signals: report => {
+      reports.push(report);
+      return { generation: 2, signal: null };
+    } });
+    const headers = { Authorization: `Bearer ${fake.appToken}` };
+    const path = "/api/v1/app/signals:exchange";
+    const body = { state: { state: "guide" }, seq: 1, waitSeconds: 10 };
+    expect((await call("POST", path, body, headers)).body).toEqual({ generation: 2, signal: null });
+    expect((await call("POST", `${path}?access_token=${fake.appToken}`, body)).status).toBe(401);
+    expect((await call("POST", path, body, { Authorization: `Bearer ${fake.operatorToken}` })).status).toBe(401);
+    expect((await call("POST", "/api/v1/player/signals:exchange", body, headers)).status).toBe(404);
+    expect(reports).toEqual([body]);
+  });
+
   it("streams authenticated media without opening a general controller proxy", async () => {
     const { app, fake } = await harness();
     const media = "/api/v1/app/media/clip/content";

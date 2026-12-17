@@ -193,15 +193,16 @@ function Shell() {
       void navigate({ to: "/player" });
     }
   }, [dispatch, input, navigate]);
-  useTuning(app, state, apply, appRejected);
+  const localInput = useTuning(app, state, apply, appRejected);
   const relayRemoteEvent = React.useCallback((event: RemoteEvent) => {
+    localInput();
     const action = event.type === "key" && presentation ? globalRemoteAction(presentation, state, event.key) : undefined;
     if (action) return apply(action);
     input.pause();
     setShowSplash(false);
     remoteBus.current.pending.push(event);
     remoteBus.current.drain();
-  }, [apply, input, presentation, state]);
+  }, [apply, input, localInput, presentation, state]);
   useRemoteInput(app, relayRemoteEvent, setRemote, appRejected);
   useKeyboardRemote(relayRemoteEvent);
   React.useEffect(() => {
@@ -211,7 +212,7 @@ function Shell() {
   React.useEffect(() => () => {
     if (remoteBus.current.timer) window.clearTimeout(remoteBus.current.timer);
   }, []);
-  return <RemoteEventContext.Provider value={remoteBus}><SkinRoot state={state} app={app}><div className={`legacy-root theme-${presentation?.theme ?? "nebula"}`} data-runtime-state={state.kind} data-mode={viewer ? "viewer" : app ? "screen" : "preview"}><Outlet /><SplashScreen active={showSplash} /></div></SkinRoot></RemoteEventContext.Provider>;
+  return <RemoteEventContext.Provider value={remoteBus}><SkinRoot state={state} app={app}><div className={`legacy-root theme-${presentation?.theme ?? "nebula"}`} data-runtime-state={state.kind} data-mode={viewer ? "viewer" : app ? "screen" : "preview"} onClickCapture={localInput}><Outlet /><SplashScreen active={showSplash} /></div></SkinRoot></RemoteEventContext.Provider>;
 }
 
 function SyncState() {

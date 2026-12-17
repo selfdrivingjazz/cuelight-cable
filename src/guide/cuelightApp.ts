@@ -1,4 +1,5 @@
 import type { components } from "../cuelight-api.d.ts";
+import { tuneType, type LegacyCommand, type LegacyReport, type SignalExchange, type SignalPage } from "../server/shared/tuning";
 import { PresentationError, type OccurrenceMedia, type PresentationSource } from "./presentation";
 
 export class GuideLinkError extends PresentationError {
@@ -136,12 +137,31 @@ export class CuelightApp {
     return `${this.api}/app/media/${encodeURIComponent(mediaId)}/${part}?${query}`;
   }
 
-  async tuning(report: components["schemas"]["TuningReport"], signal: AbortSignal): Promise<components["schemas"]["TuningCommand"] | null> {
-    const response = await this.fetcher(`${this.api}/app/remote/tuning`, { method: "POST", cache: "no-store", credentials: "omit",
-      headers: { ...this.headers(), "Content-Type": "application/json" }, body: JSON.stringify(report), signal });
-    if (response.status === 401 || response.status === 403) throw this.reject();
-    if (!response.ok) throw new Error(`Remote tuning returned HTTP ${response.status}.`);
-    return (await response.json()).command;
+  async exchange(report: SignalExchange, legacy: LegacyReport, signal: AbortSignal) {
+    const token = this.current;
+    const post = (path: string, body: unknown) => this.fetcher(`${this.api}/app/${path}`, {
+      method: "POST", cache: "no-store", credentials: "omit", redirect: "error", signal,
+      headers: { ...this.headers(), "Content-Type": "application/json" }, body: JSON.stringify(body),
+    });
+    let response = await post("signals:exchange", report);
+    // Only a missing endpoint identifies an older controller. Probe again on
+    // the next poll, so the same page switches over after a control update.
+    if (response.status === 404 || response.status === 405) {
+      await response.body?.cancel();
+      response = await post("remote/tuning", legacy);
+    }
+    if ((response.status === 401 || response.status === 403) && token === this.current) throw this.reject();
+    if (!response.ok) throw new Error(`Screen exchange returned HTTP ${response.status}.`);
+    const page = await response.json() as SignalPage | { command: LegacyCommand | null };
+    if ("command" in page) {
+      if (!page.command) return null;
+      const { id, expiresAt, ...payload } = page.command;
+      // Control may have upgraded between the probe and the legacy poll.
+      // A bridged command belongs to the new mailbox, not to 0.5.2.
+      const bridged = id.startsWith("sig:");
+      return { id: bridged ? id.slice(4) : id, expiresAt, payload, type: tuneType, legacy: !bridged, stale: false };
+    }
+    return page.signal && { ...page.signal, legacy: false, stale: page.signal.generation !== page.generation };
   }
 
   /** One long-poll of the screen's remote events. */

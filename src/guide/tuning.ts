@@ -1,20 +1,10 @@
-import { useEffect, useRef, useState } from "react";
-import type { components } from "../cuelight-api.d.ts";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { accepted, boundedTitle, tunePayload, tuneType, type CableState, type LegacyReport, type SignalAck, type SignalExchange } from "../server/shared/tuning";
 import { AppAuthError, type CuelightApp } from "./cuelightApp";
 import { globalRemoteAction, type GlobalRemoteAction } from "./remoteActions";
 import type { RuntimeState } from "./state";
 
-type Report = components["schemas"]["TuningReport"];
-
-// Limits on the app wire are UTF-8 bytes, not JS string lengths. Avoid
-// encoding ordinary short titles, and never split a Unicode code point.
-function bounded(value: string, bytes: number) {
-  if (value.length * 3 <= bytes) return value;
-  const { read } = new TextEncoder().encodeInto(value, new Uint8Array(bytes));
-  return value.slice(0, read);
-}
-
-function view(state: RuntimeState): Report | undefined {
+function view(state: RuntimeState): CableState | undefined {
   if (state.kind === "boot" || state.kind === "revision-loading") return;
   if (state.kind === "error") return { state: "error" };
   if (!("occurrence" in state)) return { state: "guide" };
@@ -23,40 +13,55 @@ function view(state: RuntimeState): Report | undefined {
   if (!channel) return { state: "error" };
   const { id, name, number } = channel;
   return { state: state.kind === "player-ready" ? "playing" : state.kind === "player-failure" ? "error" : "opening",
-    channel: { id, name: bounded(name, 512), number }, program: bounded(title, 2048) };
+    channel: { id, name: boundedTitle(name, 512), number }, program: boundedTitle(title, 2048) };
 }
 
-// A command is not a buffered phone key. Collect it only after the lineup
-// loads, and acknowledge it from the next render, even on a same-channel tune.
+interface Receipt { ack: SignalAck; legacy: boolean; superseded?: boolean }
+
+// Collect only once the lineup has loaded. Send the acknowledgement with
+// the next render, including when the requested channel was already playing.
 export function useTuning(app: CuelightApp | undefined, state: RuntimeState, apply: (action: GlobalRemoteAction) => void, onAuthError: () => void) {
-  const [receipt, acknowledge] = useState<{ ack: string; ackChannelId?: string; rejected: boolean }>();
+  const [receipt, acknowledge] = useState<Receipt>();
+  const localInput = useCallback(() => acknowledge(r => r && !r.superseded ? { ...r, superseded: true } : r), []);
   const latest = useRef({ state, apply });
   latest.current = { state, apply };
-  const report = view(state);
-  // A phone or local command can supersede an opening channel before its
-  // first frame. Once superseded, returning later cannot confirm the old tune.
-  if (receipt && !receipt.rejected && report && (receipt.ackChannelId !== report.channel?.id ||
-      (receipt.ackChannelId === undefined && report.state !== "guide"))) {
-    acknowledge({ ...receipt, rejected: true });
-  }
-  const payload = report && JSON.stringify({ ...report, ...receipt });
+  const sequence = useRef(0);
+  const report = app && view(state);
+  const target = receipt?.ack.status?.channelId;
+  if (report && receipt?.ack.result === "accepted" && !receipt.superseded &&
+      (target !== report.channel?.id || (!target && report.state !== "guide"))) localInput();
+  const payload = report && JSON.stringify(report);
   useEffect(() => {
     if (!app || !payload) return;
     const controller = new AbortController();
     const { signal } = controller;
-    const current: Report = JSON.parse(payload);
+    const state: CableState = JSON.parse(payload);
+    const ack = receipt?.ack;
+    const causal = ack?.result === "accepted" && !receipt?.superseded;
+    const seq = sequence.current = Math.max(Date.now(), sequence.current + 1);
+    const exchange: SignalExchange = { state, seq, waitSeconds: 10, ack: receipt?.legacy ? undefined : ack,
+      causedBy: causal && !receipt?.legacy ? ack.id : undefined };
+    const legacy: LegacyReport = receipt?.legacy ? { ...state, ack: receipt.ack.id,
+      ackChannelId: target as string | undefined, rejected: !causal } : state;
     let timer: number;
     const poll = async () => {
       try {
-        const cmd = await app.tuning(current, AbortSignal.any([signal, AbortSignal.timeout(20_000)]));
+        const cmd = await app.exchange(exchange, legacy, AbortSignal.any([signal, AbortSignal.timeout(20_000)]));
         if (signal.aborted) return;
-        if (!cmd && current.ack && current.state !== "opening") return acknowledge(undefined);
-        if (!cmd || cmd.id === current.ack) return void poll();
+        if (!cmd || ack?.id === cmd.id) return void poll();
+        const { id } = cmd;
+        const reply = (ack: SignalAck) => acknowledge({ ack, legacy: cmd.legacy });
+        if (cmd.stale) return reply({ id, result: "ignored" });
+        if (cmd.type !== tuneType) return reply({ id, result: "unsupported" });
         const { state, apply } = latest.current;
-        const action = Date.parse(cmd.expiresAt) > Date.now() && "presentation" in state && globalRemoteAction(state.presentation, state, cmd.key);
-        const accepted = action && (action.type === "guide" || action.type === "tune" && (!cmd.channelId || action.occurrence.channelId === cmd.channelId));
-        if (accepted) apply(action);
-        acknowledge({ ack: cmd.id, ackChannelId: action && action.type === "tune" ? action.occurrence.channelId : undefined, rejected: !accepted });
+        const payload = tunePayload.safeParse(cmd.payload).data;
+        if (!payload || !("presentation" in state)) return reply({ id, result: "failed" });
+        const action = globalRemoteAction(state.presentation, state, payload.key);
+        if (!action || action.type === "off-air" || ("channelId" in payload &&
+            (action.type !== "tune" || action.occurrence.channelId !== payload.channelId))) return reply({ id, result: "failed" });
+        if (!(Date.parse(cmd.expiresAt) > Date.now())) return reply({ id, result: "ignored" });
+        apply(action);
+        reply(accepted(id, action.type === "tune" ? action.occurrence.channelId : undefined));
       } catch (error) {
         if (signal.aborted) return;
         if (error instanceof AppAuthError) return onAuthError();
@@ -65,5 +70,6 @@ export function useTuning(app: CuelightApp | undefined, state: RuntimeState, app
     };
     void poll();
     return () => { controller.abort(); window.clearTimeout(timer); };
-  }, [app, payload, onAuthError]);
+  }, [app, payload, receipt, target, onAuthError]);
+  return localInput;
 }
