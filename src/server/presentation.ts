@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, type Hash } from "node:crypto";
 import type { ScrollSettings } from "./shared/scroll.ts";
 import type { BannerSettings } from "./shared/banner.ts";
 import type { Fit } from "./shared/fit.ts";
@@ -72,6 +72,7 @@ export interface PresentationProgram {
 
 /** The document parsed by the guide. */
 export interface Presentation extends ScrollSettings, BannerSettings {
+  assetRevision?: string;
   fit: Fit;
   revision: { id: string; digest: string; generatedAt: string; timezone: string; stale: boolean; guideDensity: GuideDensity };
   channels: PresentationChannel[];
@@ -163,12 +164,15 @@ async function resolveFill(resolve: Resolve, pool: BumperPool | undefined, seed:
 }
 
 /** Compile stable slots in a moving window without replaying old rotations. */
-export async function buildPresentation(store: Store, catalog: CuelightCatalog, deploymentId: string, now = new Date(), viewer = false): Promise<Presentation> {
+export async function buildPresentation(store: Store, catalog: CuelightCatalog, deploymentId: string, now = new Date(), viewer = false, appAssets = false): Promise<Presentation> {
   const deployment = store.deployment(deploymentId);
   const { theme, timezone, guideDensity, skin, uiScale, gallery, seekPolicy, fit, banner, bannerSeconds, autoScroll, rowsPerMinute, topHoldSeconds, bottomHoldSeconds } = deployment;
   const horizon = Math.min(deployment.guideHorizonSeconds * 1000, viewer ? viewerGridMs : Infinity);
+  // Unlike the moving guide digest, the asset revision follows edits, not
+  // every short cut entering or leaving the guide window.
+  const edits = appAssets && deployment.cuelightMediaId ? createHash("sha256").update(`${deployment.version};`) : undefined;
   const { channels, blocks, occurrences } = await compileListings(store, catalog, deployment, store.listChannels(deploymentId),
-    now.getTime(), now.getTime() + horizon, Infinity, viewer);
+    now.getTime(), now.getTime() + horizon, Infinity, viewer, edits);
   const content = { theme, timezone, guideDensity, skin, uiScale, gallery, seekPolicy, fit, banner, bannerSeconds, autoScroll, rowsPerMinute, topHoldSeconds, bottomHoldSeconds, channels, blocks, occurrences };
   const hash = createHash("sha256");
   let remaining = viewerByteLimit;
@@ -180,11 +184,11 @@ export async function buildPresentation(store: Store, catalog: CuelightCatalog, 
     hash.update(chunk);
   }
   const digest = hash.digest("hex");
-  return { ...content, revision: { id: digest, digest: `sha256:${digest}`, generatedAt: now.toISOString(), timezone, stale: false, guideDensity }, bridge: { protocolVersion: guideBridgeProtocol, state: "online" } };
+  return { ...content, ...(edits && { assetRevision: edits.digest("hex") }), revision: { id: digest, digest: `sha256:${digest}`, generatedAt: now.toISOString(), timezone, stale: false, guideDensity }, bridge: { protocolVersion: guideBridgeProtocol, state: "online" } };
 }
 
 export async function compileListings(store: Store, catalog: CuelightCatalog, deployment: ReturnType<Store["deployment"]>,
-  selected: Channel[], at: number, gridEnd: number, perChannel = Infinity, viewer = false) {
+  selected: Channel[], at: number, gridEnd: number, perChannel = Infinity, viewer = false, edits?: Hash) {
   const { timezone, seekPolicy } = deployment;
   const lookback = at - guideLookbackMs;
   const windowStart = !viewer && perChannel === Infinity ? lookback : at;
@@ -217,6 +221,7 @@ export async function compileListings(store: Store, catalog: CuelightCatalog, de
     if (viewer && (!channel.enabled || channel.standby)) continue;
     const limit = viewer ? viewerLimit + 1 : occurrences.length + perChannel;
     channels.push({ id: channel.id, number: channel.number, name: channel.name, callsign: channel.callsign, accent: channel.accent, enabled: channel.enabled, fit: channel.fit, ...(channel.standby ? { standbyMessage: "Off air" } : {}) });
+    edits?.update(`${channel.id}:${channel.version};`);
     const authored = effectiveBlocks(store, channel, lookback, gridEnd);
     for (const [index, block] of authored.entries()) {
       const blockStart = Date.parse(block.startsAt);
@@ -226,6 +231,7 @@ export async function compileListings(store: Store, catalog: CuelightCatalog, de
       // Padding can claim otherwise empty air, never an adjacent booked slot.
       const blockEnd = Math.min(block.padding ? padToNext(authoredEnd, block.padding.intervalMinutes, clock) : authoredEnd, next ? Date.parse(next.startsAt) : Infinity);
       if (blockEnd <= windowStart || blockEnd <= blockStart) continue;
+      if (!block.recurring) edits?.update(`${block.id}:${block.version};`);
       if (viewer && blocks.length >= viewerLimit) throw new Error("Viewer grid too dense");
       blocks.push({ id: block.id, channelId: channel.id, startsAt: block.startsAt, endsAt: new Date(blockEnd).toISOString(), title: block.title, source: block.segments.length !== 1 ? "segments" : block.segments[0]!.mediaId ? "media" : "playlist" });
       if (blockStart >= windowEnd) continue;
@@ -243,6 +249,10 @@ export async function compileListings(store: Store, catalog: CuelightCatalog, de
       if (viewer && occurrences.length > viewerLimit) throw new Error("Viewer playout too dense");
       if (occurrences.length >= limit) break;
     }
+  }
+  if (edits) {
+    for (const id of [...playlistCache.keys()].sort()) edits.update(`${id}:${(await playlistCache.get(id))?.version};`);
+    for (const id of [...mediaCache.keys()].sort()) edits.update(`${id}:${(await mediaCache.get(id))?.artifact?.digest};`);
   }
   return { channels, blocks, occurrences };
 }

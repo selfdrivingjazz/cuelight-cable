@@ -89,7 +89,7 @@ export class CuelightClient implements CuelightCatalog {
     return this.reportSequence;
   }
 
-  private async screenContext(authorization: string, signal?: AbortSignal) {
+  async screenContext(authorization: string, signal?: AbortSignal) {
     const response = await this.send(new Request(`${this.apiBase}/app/context`, {
       headers: { Authorization: authorization }, redirect: "error", signal,
     }));
@@ -98,8 +98,16 @@ export class CuelightClient implements CuelightCatalog {
     return await response.json() as components["schemas"]["AppContext"];
   }
 
-  async screenId(authorization: string): Promise<string | undefined> {
-    return (await this.screenContext(authorization))?.nodeId;
+  async nominateAssets(grant: string, appToken: string, deploymentId: string, assets: { id: string; priority: number }[], signal: AbortSignal) {
+    const response = await this.send(new Request(`${this.apiBase}/app-assets/nominations`, {
+      method: "POST", redirect: "error", signal,
+      headers: { Authorization: `Bearer ${grant}`, "X-Cuelight-App-Token": appToken, "Content-Type": "application/json" },
+      body: JSON.stringify({ deploymentId, assets }),
+    }));
+    if (response.status !== 204) {
+      await response.body?.cancel();
+      throw new CuelightError(response.status, "Asset nominations unavailable");
+    }
   }
 
   /** Relay only the guide's app calls. Never use the editor client or its operator token. */

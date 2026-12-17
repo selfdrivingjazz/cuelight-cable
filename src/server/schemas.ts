@@ -59,6 +59,7 @@ export const playlistView = z.looseObject({ id, name: z.string(), version, items
 export const items = (schema: z.ZodType) => z.object({ items: z.array(schema) });
 export const page = (schema: z.ZodType) => items(schema).extend({ page: z.looseObject({ nextCursor: z.string().nullable() }) });
 export const presentationView = z.object({ ...guide, timezone: id, guideDensity: density,
+  assetRevision: id.optional(),
   revision: z.object({ id, digest: id, generatedAt: time, timezone: id, stale: z.boolean(), guideDensity: density }),
   bridge: z.object({ protocolVersion: id, state: z.literal("online") }),
   channels: z.array(z.object({ id, number: z.number(), name: id, callsign: text, accent: text, enabled: z.boolean(), fit: fitSchema.optional(), standbyMessage: text.optional() })),

@@ -6,6 +6,7 @@ import { CableServerSource, GuideLinkError, mediaSources, ViewerSource, type Cue
 import { PhoneGuide, ViewerControls } from "./components/Viewer";
 import { globalRemoteAction, type GlobalRemoteAction } from "./remoteActions";
 import { useTuning } from "./tuning";
+import { useFrameHealth, useNominations, type AssetAccess } from "./assets";
 import { FileSurface, LivePreview, useAudioBed, useBoundary } from "./playback";
 import { TuneBanner } from "./components/TuneBanner";
 import { WebStage } from "./components/WebStage";
@@ -25,6 +26,7 @@ interface RuntimeContextValue {
   dispatch: React.Dispatch<RuntimeAction>;
   /** Cuelight app access; absent in preview mode or once the app token was rejected. */
   app?: CuelightApp;
+  assets?: AssetAccess;
   viewer?: ViewerSource;
   suspended: boolean;
   /** Set when the guide link itself is unusable (no or unknown deployment); retrying cannot help. */
@@ -82,6 +84,13 @@ export function RuntimeProvider({ children, session, linkError, source }: Runtim
   const [attempt, setAttempt] = React.useState(0);
   const [linkBroken, setLinkBroken] = React.useState(Boolean(linkError));
   const [appLost, setAppLost] = React.useState(false);
+  const app = appLost ? undefined : session?.app;
+  const [offline, setOffline] = React.useState(!navigator.onLine);
+  const bridge = app && window.cuelightAssets;
+  const revision = bridge && presentationOf(state)?.assetRevision;
+  const enabled = Boolean(revision);
+  const assets = React.useMemo(() => bridge && enabled ? { bridge, offline } : undefined, [bridge, enabled, offline]);
+  useNominations(app, session?.deploymentId, offline ? undefined : revision, "occurrence" in state ? state.occurrence.channelId : undefined);
   const viewer = source instanceof ViewerSource ? source : undefined;
   const [suspended, setSuspended] = React.useState(false);
   const [remote, setRemote] = React.useState<RemoteDescriptor>();
@@ -104,26 +113,33 @@ export function RuntimeProvider({ children, session, linkError, source }: Runtim
   React.useEffect(() => {
     if (!activeSource) return;
     let cancelled = false;
-    reducerDispatch({ type: "START_REVISION_LOAD" });
-    void loadPresentation(activeSource).then((value) => {
-      if (cancelled) return;
-      if (viewer) setSuspended(document.hidden);
-      reducerDispatch({ type: "SYNC_REVISION", presentation: value });
-    }, (error: unknown) => {
-      if (!cancelled) fail(error);
-    });
+    let loaded = false;
     let refreshing = false;
+    let retry: number | undefined;
+    reducerDispatch({ type: "START_REVISION_LOAD" });
     const refresh = () => {
-      if (refreshing || (viewer && document.hidden)) return;
+      if (refreshing || (loaded && viewer && document.hidden)) return;
+      window.clearTimeout(retry);
       refreshing = true;
       void loadPresentation(activeSource).then((value) => {
         if (cancelled) return;
-        reducerDispatch({ type: "REFRESH_REVISION", presentation: value, now: Date.now() });
-        if (viewer && !document.hidden) setSuspended(false);
+        if (viewer) setSuspended(document.hidden);
+        setOffline(!navigator.onLine);
+        reducerDispatch(loaded
+          ? { type: "REFRESH_REVISION", presentation: value, now: Date.now(), holdChannel: Boolean(window.cuelightAssets && session?.app && value.assetRevision) }
+          : { type: "SYNC_REVISION", presentation: value });
+        loaded = true;
       }, (error: unknown) => {
-        if (!cancelled && (viewer || error instanceof GuideLinkError)) fail(error);
+        if (cancelled) return;
+        if (!loaded || viewer || error instanceof GuideLinkError) fail(error);
+        if (session?.app && window.cuelightAssets && !(error instanceof GuideLinkError)) {
+          setOffline(true);
+          retry = window.setTimeout(refresh, 15_000);
+        }
       }).finally(() => { refreshing = false; });
     };
+    const disconnected = () => setOffline(true);
+    refresh();
     // Unmount the transports in the background. On return, renew access and
     // rejoin both clocks even when the previous cut is still on air.
     const visibility = () => {
@@ -132,15 +148,21 @@ export function RuntimeProvider({ children, session, linkError, source }: Runtim
     };
     const timer = window.setInterval(refresh, refreshInterval);
     if (viewer) document.addEventListener("visibilitychange", visibility);
+    if (session?.app && window.cuelightAssets) {
+      window.addEventListener("offline", disconnected);
+      window.addEventListener("online", refresh);
+    }
     return () => {
       cancelled = true;
+      window.clearTimeout(retry);
       window.clearInterval(timer);
+      window.removeEventListener("offline", disconnected);
+      window.removeEventListener("online", refresh);
       document.removeEventListener("visibilitychange", visibility);
     };
-  }, [activeSource, attempt, fail, viewer]);
+  }, [activeSource, attempt, fail, session, viewer]);
 
-  const app = appLost ? undefined : session?.app;
-  return <RuntimeContext.Provider value={{ state, dispatch, app, viewer, suspended, linkBroken, appRejected, remote, setRemote }}>{children}</RuntimeContext.Provider>;
+  return <RuntimeContext.Provider value={{ state, dispatch, app, assets, viewer, suspended, linkBroken, appRejected, remote, setRemote }}>{children}</RuntimeContext.Provider>;
 }
 
 function presentationOf(state: RuntimeState): Presentation | undefined {
@@ -198,6 +220,7 @@ function Shell() {
     localInput();
     const action = event.type === "key" && presentation ? globalRemoteAction(presentation, state, event.key) : undefined;
     if (action) return apply(action);
+    if (state.kind === "player-failure" && (event.key === "Escape" || event.key === "Backspace")) return apply({ type: "guide" });
     input.pause();
     setShowSplash(false);
     remoteBus.current.pending.push(event);
@@ -253,7 +276,7 @@ function EmptyState() {
 }
 
 function GuidePage() {
-  const { state, dispatch, app, viewer, remote, suspended } = useRuntime();
+  const { state, dispatch, app, assets, viewer, remote, suspended } = useRuntime();
   const { remoteQr } = useScreenContext();
   const { skin, scale, preferences, setView, view } = React.useContext(GuideStyle)!;
   const input = React.useContext(RemoteEventContext)!.current.input;
@@ -303,9 +326,9 @@ function GuidePage() {
   return <LegacyGuide
     presentation={presentation}
     selectedChannelId={selectedId}
-    offline={state.kind === "stale-offline" || presentation.revision.stale}
+    offline={state.kind === "stale-offline" || presentation.revision.stale || Boolean(assets?.offline)}
     mediaSources={(media) => mediaSources(app ?? viewer, media)}
-    renderPreview={(occurrence) => !suspended && <LivePreview app={app ?? viewer} occurrence={occurrence} presentation={presentation} />}
+    renderPreview={(occurrence) => !suspended && <LivePreview app={app ?? viewer} assets={assets} occurrence={occurrence} presentation={presentation} />}
     remoteURL={remote?.url}
     showQR={!remoteQr && remote?.showQr}
     onSelectChannel={(channel) => viewer ? tuneChannel(channel.id) : selectChannel(channel.id)}
@@ -314,16 +337,32 @@ function GuidePage() {
 }
 
 function PlayerPage() {
-  const { state, dispatch, suspended } = useRuntime();
+  const { state, dispatch, suspended, assets } = useRuntime();
   const navigate = useNavigate();
-  const advance = React.useCallback(() => dispatch({ type: "ADVANCE_LIVE", now: Date.now() }), [dispatch]);
+  const holdChannel = Boolean(assets);
+  const advance = React.useCallback(() => dispatch({ type: "ADVANCE_LIVE", now: Date.now(), holdChannel }), [dispatch, holdChannel]);
   const back = React.useCallback(() => {
     dispatch({ type: "BACK_TO_GUIDE" });
     void navigate({ to: "/" });
   }, [dispatch, navigate]);
   const ready = React.useCallback(() => dispatch({ type: "PLAYER_READY" }), [dispatch]);
   const fail = React.useCallback(() => dispatch({ type: "PLAYER_FAILED", message: "The programme could not be played." }), [dispatch]);
-  useBoundary(!suspended && "occurrence" in state ? state.occurrence.endsAt : undefined, advance);
+  const failure = state.kind === "player-failure" ? state : undefined;
+  const now = Date.now();
+  const boundary = failure?.gap ? failure.presentation.occurrences.find(cut =>
+    cut.channelId === failure.occurrence.channelId && Date.parse(cut.endsAt) > now)?.startsAt
+    : "occurrence" in state ? state.occurrence.endsAt : undefined;
+  useBoundary(suspended ? undefined : boundary, advance);
+  const wasOffline = React.useRef(assets?.offline);
+  React.useEffect(() => {
+    const reconnect = wasOffline.current && !assets?.offline;
+    wasOffline.current = assets?.offline;
+    if (!assets || !failure || failure.gap || (assets.offline && failure.occurrence.media.kind === "web")) return;
+    const retry = () => dispatch({ type: "RETRY_PLAYER" });
+    if (reconnect) return retry();
+    const timer = window.setTimeout(retry, 15_000);
+    return () => window.clearTimeout(timer);
+  }, [assets, dispatch, failure]);
   React.useEffect(() => {
     if (state.kind === "ready") void navigate({ to: "/" });
     if (state.kind === "warming") dispatch({ type: "ARTIFACT_READY" });
@@ -331,9 +370,14 @@ function PlayerPage() {
   if (state.kind === "boot" || state.kind === "revision-loading" || state.kind === "warming") return <SyncState />;
   if (state.kind === "error") return <ErrorState onRetry={() => dispatch({ type: "RETRY_REVISION" })} />;
   if (suspended) return <SyncState />;
+  const slate = assets && <section className="player-surface cable-station-slate" role="status">Off air</section>;
+  if (slate && state.kind === "player-failure") return slate;
   if (state.kind === "player-failure") return <PlayerState title="Playback unavailable" detail={state.message}><button className="button" type="button" onClick={() => dispatch({ type: "RETRY_PLAYER" })}>Try again</button><button className="button secondary" type="button" onClick={back}>Guide</button></PlayerState>;
   if (state.kind !== "player-opening" && state.kind !== "player-ready") return <PlayerState title="No programme selected"><Link className="button" to="/">Guide</Link></PlayerState>;
-  return <PlayerSurface occurrence={state.occurrence} presentation={state.presentation} ready={state.kind === "player-ready"} onReady={ready} onExpired={advance} onFailure={fail} onBack={back} />;
+  return <>
+    <PlayerSurface occurrence={state.occurrence} presentation={state.presentation} ready={state.kind === "player-ready"} onReady={ready} onExpired={advance} onFailure={fail} onBack={back} />
+    {state.kind === "player-opening" && state.retrying && slate}
+  </>;
 }
 
 function PlayerState({ title, detail, children }: { title: string; detail?: string; children?: React.ReactNode }) {
@@ -344,7 +388,7 @@ function PlayerSurface({ occurrence, presentation, ready, onReady, onExpired, on
   const { skin, preferences } = React.useContext(GuideStyle)!;
   const gallery = useScreenContext().galleryMode ?? presentation.gallery ?? false;
   const [volume, setVolume] = React.useState(100);
-  const { app, viewer, dispatch } = useRuntime();
+  const { app, assets, viewer, dispatch } = useRuntime();
   const access = app ?? viewer;
   const [muted, setMuted] = React.useState(Boolean(viewer));
   const [blockedVideoKey, setBlockedVideoKey] = React.useState<string>();
@@ -357,7 +401,7 @@ function PlayerSurface({ occurrence, presentation, ready, onReady, onExpired, on
   const bed = access ? occurrence.audioBed : undefined;
   const bedBlocked = Boolean(bed && blockedBed);
   const programMuted = muted || occurrence.muted || bed?.policy === "replace";
-  useAudioBed(audio, bed, access, muted ? 0 : volume / 100, setBlockedBed);
+  useAudioBed(audio, bed, access, muted ? 0 : volume / 100, setBlockedBed, assets);
   const enableAudio = React.useCallback(() => {
     // iOS requires play/unmute in the actual gesture, not a subsequent effect.
     if (viewer) setMuted(false);
@@ -396,13 +440,13 @@ function PlayerSurface({ occurrence, presentation, ready, onReady, onExpired, on
   const fit = preferences.fit ?? presentation.channels.find(c => c.id === occurrence.channelId)?.fit ?? presentation.fit ?? defaultFit;
   const blur = fit === "blur-fill";
   const media = occurrence.media.kind === "web"
-    ? <WebStage key={key} url={occurrence.media.url} blur={blur}>
-        <WebProgram frame={frame} url={occurrence.media.url} title={occurrence.title} onReady={() => {
+    ? <WebStage key={`${key}:${Boolean(assets)}`} url={occurrence.media.url} blur={blur}>
+        <WebProgram frame={frame} url={occurrence.media.url} title={occurrence.title} assets={assets} onFailure={onFailure} onReady={() => {
           if (joinOffset(occurrence, Date.now(), Infinity) === undefined) onExpired();
           else { connect(); onReady(); }
         }} />
       </WebStage>
-    : <FileSurface key={`${key}:${Boolean(access)}`} app={access} occurrence={occurrence} blur={blur} video={video} muted={programMuted || blockedVideo} volume={volume / 100 * ((occurrence.volume ?? 100) / 100)} onReady={onReady} onExpired={onExpired} onFailure={onFailure} onBlocked={() => setBlockedVideoKey(key)} />;
+    : <FileSurface key={`${key}:${Boolean(access)}:${Boolean(assets)}`} app={access} assets={assets} occurrence={occurrence} blur={blur} video={video} muted={programMuted || blockedVideo} volume={volume / 100 * ((occurrence.volume ?? 100) / 100)} onReady={onReady} onExpired={onExpired} onFailure={onFailure} onBlocked={() => setBlockedVideoKey(key)} />;
   const change = (direction: 1 | -1) => {
     const rows = presentation.channels;
     const index = rows.findIndex(c => c.id === occurrence.channelId);
@@ -439,7 +483,12 @@ function PlayerSurface({ occurrence, presentation, ready, onReady, onExpired, on
  * whenever the page takes focus the guide takes it back. Cuelight remote
  * events arrive by long poll and do not depend on focus.
  */
-function WebProgram({ frame, url, title, onReady }: { frame: React.RefObject<HTMLIFrameElement | null>; url: string; title: string; onReady?: () => void }) {
+function WebProgram({ frame, url, title, assets, onReady, onFailure }: {
+  frame: React.RefObject<HTMLIFrameElement | null>; url: string; title: string; assets?: AssetAccess; onReady(): void; onFailure(): void;
+}) {
+  const { visible, onLoad } = useFrameHealth(url, assets, onReady, onFailure);
+  const sandbox = window.cuelightAssets && new URL(url).origin === location.origin
+    ? "allow-scripts allow-forms allow-pointer-lock" : "allow-scripts allow-same-origin allow-forms allow-pointer-lock";
   React.useEffect(() => {
     let timer: number | undefined;
     const reclaim = () => {
@@ -457,7 +506,8 @@ function WebProgram({ frame, url, title, onReady }: { frame: React.RefObject<HTM
       window.clearTimeout(timer);
     };
   }, [frame]);
-  return <iframe ref={frame} className="player-content-media player-web" src={url} title={title} tabIndex={-1} allow="autoplay; fullscreen" sandbox="allow-scripts allow-same-origin allow-forms allow-pointer-lock" onLoad={onReady} />;
+  return <iframe ref={frame} className="player-content-media player-web" style={{ visibility: visible ? "visible" : "hidden" }}
+    src={url} title={title} tabIndex={-1} allow="autoplay; fullscreen" sandbox={sandbox} onLoad={onLoad} />;
 }
 
 function PlacardPage() {

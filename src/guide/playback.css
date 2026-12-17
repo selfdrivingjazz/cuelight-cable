@@ -6,6 +6,7 @@
   font-size: clamp(1.2rem, 4vw, 5rem);
   font-weight: 750;
 }
+.player-surface.cable-station-slate { z-index: 10; }
 .cable-gallery {
   position: absolute;
   z-index: 2;

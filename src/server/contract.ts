@@ -60,6 +60,7 @@ export const routes = {
   appSignals: { ...app, method: "POST", path: "/api/v1/app/signals:exchange", native: protocol, body: passthrough, result: passthrough },
   appSequence: { ...app, method: "GET", path: "/api/v1/app/signals:sequence", result: z.object({ seq: z.int().positive() }) },
   appRenew: { ...app, method: "POST", path: "/api/v1/app/token:renew", native: protocol, result: passthrough },
+  appAssets: { ...app, method: "POST", path: "/api/deployments/:id/assets", body: z.strictObject({ channelId: z.uuid().optional() }), status: 204 },
   appScreen: { ...app, ...read, method: "GET", path: screenApp, result: overridesSchema },
   appScreenSet: { ...app, ...read, method: "PUT", path: screenApp, match: false, body: overridesSchema, status: 204 },
   skins: { method: "GET", path: "/api/skins", result: items(z.object({ id: skinId, name: id })) },
