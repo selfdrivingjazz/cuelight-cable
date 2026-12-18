@@ -58,7 +58,7 @@ media item).
 
 Run `node src/server/viewer-main.ts` from the built checkout as a **separate**
 service, never on the editor origin. The viewer listens only on `127.0.0.1:4191`.
-At its HTTPS root, tap a channel to tune live, **Sound on** to listen, and **Guide**
+At its root, tap a channel to tune live, **Sound on** to listen, and **Guide**
 to return. Reopening a background tab rejoins the current program. Unapproved
 web pages, including games, show a slate. Approved sites load in the viewer's
 browser and must permit framing.
@@ -120,7 +120,14 @@ including their queries. Include only public, credential-free URLs on external
 origins you trust. Restart the viewer after changing the files or guide build.
 Stopping the viewer does not stop the private Cable or control services.
 
-On a dedicated TLS host, restrict source networks to the LAN and overwrite
+The public origin defaults to HTTPS (`VIEWER_PUBLIC_SCHEME=https`), with a
+Secure `__Host-CableViewer` cookie. For an isolated LAN serving plain HTTP,
+set `VIEWER_PUBLIC_SCHEME=http` in `viewer.env`. This sends `CableViewer` only
+under `/viewer/media/`, without Secure. Neither mode sets a cookie domain or
+trusts forwarded scheme headers. HTTP traffic is readable and modifiable on
+the network; never expose it to the Internet.
+
+On a dedicated host, restrict source networks to the LAN and overwrite
 `X-Real-IP` from the socket peer. Forward only query-free GET/HEAD for `/`,
 `/assets/*`, `/skins/*`, `/viewer/presentation` and `/viewer/media/<id>/content`
 to 4191. Preserve cookies and byte ranges. Deny everything else, omit request
