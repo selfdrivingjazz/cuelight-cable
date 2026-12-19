@@ -438,6 +438,9 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     });
     schedule.occurrences.splice(1, 1);
     const { page, startScreen, send, next, reports } = await screen(schedule, start, true);
+    // Use the early end of the jitter window. A fixed one-second retry
+    // would miss the first check; a constant short delay would fire twice.
+    await page.addInitScript(() => { Math.random = () => 0.1; });
     let requests = 0;
     await page.route("**/still/content?*", route => {
       requests++;
@@ -446,7 +449,7 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     await startScreen();
     const first = await send({ key: "ChannelNumber:1", channelId: "Ad Break" }, r => r.state.state === "error");
     const retry = next(r => r.state.state === "error");
-    await page.clock.fastForward(1200);
+    await page.clock.fastForward(900);
     assert.equal((await retry).causedBy, first.ack.id);
     await page.clock.fastForward(1200);
     assert.equal(requests, 2);

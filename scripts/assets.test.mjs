@@ -465,6 +465,125 @@ test("native guide plays cached cuts across an outage, slates misses and rejoins
   assert.deepEqual(errors, []);
 });
 
+// Seekable ten-minute PCM track for both HTML media elements.
+function recording() {
+  const size = 600 * 8000;
+  const bytes = new Uint8Array(size + 44).fill(128);
+  const view = new DataView(bytes.buffer);
+  const tag = (offset, text) => bytes.set(new TextEncoder().encode(text), offset);
+  tag(0, "RIFF");
+  view.setUint32(4, size + 36, true);
+  tag(8, "WAVEfmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, 8000, true);
+  view.setUint32(28, 8000, true);
+  view.setUint16(32, 1, true);
+  view.setUint16(34, 8, true);
+  tag(36, "data");
+  view.setUint32(40, size, true);
+  return bytes;
+}
+
+for (const seekPolicy of ["restart", "live"]) test(`stream recovery preserves audio and the ${seekPolicy} clock`, async t => {
+  const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
+  t.after(() => server.close());
+  const browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(4000);
+  await page.clock.install({ time: new Date(start - 1000) });
+  await page.clock.pauseAt(new Date(start));
+  const film = { ...cut("film", 0, 90), seekPolicy, muted: false };
+  const lineup = {
+    revision: { id: "a", digest: "a", generatedAt: at(0), timezone: "UTC", stale: false },
+    bridge: { protocolVersion: "2", state: "online" }, theme: "nebula", channels: channels.slice(0, 1), blocks: [],
+    occurrences: [film, { ...film, id: "repeat", startsAt: at(90), endsAt: at(180) }],
+  };
+  const bytes = Buffer.from(recording().buffer);
+  let offline = false;
+  await page.route("**/api/**", route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/content")) {
+      if (offline) return route.fulfill({ status: 502 });
+      const range = /^bytes=(\d+)-/.exec(route.request().headers().range);
+      const offset = Number(range?.[1] ?? 0);
+      return route.fulfill({
+        status: range ? 206 : 200, contentType: "audio/wav", body: bytes.subarray(offset),
+        headers: { "Accept-Ranges": "bytes", ...(range ? { "Content-Range": `bytes ${offset}-${bytes.length - 1}/${bytes.length}` } : {}) },
+      });
+    }
+    if (path.endsWith("/presentation")) return route.fulfill({ json: lineup });
+    if (path.endsWith("/signals:exchange") || path.endsWith("/events")) return;
+    return route.fulfill({ json: { seq: 1, items: [] } });
+  });
+  await page.goto(`${server.resolvedUrls.local[0]}guide/?deployment=guide#cuelight-token=app-token&cuelight-api=https://control.test/api/v1`);
+  await page.locator('[data-runtime-state="ready"]').waitFor();
+  await page.keyboard.press("Enter");
+  const video = page.locator('[data-runtime-state="player-ready"] video');
+  const failed = page.locator('[data-runtime-state="player-failure"]');
+  await video.waitFor();
+  await page.keyboard.press("-");
+  await page.clock.runFor(100);
+  await page.keyboard.press("m");
+  await page.clock.fastForward(50_000);
+  await video.evaluate(async v => {
+    v.pause();
+    const seek = Promise.withResolvers();
+    v.addEventListener("seeked", seek.resolve, { once: true });
+    v.currentTime = 37;
+    await seek.promise;
+  });
+  assert.equal(await video.evaluate(v => v.currentTime), 37);
+  offline = true;
+  await video.evaluate(v => v.load());
+  await failed.waitFor();
+  // The first automatic reopen also fails before metadata is available.
+  const again = page.waitForResponse(r => r.status() === 502 && new URL(r.url()).pathname.endsWith("/content"));
+  await page.clock.fastForward(1100);
+  await again;
+  await failed.waitFor();
+  offline = false;
+  await page.clock.fastForward(2100);
+  await video.waitFor();
+  const recovered = await video.evaluate(v => ({ volume: v.volume, muted: v.muted, position: v.currentTime }));
+  assert.equal(recovered.volume, 0.95);
+  assert.equal(recovered.muted, true);
+  const target = seekPolicy === "restart" ? 37 : 53.3;
+  assert.ok(Math.abs(recovered.position - target) < 2, JSON.stringify(recovered));
+  if (seekPolicy !== "restart") return;
+
+  // A real tune to the same channel, unlike recovery, must start at zero.
+  offline = true;
+  await video.evaluate(v => v.load());
+  await failed.waitFor();
+  offline = false;
+  await page.keyboard.press("PageUp");
+  await video.waitFor();
+  assert.ok(await video.evaluate(v => v.currentTime < 2));
+
+  // A stall straddling a contiguous repeat keeps its original eight-second
+  // deadline. The decoder remains mounted, but the first cut has expired.
+  await page.clock.fastForward(32_700);
+  const original = await video.elementHandle();
+  await video.evaluate(async v => {
+    v.pause();
+    const seek = Promise.withResolvers();
+    v.addEventListener("seeked", seek.resolve, { once: true });
+    v.currentTime = 0;
+    await seek.promise;
+    v.dispatchEvent(new Event("waiting"));
+  });
+  await page.clock.fastForward(4100);
+  assert.ok(await original.evaluate(v => v.isConnected));
+  await page.clock.fastForward(3900);
+  await failed.waitFor();
+  await page.clock.fastForward(1100);
+  await video.waitFor();
+  assert.ok(await video.evaluate(v => v.currentTime < 2));
+});
+
 for (const seekPolicy of ["restart", "live"]) test(`expired offline handles recover after an eight-second stall (${seekPolicy})`, async t => {
   const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
   t.after(() => server.close());
@@ -474,26 +593,9 @@ for (const seekPolicy of ["restart", "live"]) test(`expired offline handles reco
   page.setDefaultTimeout(4000);
   await page.clock.install({ time: new Date(start - 1000) });
   await page.clock.pauseAt(new Date(start));
-  // A seekable ten-minute PCM track for both HTML media elements. Revoking
-  // a handle forces a real failed byte request, not a synthetic error event.
-  await page.addInitScript(() => {
-    const size = 600 * 8000;
-    const bytes = new Uint8Array(size + 44).fill(128);
-    const view = new DataView(bytes.buffer);
-    const tag = (offset, text) => bytes.set(new TextEncoder().encode(text), offset);
-    tag(0, "RIFF");
-    view.setUint32(4, size + 36, true);
-    tag(8, "WAVEfmt ");
-    view.setUint32(16, 16, true);
-    view.setUint16(20, 1, true);
-    view.setUint16(22, 1, true);
-    view.setUint32(24, 8000, true);
-    view.setUint32(28, 8000, true);
-    view.setUint16(32, 1, true);
-    view.setUint16(34, 8, true);
-    tag(36, "data");
-    view.setUint32(40, size, true);
-    const file = new Blob([bytes], { type: "audio/wav" });
+  // Revoking a handle forces a real failed byte request, not a synthetic error event.
+  await page.addInitScript(`{
+    const file = new Blob([(${recording})()], { type: "audio/wav" });
     window.resolved = [];
     window.cuelightAssets = {
       async resolveAsset(id, revision) {
@@ -502,7 +604,7 @@ for (const seekPolicy of ["restart", "live"]) test(`expired offline handles reco
         return url;
       },
     };
-  });
+  }`);
   const song = "b".repeat(64);
   const lineup = {
     assetRevision: "first", revision: { id: "a", digest: "a", generatedAt: at(0), timezone: "UTC", stale: false },

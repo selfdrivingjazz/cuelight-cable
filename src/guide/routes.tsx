@@ -15,6 +15,7 @@ import { sandboxSource } from "./sandbox";
 import { defaultFit } from "../server/shared/fit";
 import { initialScreen, useScreenContext, videoProfile } from "./skins/screen";
 import { bedSlot } from "../server/shared/bed";
+import { retryDelay } from "../server/shared/retry";
 import { joinOffset, liveOccurrence, playbackKey } from "./playout";
 import { useControlBridge, useGuideControls } from "./controlBridge";
 import { GuideInput, useGuideScroll } from "./guideScroll";
@@ -365,8 +366,30 @@ function GuidePage() {
   />;
 }
 
+interface PlaybackSession {
+  volume: number;
+  setVolume: React.Dispatch<React.SetStateAction<number>>;
+  muted: boolean;
+  setMuted: React.Dispatch<React.SetStateAction<boolean>>;
+  position: React.RefObject<number>;
+}
+
+// Failure replaces the surface, not the screen's audio settings or the
+// restart-on-tune playback cursor. Only a fresh opening starts from zero.
+function usePlaybackSession(state: RuntimeState, initiallyMuted: boolean): PlaybackSession {
+  const [volume, setVolume] = React.useState(100);
+  const [muted, setMuted] = React.useState(initiallyMuted);
+  const position = React.useRef(0);
+  const opening = state.kind === "player-opening" && !state.retrying ? playbackKey(state.occurrence) : undefined;
+  React.useLayoutEffect(() => {
+    if (opening) position.current = 0;
+  }, [opening]);
+  return { volume, setVolume, muted, setMuted, position };
+}
+
 function PlayerPage() {
-  const { state, dispatch, suspended, assets, app } = useRuntime();
+  const { state, dispatch, suspended, assets, app, viewer } = useRuntime();
+  const session = usePlaybackSession(state, Boolean(viewer));
   const navigate = useNavigate();
   const holdChannel = Boolean(assets);
   const advance = React.useCallback(() => dispatch({ type: "ADVANCE_LIVE", now: Date.now(), holdChannel }), [dispatch, holdChannel]);
@@ -396,7 +419,7 @@ function PlayerPage() {
     const timer = window.setTimeout(() => {
       streamDelay.current = Math.min(streamDelay.current * 2, 15_000);
       dispatch({ type: "RETRY_PLAYER" });
-    }, streamDelay.current);
+    }, retryDelay(streamDelay.current));
     return () => window.clearTimeout(timer);
   }, [retryStream, retrying, dispatch]);
   const wasOffline = React.useRef(assets?.offline);
@@ -421,7 +444,7 @@ function PlayerPage() {
   if (state.kind === "player-failure") return <PlayerState title="Playback unavailable" detail={state.message}><button className="button" type="button" onClick={() => dispatch({ type: "RETRY_PLAYER" })}>Try again</button><button className="button secondary" type="button" onClick={back}>Guide</button></PlayerState>;
   if (state.kind !== "player-opening" && state.kind !== "player-ready") return <PlayerState title="No programme selected"><Link className="button" to="/">Guide</Link></PlayerState>;
   return <>
-    <PlayerSurface occurrence={state.occurrence} presentation={state.presentation} ready={state.kind === "player-ready"} onReady={ready} onExpired={advance} onFailure={fail} onBack={back} />
+    <PlayerSurface session={session} occurrence={state.occurrence} presentation={state.presentation} ready={state.kind === "player-ready"} onReady={ready} onExpired={advance} onFailure={fail} onBack={back} />
     {state.kind === "player-opening" && state.retrying && slate}
   </>;
 }
@@ -430,13 +453,15 @@ function PlayerState({ title, detail, children }: { title: string; detail?: stri
   return <section className="player-surface player-state" aria-live="polite"><div className="player-state-content"><h1>{title}</h1>{detail && <p>{detail}</p>}<div className="state-actions">{children}</div></div></section>;
 }
 
-function PlayerSurface({ occurrence, presentation, ready, onReady, onExpired, onFailure, onBack }: { occurrence: Occurrence; presentation: Presentation; ready: boolean; onReady(): void; onExpired(): void; onFailure(): void; onBack(): void }) {
+function PlayerSurface({ session, occurrence, presentation, ready, onReady, onExpired, onFailure, onBack }: {
+  session: PlaybackSession; occurrence: Occurrence; presentation: Presentation; ready: boolean;
+  onReady(): void; onExpired(): void; onFailure(): void; onBack(): void;
+}) {
   const { skin, preferences } = React.useContext(GuideStyle)!;
   const gallery = useScreenContext().galleryMode ?? presentation.gallery ?? false;
-  const [volume, setVolume] = React.useState(100);
+  const { volume, setVolume, muted, setMuted, position } = session;
   const { app, assets, viewer, dispatch, state, settling } = useRuntime();
   const access = app ?? viewer;
-  const [muted, setMuted] = React.useState(Boolean(viewer));
   const [blockedVideoKey, setBlockedVideoKey] = React.useState<string>();
   const [blockedBed, setBlockedBed] = React.useState(false);
   const video = React.useRef<HTMLVideoElement>(null);
@@ -492,7 +517,9 @@ function PlayerSurface({ occurrence, presentation, ready, onReady, onExpired, on
           else { connect(); onReady(); }
         }} />
       </WebStage>
-    : <FileSurface key={`${key}:${Boolean(access)}:${Boolean(assets)}`} app={access} assets={assets} occurrence={occurrence} blur={blur} video={video} muted={programMuted || blockedVideo} volume={volume / 100 * ((occurrence.volume ?? 100) / 100)} onReady={onReady} onExpired={onExpired} onFailure={onFailure} onBlocked={() => setBlockedVideoKey(key)} />;
+    : <FileSurface key={`${key}:${Boolean(access)}:${Boolean(assets)}`} app={access} assets={assets} occurrence={occurrence} blur={blur}
+        video={video} position={position} muted={programMuted || blockedVideo} volume={volume / 100 * ((occurrence.volume ?? 100) / 100)}
+        onReady={onReady} onExpired={onExpired} onFailure={onFailure} onBlocked={() => setBlockedVideoKey(key)} />;
   const change = (direction: 1 | -1) => {
     const rows = presentation.channels;
     const index = rows.findIndex(c => c.id === occurrence.channelId);

@@ -4,6 +4,7 @@ import createClient from "openapi-fetch";
 import { Agent, type Dispatcher } from "undici";
 import type { components, paths } from "../cuelight-api.d.ts";
 import { bridgeLegacyGuide } from "./legacy-tuning.ts";
+import { retryDelay } from "./shared/retry.ts";
 
 export type CuelightMedia = components["schemas"]["Media"];
 export type CuelightMediaPage = components["schemas"]["MediaPage"];
@@ -74,7 +75,7 @@ async function fetchContent(request: Request, dispatcher?: Dispatcher) {
         const cause = error instanceof TypeError ? error.cause : undefined;
         if (!wait || !(cause instanceof Error) || !("code" in cause) || !transient.includes(String(cause.code))) throw error;
       }
-      await delay(wait, undefined, { signal });
+      await delay(retryDelay(wait), undefined, { signal });
     }
   } finally {
     // Only bound the wait for headers. A healthy body can stream for hours.

@@ -2,6 +2,7 @@ import * as React from "react";
 import { CuelightApp, mediaSources, type MediaAccess, type MediaSources } from "./cuelightApp";
 import { localAsset, playbackAsset, streamingAsset, type AssetAccess } from "./assets";
 import { bedSlot, type BedSlot } from "../server/shared/bed";
+import { retryDelay } from "../server/shared/retry";
 import { joinOffset } from "./playout";
 import type { Occurrence, OccurrenceBed, Presentation } from "./presentation";
 import { PictureBackground } from "./components/PictureBackground";
@@ -39,6 +40,7 @@ interface FileSurfaceProps {
   occurrence: Occurrence;
   blur?: boolean;
   video?: React.RefObject<HTMLVideoElement | null>;
+  position: React.RefObject<number>;
   muted?: boolean;
   volume?: number;
   onExpired(): void;
@@ -48,7 +50,7 @@ interface FileSurfaceProps {
 }
 
 /** Parent keys this by playbackKey and access mode, not by the current app token. */
-export function FileSurface({ app, assets, occurrence, blur, video, muted = false, volume = 1, onExpired, onReady, onFailure, onBlocked }: FileSurfaceProps) {
+export function FileSurface({ app, assets, occurrence, blur, video, position, muted = false, volume = 1, onExpired, onReady, onFailure, onBlocked }: FileSurfaceProps) {
   const image = React.useRef<HTMLImageElement>(null);
   const { media, artifactRevision } = occurrence;
   const file = assets && (media.kind === "video" || media.kind === "image") ? media.mediaId : undefined;
@@ -58,7 +60,6 @@ export function FileSurface({ app, assets, occurrence, blur, video, muted = fals
   const videoRef = video ?? fallbackVideo;
   const started = React.useRef(false);
   const restart = occurrence.seekPolicy !== "live";
-  const position = React.useRef(0);
   const recovering = React.useRef<MediaSources | undefined>(undefined);
   const renewAfter = React.useRef(0);
   const deadline = React.useRef<number | undefined>(undefined);
@@ -66,6 +67,7 @@ export function FileSurface({ app, assets, occurrence, blur, video, muted = fals
   React.useLayoutEffect(() => {
     if (prior.current === occurrence.id) return;
     prior.current = occurrence.id;
+    position.current = 0;
     const element = videoRef.current;
     if (!element || !started.current) return;
     // A contiguous repeat normally wraps in the decoder. Only correct a
@@ -137,10 +139,14 @@ export function FileSurface({ app, assets, occurrence, blur, video, muted = fals
       setSources(next);
     } else onFailure?.();
   };
+  // A contiguous repeat can change the cut while keeping the same decoder.
+  // Keep the original stall deadline, but recover against the current cut.
+  const latestFailure = React.useRef(failed);
+  React.useLayoutEffect(() => { latestFailure.current = failed; });
   const watch = () => {
     if ((!file && !(app instanceof CuelightApp)) || !sources.src) return;
     window.clearTimeout(deadline.current);
-    deadline.current = window.setTimeout(failed, 8000);
+    deadline.current = window.setTimeout(() => void latestFailure.current(), 8000);
   };
   React.useLayoutEffect(() => {
     watch();
@@ -182,8 +188,9 @@ export function FileSurface({ app, assets, occurrence, blur, video, muted = fals
   if (occurrence.media.kind === "video" && sources.src) {
     return <>
       <video key={sources.src} ref={videoRef} className={className} src={sources.src} preload="auto" playsInline muted={muted} loop={occurrence.loop ?? false} onLoadedMetadata={(event) => start(event.currentTarget)} onError={failed}
-        onTimeUpdate={file && restart ? event => {
-          if (event.currentTarget.readyState > 0) position.current = event.currentTarget.currentTime;
+        onTimeUpdate={restart ? event => {
+          const element = event.currentTarget;
+          if (element.readyState > 0 && !element.error && !element.seeking) position.current = element.currentTime;
         } : undefined}
         onWaiting={watch} onPlaying={() => window.clearTimeout(deadline.current)} />
       {blur && <PictureBackground key={`blur:${sources.src}`} source={videoRef} />}
@@ -325,7 +332,7 @@ export function useAudioBed(ref: React.RefObject<HTMLAudioElement | null>, bed: 
         element.src = url;
       } else if (assets || app instanceof CuelightApp) {
         clear();
-        if (!assets?.offline) retry = window.setTimeout(() => void select(current), 15_000);
+        if (!assets?.offline) retry = window.setTimeout(() => void select(current), assets ? 15_000 : retryDelay(15_000));
       }
     };
     element.addEventListener("loadedmetadata", loaded);
