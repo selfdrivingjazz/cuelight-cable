@@ -25,6 +25,7 @@ import { useKeyboardRemote, useRemoteInput } from "./components/RemoteInput";
 interface RuntimeContextValue {
   state: RuntimeState;
   dispatch: React.Dispatch<RuntimeAction>;
+  revalidate(signal: AbortSignal): Promise<Presentation | undefined>;
   /** Cuelight app access; absent in preview mode or once the app token was rejected. */
   app?: CuelightApp;
   assets?: AssetAccess;
@@ -116,6 +117,8 @@ export function RuntimeProvider({ children, session, linkError, source }: Runtim
     reducerDispatch({ type: "REVISION_FAILED", message: error instanceof Error ? error.message : "The Cable guide could not be reached." });
   }, []);
   const appRejected = React.useCallback(() => setAppLost(true), []);
+  const reload = React.useRef<RuntimeContextValue["revalidate"] | null>(null);
+  const revalidate = React.useCallback<RuntimeContextValue["revalidate"]>(async signal => reload.current?.(signal), []);
 
   React.useEffect(() => session?.app?.start(appRejected), [session, appRejected]);
 
@@ -125,31 +128,41 @@ export function RuntimeProvider({ children, session, linkError, source }: Runtim
 
   React.useEffect(() => {
     if (!activeSource) return;
-    let cancelled = false;
     let loaded = false;
-    let refreshing = false;
+    let reading: AbortController | undefined;
     let retry: number | undefined;
     reducerDispatch({ type: "START_REVISION_LOAD" });
-    const refresh = () => {
-      if (refreshing || (loaded && viewer && document.hidden)) return;
+    const refresh = async (tune?: AbortSignal) => {
+      // A periodic read may predate the edit that triggered a tune. Replace
+      // it, rather than waiting for it or racing two snapshot writers.
+      if ((!tune && reading) || (loaded && viewer && document.hidden)) return;
+      reading?.abort();
+      const request = new AbortController();
+      reading = request;
       window.clearTimeout(retry);
-      refreshing = true;
-      void loadPresentation(activeSource).then((value) => {
-        if (cancelled) return;
+      const signal = AbortSignal.any([request.signal, tune ?? AbortSignal.timeout(20_000)]);
+      try {
+        const value = await loadPresentation(activeSource, signal);
+        if (signal.aborted) return;
         if (viewer) setSuspended(document.hidden);
         reducerDispatch(loaded
           ? { type: "REFRESH_REVISION", presentation: value, now: Date.now(), holdChannel: Boolean(window.cuelightAssets && session?.app && value.assetRevision) }
           : { type: "SYNC_REVISION", presentation: value });
         loaded = true;
-      }, (error: unknown) => {
-        if (cancelled) return;
+        return value;
+      } catch (error) {
+        // A failed on-demand read must not interrupt a healthy programme.
+        if (request.signal.aborted || tune) return;
         if (!loaded || viewer || error instanceof GuideLinkError) fail(error);
         if (session?.app && window.cuelightAssets && !(error instanceof GuideLinkError)) {
           // A broken schedule says nothing about the current site's health.
           retry = window.setTimeout(refresh, 15_000);
         }
-      }).finally(() => { refreshing = false; });
+      } finally {
+        if (reading === request) reading = undefined;
+      }
     };
+    reload.current = refresh;
     const disconnected = () => setOffline(true);
     const connected = () => {
       setOffline(false);
@@ -169,7 +182,8 @@ export function RuntimeProvider({ children, session, linkError, source }: Runtim
       window.addEventListener("online", connected);
     }
     return () => {
-      cancelled = true;
+      reload.current = null;
+      reading?.abort();
       window.clearTimeout(retry);
       window.clearInterval(timer);
       window.removeEventListener("offline", disconnected);
@@ -178,7 +192,7 @@ export function RuntimeProvider({ children, session, linkError, source }: Runtim
     };
   }, [activeSource, attempt, fail, session, viewer]);
 
-  return <RuntimeContext.Provider value={{ state, dispatch, app, assets, viewer, suspended, settling, linkBroken, appRejected, remote, setRemote }}>{children}</RuntimeContext.Provider>;
+  return <RuntimeContext.Provider value={{ state, dispatch, revalidate, app, assets, viewer, suspended, settling, linkBroken, appRejected, remote, setRemote }}>{children}</RuntimeContext.Provider>;
 }
 
 function presentationOf(state: RuntimeState): Presentation | undefined {
@@ -199,7 +213,7 @@ function occurrenceForState(state: RuntimeState): Occurrence | undefined {
 }
 
 function Shell() {
-  const { state, dispatch, app, viewer, appRejected, setRemote } = useRuntime();
+  const { state, dispatch, revalidate, app, viewer, appRejected, setRemote } = useRuntime();
   const navigate = useNavigate();
   const presentation = presentationOf(state);
   const [showSplash, setShowSplash] = React.useState(!viewer);
@@ -231,7 +245,7 @@ function Shell() {
       void navigate({ to: "/player" });
     }
   }, [dispatch, input, navigate]);
-  const localInput = useTuning(app, state, apply, appRejected);
+  const localInput = useTuning(app, state, apply, appRejected, revalidate);
   const relayRemoteEvent = React.useCallback((event: RemoteEvent) => {
     localInput();
     const action = event.type === "key" && presentation ? globalRemoteAction(presentation, state, event.key) : undefined;

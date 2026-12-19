@@ -290,8 +290,10 @@ schedule automation to append blocks and prune its own unedited, expired ones.
 - **Programs**: standalone programme entries with metadata, kept for authoring (the guide plays
   blocks).
 
-The guide checks for edits every minute. It keeps the full guide horizon
-and reuses unchanged half-hour sections, including across a lost connection.
+The guide checks for edits every minute. If a remote tune names a channel
+the screen hasn’t seen yet or has no current programme for, the screen
+checks again immediately. It reuses unchanged half-hour sections and
+keeps the full guide horizon across a lost connection.
 
 ## Putting the guide on a screen
 

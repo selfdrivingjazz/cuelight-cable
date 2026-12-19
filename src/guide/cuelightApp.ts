@@ -248,14 +248,14 @@ export class CableServerSource implements PresentationSource {
     this.fetcher = fetcher;
   }
 
-  async read(): Promise<unknown> {
+  async read(signal = AbortSignal.timeout(20_000)): Promise<unknown> {
     let response: Response;
     try {
       const headers = new Headers({ Accept: "application/json", "X-Cable-Slices": "1" });
       if (this.profile) headers.set("X-Cable-Profile", this.profile);
       if (this.snapshot?.tag) headers.set("If-None-Match", this.snapshot.tag);
       response = await this.fetcher(`/api/deployments/${encodeURIComponent(this.deploymentId)}/presentation`, {
-        cache: "no-store", headers, signal: AbortSignal.timeout(20_000),
+        cache: "no-store", headers, signal,
       });
     } catch {
       throw new PresentationError("The Cable guide could not be reached.");
@@ -269,6 +269,8 @@ export class CableServerSource implements PresentationSource {
     } catch {
       throw new PresentationError("The Cable guide returned invalid JSON.");
     }
+    // A tune can supersede a poll that started before the channel was added.
+    signal.throwIfAborted();
     if (!payload || typeof payload !== "object" || !("slices" in payload)) return payload;
     this.snapshot = ListingSnapshot.parse(payload, response.headers.get("ETag"), this.snapshot);
     return this.snapshot;

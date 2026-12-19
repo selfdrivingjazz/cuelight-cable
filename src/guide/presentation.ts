@@ -54,7 +54,7 @@ export type OccurrenceMedia = Occurrence["media"];
 export type OccurrenceBed = z.infer<typeof audioBedSchema>;
 
 export interface PresentationSource {
-  read(): Promise<unknown>;
+  read(signal?: AbortSignal): Promise<unknown>;
 }
 
 export class PresentationError extends Error {
@@ -106,10 +106,10 @@ export class ListingSnapshot {
   }
 }
 
-export async function loadPresentation(source: PresentationSource): Promise<Presentation> {
+export async function loadPresentation(source: PresentationSource, signal?: AbortSignal): Promise<Presentation> {
   let payload: unknown;
   try {
-    payload = await source.read();
+    payload = await source.read(signal);
   } catch (error) {
     if (error instanceof PresentationError) throw error;
     throw new PresentationError("The Cable guide could not be reached.");
