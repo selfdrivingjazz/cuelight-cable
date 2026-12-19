@@ -366,7 +366,7 @@ function GuidePage() {
 }
 
 function PlayerPage() {
-  const { state, dispatch, suspended, assets } = useRuntime();
+  const { state, dispatch, suspended, assets, app } = useRuntime();
   const navigate = useNavigate();
   const holdChannel = Boolean(assets);
   const advance = React.useCallback(() => dispatch({ type: "ADVANCE_LIVE", now: Date.now(), holdChannel }), [dispatch, holdChannel]);
@@ -382,6 +382,23 @@ function PlayerPage() {
     cut.channelId === failure.occurrence.channelId && Date.parse(cut.endsAt) > now)?.startsAt
     : "occurrence" in state ? state.occurrence.endsAt : undefined;
   useBoundary(suspended ? undefined : boundary, advance);
+  // A streaming screen has no asset bridge to signal reconnection. Run the
+  // normal opening path so live cuts rejoin the clock, not the failed offset.
+  const streamDelay = React.useRef(1000);
+  const retrying = state.kind === "player-opening" && state.retrying;
+  const retryStream = app && !assets && failure && !failure.gap &&
+    (failure.occurrence.media.kind === "video" || failure.occurrence.media.kind === "image");
+  React.useEffect(() => {
+    if (!retryStream) {
+      if (!retrying) streamDelay.current = 1000;
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      streamDelay.current = Math.min(streamDelay.current * 2, 15_000);
+      dispatch({ type: "RETRY_PLAYER" });
+    }, streamDelay.current);
+    return () => window.clearTimeout(timer);
+  }, [retryStream, retrying, dispatch]);
   const wasOffline = React.useRef(assets?.offline);
   React.useEffect(() => {
     const reconnect = wasOffline.current && !assets?.offline;

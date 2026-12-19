@@ -1,5 +1,5 @@
 import * as React from "react";
-import { mediaSources, type MediaAccess, type MediaSources } from "./cuelightApp";
+import { CuelightApp, mediaSources, type MediaAccess, type MediaSources } from "./cuelightApp";
 import { localAsset, playbackAsset, streamingAsset, type AssetAccess } from "./assets";
 import { bedSlot, type BedSlot } from "../server/shared/bed";
 import { joinOffset } from "./playout";
@@ -138,7 +138,7 @@ export function FileSurface({ app, assets, occurrence, blur, video, muted = fals
     } else onFailure?.();
   };
   const watch = () => {
-    if (!file || !sources.src) return;
+    if ((!file && !(app instanceof CuelightApp)) || !sources.src) return;
     window.clearTimeout(deadline.current);
     deadline.current = window.setTimeout(failed, 8000);
   };
@@ -323,9 +323,9 @@ export function useAudioBed(ref: React.RefObject<HTMLAudioElement | null>, bed: 
         if (local && assets) streamingAsset(assets, "bed", artifactRevision);
         local = false;
         element.src = url;
-      } else if (assets) {
+      } else if (assets || app instanceof CuelightApp) {
         clear();
-        if (!assets.offline) retry = window.setTimeout(() => void select(current), 15_000);
+        if (!assets?.offline) retry = window.setTimeout(() => void select(current), 15_000);
       }
     };
     element.addEventListener("loadedmetadata", loaded);

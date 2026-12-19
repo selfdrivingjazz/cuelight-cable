@@ -92,6 +92,9 @@ continue with cached files on its last valid schedule. It cannot fetch new
 listings or open a website without a connection. Restarting the player requires
 a connection to launch the guide again. Browsers and Android still stream.
 
+If Cuelight restarts, streaming screens keep playing buffered video. If playback
+stops, the guide retries automatically and rejoins live programmes in progress.
+
 To stop caching, revoke the grant in Cuelight and remove the matching entry
 from the server configuration. Offline screens learn about revocation when
 they reconnect; existing authority expires in at most six hours.

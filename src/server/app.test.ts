@@ -445,6 +445,57 @@ describe("Cable server", () => {
     expect(fake.requests).toEqual(["GET /api/v1/app/media/clip/content"]);
   });
 
+  it("preserves the app range across a brief outage without replaying commands or denials", async () => {
+    const seen: Request[] = [];
+    const { promise, resolve } = Promise.withResolvers<AddressInfo>();
+    servers.push(serve({ hostname: "127.0.0.1", port: 0, fetch: request => {
+      seen.push(request);
+      if (request.method === "POST") return new Response(null, { status: 503 });
+      if (request.headers.get("Authorization") !== "Bearer screen") return new Response(null, { status: 401 });
+      if (seen.length === 1) return new Response("Restarting", { status: 503 });
+      return new Response("end", { status: 206, headers: { "Content-Range": "bytes 7-9/10" } });
+    } }, resolve));
+    const client = new CuelightClient({ url: `http://127.0.0.1:${(await promise).port}`, token: "operator" });
+    const url = "http://cable/api/v1/app/media/clip/content?v=revision";
+    const response = await client.guideRequest(new Request(url, {
+      headers: { Authorization: "Bearer screen", Range: "bytes=7-", "If-Range": '"file"' },
+    }));
+    expect(response.status).toBe(206);
+    expect(response.headers.get("Content-Range")).toBe("bytes 7-9/10");
+    expect(await response.text()).toBe("end");
+    expect(seen.map(req => [req.headers.get("range"), req.headers.get("if-range"), new URL(req.url).search]))
+      .toEqual(Array(2).fill(["bytes=7-", '"file"', "?v=revision"]));
+    expect((await client.guideRequest(new Request(url, { headers: { Authorization: "Bearer denied" } }))).status).toBe(401);
+    expect((await client.guideRequest(new Request("http://cable/api/v1/app/token:renew", {
+      method: "POST", headers: { Authorization: "Bearer screen" },
+    }))).status).toBe(503);
+    expect(seen.map(r => r.method)).toEqual(["GET", "GET", "GET", "POST"]);
+  });
+
+  it("stops retrying content on disconnect or sustained upstream failure", async () => {
+    const { promise, resolve } = Promise.withResolvers<AddressInfo>();
+    const first = Promise.withResolvers<void>();
+    let attempts = 0;
+    servers.push(serve({ hostname: "127.0.0.1", port: 0, fetch: () => {
+      attempts++;
+      first.resolve();
+      return new Response(null, { status: 504 });
+    } }, resolve));
+    const client = new CuelightClient({ url: `http://127.0.0.1:${(await promise).port}`, token: "operator" });
+    const get = (signal?: AbortSignal) => client.guideRequest(new Request("http://cable/api/v1/app/media/clip/content",
+      { headers: { Authorization: "Bearer screen" }, signal }));
+    const controller = new AbortController();
+    const pending = get(controller.signal);
+    await first.promise;
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ status: 502 });
+    expect(attempts).toBe(1);
+    const result = await get();
+    expect(result.status).toBe(504);
+    expect(attempts).toBeGreaterThan(2);
+    expect(attempts).toBeLessThanOrEqual(7);
+  }, 8000);
+
   it("reports an unreachable Cuelight as a bad gateway", async () => {
     const store = new Store(":memory:");
     const cuelight = new CuelightClient({ url: "http://127.0.0.1:9", token: "t" });

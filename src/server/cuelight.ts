@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
 import createClient from "openapi-fetch";
 import { Agent, type Dispatcher } from "undici";
 import type { components, paths } from "../cuelight-api.d.ts";
@@ -52,6 +53,35 @@ function unwrap<T>(result: { data?: T; error?: unknown; response: Response }, al
   throw new CuelightError(result.response.status, problemMessage(result.error, result.response.status));
 }
 
+// Losing an in-flight stream makes Chromium request the remaining range.
+// Give control time to listen again before returning a terminal media error.
+const contentBackoff = [250, 500, 1000, 1250, 1500];
+const transient = ["ECONNRESET", "ECONNREFUSED", "EPIPE", "ETIMEDOUT", "UND_ERR_SOCKET", "UND_ERR_CONNECT_TIMEOUT"];
+
+async function fetchContent(request: Request, dispatcher?: Dispatcher) {
+  const budget = new AbortController();
+  const signal = AbortSignal.any([request.signal, budget.signal]);
+  const timer = setTimeout(() => budget.abort(), 6000);
+  const init = { dispatcher, signal };
+  try {
+    for (let attempt = 0; ; attempt++) {
+      const wait = contentBackoff[attempt];
+      try {
+        const response = await fetch(request, init);
+        if (!wait || ![502, 503, 504].includes(response.status)) return response;
+        await response.body?.cancel();
+      } catch (error) {
+        const cause = error instanceof TypeError ? error.cause : undefined;
+        if (!wait || !(cause instanceof Error) || !("code" in cause) || !transient.includes(String(cause.code))) throw error;
+      }
+      await delay(wait, undefined, { signal });
+    }
+  } finally {
+    // Only bound the wait for headers. A healthy body can stream for hours.
+    clearTimeout(timer);
+  }
+}
+
 export class CuelightClient implements CuelightCatalog {
   readonly apiBase: string;
   private readonly token: string;
@@ -70,8 +100,9 @@ export class CuelightClient implements CuelightCatalog {
     });
   }
 
-  private async send(request: Request): Promise<Response> {
+  private async send(request: Request, retryContent = false): Promise<Response> {
     try {
+      if (retryContent) return await fetchContent(request, this.dispatcher);
       return await fetch(request, this.dispatcher ? { dispatcher: this.dispatcher } : undefined);
     } catch (error) {
       const cause = error instanceof Error && error.cause instanceof Error ? `: ${error.cause.message}` : "";
@@ -146,7 +177,7 @@ export class CuelightClient implements CuelightCatalog {
       }))) : await this.send(new Request(target, {
       method, headers, signal: request.signal, redirect: "error",
       ...(controls ? { body: request.body, duplex: "half" as const } : {}),
-    }));
+    }), media && method === "GET" && url.pathname.endsWith("/content"));
     // Don't expose control's permissive CORS headers or let a media file
     // execute as a document in the guide's origin.
     const response = new Headers({

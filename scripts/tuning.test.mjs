@@ -431,6 +431,32 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     await page.close();
   });
 
+  await t.test("stream retries back off under the same tune and stop when Guide supersedes it", async () => {
+    const schedule = structuredClone(lineup);
+    Object.assign(schedule.occurrences[0], {
+      endsAt: at(30), hasThumbnail: false, media: { kind: "image", mediaId: "still", mime: "image/png" },
+    });
+    schedule.occurrences.splice(1, 1);
+    const { page, startScreen, send, next, reports } = await screen(schedule, start, true);
+    let requests = 0;
+    await page.route("**/still/content?*", route => {
+      requests++;
+      return route.fulfill({ status: 502 });
+    });
+    await startScreen();
+    const first = await send({ key: "ChannelNumber:1", channelId: "Ad Break" }, r => r.state.state === "error");
+    const retry = next(r => r.state.state === "error");
+    await page.clock.fastForward(1200);
+    assert.equal((await retry).causedBy, first.ack.id);
+    await page.clock.fastForward(1200);
+    assert.equal(requests, 2);
+    const guide = await send({ key: "Guide" }, r => r.state.state === "guide");
+    await page.clock.fastForward(10_000);
+    assert.equal(requests, 2);
+    assert.equal(reports.at(-1).causedBy, guide.ack.id);
+    await page.close();
+  });
+
   await t.test("steps wrap both ways, re-delivery cannot step twice and local input clears the cause", async () => {
     const { page, startScreen, send, next, reports, reply } = await screen();
     await page.route("https://forecast.test/", route => route.fulfill({ contentType: "text/html", body: "Forecast" }));
