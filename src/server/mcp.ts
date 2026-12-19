@@ -51,18 +51,25 @@ async function summaries({ store, catalog }: Context, deployment: string, select
   });
 }
 
-async function itemFor({ catalog, importMedia, signal }: Context, input: Args<"lineup_add">, actor: Actor): Promise<LineupItem> {
+async function itemFor({ catalog, importMedia, signal, withGuide, store }: Context, deployment: string, input: Args<"lineup_add">, actor: Actor) {
   if (!!input.mediaId === !!input.webUrl) throw new ValidationError("mediaId", "provide one mediaId or webUrl");
   let id = input.mediaId;
+  let warning: string | undefined;
   if (input.webUrl) {
     if (!importMedia) throw new ValidationError("webUrl", "URL imports are disabled. Provide a mediaId.");
-    try { id = await importMedia(actor, input.webUrl, signal); }
-    catch { throw new ValidationError("webUrl", "Cuelight could not import this URL."); }
+    const origin = new URL(withGuide(store.deployment(deployment)).guideUrl).origin;
+    try { ({ id, warning } = await importMedia(actor, input.webUrl, origin, signal)); }
+    catch (error) {
+      if (error instanceof ValidationError) throw error;
+      if (error instanceof Error && error.name === "TimeoutError") throw new ValidationError("webUrl", "The import timed out.");
+      throw new ValidationError("webUrl", "Could not complete the import. Check Cable’s control connection and import grant.");
+    }
   }
   const media = await playable(catalog, id!);
   const duration = media.durationSeconds ?? 1800;
   if (duration < 5 || duration > 86400) throw new ValidationError("mediaId", "duration must be between 5 seconds and 24 hours");
-  return { id: randomUUID(), title: input.title ?? media.title.slice(0, 100), mediaId: media.id, slots: Math.ceil(duration / 1800), author: actor.id };
+  const item: LineupItem = { id: randomUUID(), title: input.title ?? media.title.slice(0, 100), mediaId: media.id, slots: Math.ceil(duration / 1800), author: actor.id };
+  return { item, warning };
 }
 
 export async function executeChannel(ctx: Context, deployment: string, actor: Actor, call: ChannelCall) {
@@ -87,10 +94,11 @@ export async function executeChannel(ctx: Context, deployment: string, actor: Ac
     return channel;
   }
   let added: LineupItem | undefined;
+  let warning: string | undefined;
   if (op === "lineup_add") {
     const channel = checkTarget(input);
     if ((rotationFor(store, channel)?.items.length ?? 0) >= 100) throw new ConflictError("The lineup is full");
-    added = await itemFor(ctx, input, actor);
+    ({ item: added, warning } = await itemFor(ctx, deployment, input, actor));
   }
   if (op === "channel_create" || op === "channel_update") {
     const previous = op === "channel_update" ? checkTarget(input) : undefined;
@@ -181,8 +189,12 @@ export async function executeChannel(ctx: Context, deployment: string, actor: Ac
   if ("deleted" in result) return result;
   // A catalog failure after commit must not turn a successful mutation into a
   // retry or a second, contradictory audit row.
-  try { return (await summaries(ctx, deployment, [result], true))[0]!; }
-  catch { return { channelId: result.id, name: result.name, number: result.number, version: result.version, listingsUnavailable: true }; }
+  try {
+    const summary = (await summaries(ctx, deployment, [result], true))[0]!;
+    return warning ? { ...summary, warning } : summary;
+  } catch {
+    return { channelId: result.id, name: result.name, number: result.number, version: result.version, listingsUnavailable: true, warning };
+  }
 }
 
 export async function mcpRequest(request: Request, access: Access, ctx: Context): Promise<Response> {

@@ -245,6 +245,10 @@ channel. Until they reload, `tune` returns `confirmed: false`. Use
 
 Use `channels` for versions and `lineup_add` for repeating half-hour slots.
 Pass an existing `mediaId` or a public HTTPS video or page as `webUrl`.
+Cable checks whether the site allows the guide to embed the page. If it
+refuses, use the site's embed URL. A `warning` on a successful addition means
+the site blocked the import check with HTTP 401 or 403. Check playback on
+the screen before announcing the channel.
 For URL imports set `CABLE_CONTROL_IMPORT` to private JSON with `url` (the
 control `https://hostname:port/mcp`), `caFile`, `issuer`, `bearer` and
 Ed25519 `privateKey` (PKCS#8, base64url). Cable connects to 127.0.0.1 with

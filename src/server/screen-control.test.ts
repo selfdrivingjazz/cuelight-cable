@@ -70,6 +70,8 @@ it("re-discovers control on upgrade, signs each call and never retries a refused
   const actor = { id: "member", name: "Member", organizer: false, via: "direct", correlation: signalId };
   const calls: { name: string; args: Record<string, unknown>; claims: Record<string, unknown>; valid: boolean }[] = [];
   let upgraded = false, limited = false;
+  let importError = "";
+  const warning = "Site blocked the import check (HTTP 403). Added as a web page.";
   try {
     execFileSync("openssl", ["req", "-x509", "-nodes", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
       "-keyout", keyFile, "-out", caFile, "-subj", "/CN=control.test", "-addext", "subjectAltName=DNS:control.test"], { stdio: "ignore" });
@@ -90,7 +92,9 @@ it("re-discovers control on upgrade, signs each call and never retries a refused
           claims.hash === createHash("sha256").update(JSON.stringify(args)).digest("hex");
         calls.push({ name, args, claims, valid });
         const data = name === "node_signal" ? opening : name === "get_program_state" ? playing : { node, nodeId, state: "guide", confirmed: true };
-        result = { isError: limited, content: [{ type: "text", text: limited ? "Too Many Requests" : JSON.stringify(data) }] };
+        result = name === "import_media"
+          ? { isError: !!importError, content: [{ type: "text", text: importError || JSON.stringify({ id: mediaId, warning }) }] }
+          : { isError: limited, content: [{ type: "text", text: limited ? "Too Many Requests" : JSON.stringify(data) }] };
       }
       res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id, result }));
     });
@@ -112,6 +116,11 @@ it("re-discovers control on upgrade, signs each call and never retries a refused
       expect(calls[2]!.args).toMatchObject({ node: nodeId, signalId, expectedMediaId: mediaId, afterSeq: 1 });
       expect(calls[2]!.args.waitMs).toBeLessThanOrEqual(6000);
       expect(calls[3]!.args).toEqual({ node, expectedMediaId: mediaId });
+      const source = "https://site.example.org/page", origin = "https://guide.example.org:8471";
+      await expect(client.importMedia(actor, source, origin, AbortSignal.timeout(3000))).resolves.toEqual({ id: mediaId, warning });
+      expect(calls.at(-1)).toMatchObject({ name: "import_media", args: { url: source, frameOrigin: origin } });
+      importError = "Site refused embedding (HTTP 403; X-Frame-Options: SAMEORIGIN). Use the site's embed URL.";
+      await expect(client.importMedia(actor, source, origin, AbortSignal.timeout(3000))).rejects.toMatchObject({ field: "webUrl", reason: importError });
       for (const call of calls) {
         expect(call.valid).toBe(true);
         expect(call.claims).toMatchObject({ op: call.name, sub: actor.id, name: actor.name, role: "member", via: "service:cable", aud: url });
