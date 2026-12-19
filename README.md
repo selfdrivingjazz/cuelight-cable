@@ -169,6 +169,15 @@ tool), `hash` (hex SHA-256 of compact JSON arguments in wire order), `iat` and
 `exp` (Unix seconds, at most 60 seconds apart), and a fresh UUID `jti`.
 The gateway bearer alone cannot execute a tool.
 
+For a shared kiosk, set `kioskSubject` (for example `kiosk:lobby`) on the
+delegating principal and on both corresponding control grants. The gateway
+must sign that exact `sub` with `role: kiosk` and `via: service:NAME`.
+Within the grant’s scopes the kiosk can list channels, create one, append
+or reorder its lineup, tune one screen and check what’s playing. It cannot
+retire or delete even a channel it created. Discovery marks eligible tools
+with `_meta["mcp/kiosk"]`. Control receives the kiosk role for imports and
+screen changes, so enable the program grant before switching the gateway.
+
 | Scope | Operations |
 |---|---|
 | `read` | Read the granted deployment, installed skins, channels, lineups, blocks, programs and presentation. |
