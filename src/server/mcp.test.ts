@@ -113,7 +113,7 @@ describe("Cable MCP", () => {
   it("limits signed kiosks even on their own channels and forwards attribution to control", async () => {
     const node = "Lobby", nodeId = randomUUID();
     const send = vi.fn<ControlScreen>().mockResolvedValue({ node, nodeId, state: "guide", confirmed: true });
-    const imported = vi.fn<ImportMedia>().mockResolvedValue(randomUUID());
+    const imported = vi.fn<ImportMedia>().mockResolvedValue({ id: randomUUID() });
     const { rpc, issuer, audience, store, deployment } = harness(imported, send);
     store.setDeploymentCuelightMedia(deployment.id, randomUUID());
     const sub = "kiosk:lobby", via = "service:bridge";
