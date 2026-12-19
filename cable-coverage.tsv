@@ -42,7 +42,7 @@ PATCH	/api/channels/{id}	channel_update	channel_standby	delete	member	delete	fal
 PATCH	/api/channels/{id}	channel_update	channel_retire	delete	member	delete	false	true	true	f5957878a4ffcde2499d20f2ce3318e362dbd35e82667c703f1798108ce7f58b
 DELETE	/api/channels/{id}	channel_delete	channel_delete	delete	member	delete	false	true	true	ac87962cfb635fd0b87b3b3eff784305c0a48af67cc02ad4cc783eaebae88202
 GET	/api/channels/{id}/lineup	lineup_get	lineup_get	read	member	read	true	false	true	cd8d4c755ef447e9d00179d0d044494d0ad696eda05b8ac8bb48820880566a33
-POST	/api/channels/{id}/lineup	lineup_add	lineup_add	lineup	member	create	false	false	false	e1572a8646d2fe52564fbad75aedfd727fbae90e57bb986aa4cc84803242bab0
+POST	/api/channels/{id}/lineup	lineup_add	lineup_add	lineup	member	create	false	false	false	c36b5845017948874da32481bd11bc0e2b6c9c58b74011c3a58cd675872b7dd8
 PUT	/api/channels/{id}/lineup	lineup_reorder	lineup_reorder	lineup	member	update	false	false	true	5c638c3ce936bf219f16e7afcf6ff5fc4dbdcd45d7ba491661c4055ba88b87b9
 DELETE	/api/channels/{id}/lineup/{itemId}	lineup_remove	lineup_remove	delete	member	delete	false	true	true	2a5c8539c8455527a566888ea18ef3e2230cca057457709da6708722b8e5b4f2
 GET	/api/channels/{id}/blocks	blocks	blocks	read	member	read	true	false	true	295750debc9cc918c14ce527444b4dc8b514dde5100b7a0e49f9f4c02eb84d06

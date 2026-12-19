@@ -2,9 +2,9 @@ import { createHash, generateKeyPairSync, randomUUID, sign } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "./app.ts";
 import { parseAccess } from "./access.ts";
-import { CuelightClient } from "./cuelight.ts";
+import { CuelightClient, type CuelightCatalog } from "./cuelight.ts";
 import type { ControlScreen, ImportMedia } from "./control-import.ts";
-import { parseChannelInput, parseDeploymentInput } from "./domain.ts";
+import { parseChannelInput, parseDeploymentInput, ValidationError } from "./domain.ts";
 import { buildPresentation } from "./presentation.ts";
 import { Store } from "./store.ts";
 
@@ -32,7 +32,7 @@ function harness(importMedia?: ImportMedia, controlScreen?: ControlScreen) {
   access.importMedia = importMedia;
   access.controlScreen = controlScreen;
   const cuelight = new CuelightClient({ url: "http://localhost", token: "unused" });
-  const catalog = { media: async (id: string) => ({ id, kind: "file" as const, title: "Clip", durationSeconds: 600,
+  const catalog: CuelightCatalog = { media: async (id: string) => ({ id, kind: "file" as const, title: "Clip", durationSeconds: 600,
     tags: [], appAccess: false, version: 1, createdBy: "a", updatedBy: "a", createdAt: "", updatedAt: "", assetId: id,
     artifact: { digest: "a", size: 5, mediaType: "video/mp4", state: "ready" as const } }), playlist: async () => undefined };
   const app = createApp({ store, access, cuelight, catalog, publicUrl: "https://cable.example.org" });
@@ -270,17 +270,44 @@ describe("Cable MCP", () => {
 
   it("imports under the contributor, never the channel owner, and rejects stale writes before import", async () => {
     const id = randomUUID();
-    const importer = vi.fn<ImportMedia>().mockResolvedValue(id);
+    const importer = vi.fn<ImportMedia>().mockResolvedValue({ id });
     const { rpc } = harness(importer);
     const { channelId } = await rpc("alice", "channel_create", { name: "Videos" });
     const source = { channelId, version: 1, webUrl: "https://example.org/show.mp4" };
     expect(await rpc("bob", "lineup_add", source)).toMatchObject({ version: 2, lineup: [{ mediaId: id, title: "Clip" }] });
     expect(await rpc("bob", "lineup_add", source)).toHaveProperty("error");
     expect(importer).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: JSON.stringify(["local", "bob"]), name: "bob" }),
-      source.webUrl, expect.any(AbortSignal));
+      source.webUrl, "https://cable.example.org", expect.any(AbortSignal));
     importer.mockRejectedValueOnce(new Error("private cause"));
-    expect(await rpc("bob", "lineup_add", { ...source, version: 2 })).toMatchObject({ error: expect.stringMatching(/could not import/) });
+    expect(await rpc("bob", "lineup_add", { ...source, version: 2 })).toEqual({
+      error: "webUrl: Could not complete the import. Check Cable’s control connection and import grant.",
+    });
     expect((await rpc("bob", "channels", { channelId })).channels[0].version).toBe(2);
+  });
+
+  it("reports blocked probes on the saved lineup and preserves control's public import errors without changing the lineup", async () => {
+    const id = randomUUID();
+    const warning = "Site blocked the import check (HTTP 403). Added as a web page.";
+    const importer = vi.fn<ImportMedia>().mockResolvedValue({ id, warning });
+    const { rpc, catalog } = harness(importer);
+    const { channelId } = await rpc("alice", "channel_create", { name: "Shaders" });
+    const webUrl = "https://1.1.1.1/embed/show?gui=0";
+    vi.spyOn(catalog, "media").mockResolvedValue({ id, kind: "web", url: webUrl, title: "Shader",
+      tags: [], appAccess: false, version: 1, createdBy: "a", updatedBy: "a", createdAt: "", updatedAt: "" });
+    const source = { channelId, version: 1, webUrl };
+    for (const reason of [
+      "Site refused embedding (HTTP 403; X-Frame-Options: SAMEORIGIN). Use the site's embed URL.",
+      "Site refused embedding (CSP frame-ancestors). Use the site's embed URL.",
+      "The URL or a redirect is not a public address. Use a public HTTPS URL without credentials.",
+      "The site timed out during the import check.",
+      "Video import exceeded the size limit or returned an empty file. Use a video up to 256 MiB.",
+      "Video import requires a non-live video with a known duration of at most 900 seconds.",
+    ]) {
+      importer.mockRejectedValueOnce(new ValidationError("webUrl", reason));
+      expect(await rpc("bob", "lineup_add", source)).toEqual({ error: `webUrl: ${reason}` });
+    }
+    expect(await rpc("bob", "lineup_add", source)).toMatchObject({ version: 2, warning, lineup: [{ mediaId: id, title: "Shader" }] });
+    expect(await rpc("bob", "lineup_get", { channelId })).not.toHaveProperty("warning");
   });
 
   it("isolates editor credentials, deployments and destructive operations", async () => {
