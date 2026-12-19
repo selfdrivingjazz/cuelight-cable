@@ -27,7 +27,7 @@ flowchart LR
 
 Requires Node 24 and pnpm.
 
-For Cable 0.4.0, upgrade Cuelight control to 0.7.0 first. Older controllers
+For Cable 0.4.x, upgrade Cuelight control to 0.7.0 first. Older controllers
 reject the `frameOrigin` argument Cable uses to check whether a page can
 appear in the guide.
 
