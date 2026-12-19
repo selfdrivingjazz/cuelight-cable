@@ -83,7 +83,8 @@ export function runtimeReducer(state: RuntimeState, action: RuntimeAction): Runt
       if (state.kind !== "player-opening" && state.kind !== "player-ready") return state;
       return { kind: "player-failure", presentation: state.presentation, occurrence: state.occurrence, message: action.message };
     case "RETRY_PLAYER":
-      if (state.kind !== "player-failure") return state;
+      // A delayed retry can arrive after the boundary put this channel off air.
+      if (state.kind !== "player-failure" || state.gap) return state;
       return { kind: "player-opening", presentation: state.presentation, occurrence: state.occurrence, retrying: true };
     case "BACK_TO_GUIDE":
       if (!("presentation" in state)) return state;

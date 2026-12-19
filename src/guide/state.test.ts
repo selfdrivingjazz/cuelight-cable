@@ -28,6 +28,21 @@ describe("Cable runtime state", () => {
     expect(placard.kind === "ready" && placard.selectedId).toBe("channel-2");
   });
 
+  it("keeps the next start time when a delayed retry lands after a channel goes off air", () => {
+    const at = (seconds: number) => new Date(seconds * 1000).toISOString();
+    const missed = { ...presentationFixture.occurrences[0]!, startsAt: at(60), endsAt: at(90) };
+    const next = { ...missed, id: "next", startsAt: at(120), endsAt: at(150) };
+    const presentation = { ...presentationFixture, occurrences: [missed, next] };
+    const failed = runtimeReducer({ kind: "player-opening", presentation, occurrence: missed },
+      { type: "PLAYER_FAILED", message: "Not cached" });
+    // The screen wakes at 95 s. The 90 s boundary runs before the queued 75 s retry.
+    const gap = runtimeReducer(failed, { type: "ADVANCE_LIVE", holdChannel: true, now: 95_000 });
+    const retried = runtimeReducer(gap, { type: "RETRY_PLAYER" });
+    expect(retried).toMatchObject({ kind: "player-failure", gap: true });
+    expect(runtimeReducer(retried, { type: "ADVANCE_LIVE", holdChannel: true, now: 120_000 }))
+      .toMatchObject({ kind: "player-opening", occurrence: next });
+  });
+
   it("preserves stale offline state and supports retry", () => {
     const stale = { ...presentationFixture, revision: { ...presentationFixture.revision, stale: true } };
     const state = runtimeReducer(initialRuntimeState, { type: "SYNC_REVISION", presentation: stale });
