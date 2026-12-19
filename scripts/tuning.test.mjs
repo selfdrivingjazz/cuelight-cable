@@ -257,6 +257,56 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     });
   }
 
+  await t.test("a redelivered tune opens the edit accepted after its single refresh", async t => {
+    const schedule = structuredClone(lineup);
+    schedule.occurrences = [0, 57, 58].map((second, i) => ({
+      ...lineup.occurrences[0], id: `cut-${i}`, title: `Cut ${i}`, startsAt: at(second), endsAt: at([57, 58, 120][i]),
+    }));
+    const { page, startScreen, send, next, reply } = await screen(schedule, start, true);
+    t.after(() => page.close());
+    await startScreen();
+    await send({ key: "ChannelNumber:1", channelId: "Ad Break" }, r => r.state.state === "playing");
+    const advance = async (ms, title) => {
+      const playing = next(r => r.state.state === "playing" && r.state.program === title);
+      await page.clock.fastForward(ms);
+      await playing;
+    };
+    await advance(57_000, "Cut 1");
+    const reads = [];
+    await page.route("**/presentation", route => {
+      reads.push(route);
+      if (reads.length > 1) return route.fulfill({ json: schedule });
+    });
+    const cmd = { id: crypto.randomUUID(), generation: 8, expiresAt: at(102), type: "cable.tune.v1",
+      payload: { key: "ChannelNumber:15", channelId: "new" } };
+    const started = page.waitForRequest("**/presentation");
+    await reply(cmd);
+    await started;
+    await advance(1000, "Cut 2");
+    schedule.channels.push({ ...channels[0], name: "New", number: 15, id: "new" });
+    const playing = schedule.occurrences[2];
+    playing.title = "Requested refresh";
+    const target = { ...playing, channelId: "new", id: "before", title: "Obsolete show" };
+    schedule.occurrences.push(target);
+    const adopted = next(r => r.state.program === playing.title);
+    await reads[0].fulfill({ json: schedule });
+    await adopted;
+    // Withhold the same signal until the minute poll has replaced the cut.
+    playing.title = "Periodic refresh";
+    Object.assign(target, { id: "after", title: "Replacement show" });
+    await advance(2000, playing.title);
+    const opening = next(r => r.ack?.id === cmd.id);
+    await reply(cmd);
+    assert.equal((await opening).state.program, "Replacement show");
+    const confirmed = next(r => r.ack?.id === cmd.id && r.state.state === "playing");
+    await page.clock.runFor(100);
+    const report = await confirmed;
+    assert.equal(report.state.program, "Replacement show");
+    assert.equal(report.state.channel.id, "new");
+    assert.equal(report.causedBy, cmd.id);
+    assert.equal(reads.length, 2, "one on-demand read and one periodic read");
+  });
+
   await t.test("MCP create → add → tune reaches a running guide before its next minute poll", async t => {
     const store = new Store(":memory:");
     t.after(() => store.close());

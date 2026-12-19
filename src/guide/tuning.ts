@@ -22,6 +22,7 @@ interface Receipt { ack: SignalAck; legacy: boolean; superseded?: boolean }
 interface PendingTune {
   id: string;
   controller: AbortController;
+  base: Presentation["revision"];
   listings: Promise<Presentation | undefined>;
 }
 
@@ -93,13 +94,18 @@ export function useTuning(app: CuelightApp | undefined, state: RuntimeState, app
           if (!pending.current) {
             const controller = new AbortController();
             const listings = withCancellation(controller.signal, Math.min(remaining, 2000), revalidate);
-            pending.current = { id, controller, listings };
+            pending.current = { id, controller, base: state.presentation.revision, listings };
           }
           const tune = pending.current;
           const listings = await tune.listings;
           if (signal.aborted || pending.current !== tune) return;
           if (tune.controller.signal.aborted || Date.parse(cmd.expiresAt) <= Date.now()) return reply({ id, result: "ignored" });
-          action = listings && globalRemoteAction(listings, latest.current.state, payload.key);
+          // The first delivery can finish before React commits the read.
+          // On redelivery the guide may already have adopted a later edit.
+          const current = latest.current.state;
+          if (!("presentation" in current)) return reply({ id, result: "failed" });
+          const acceptedListings = current.presentation.revision === tune.base ? listings : current.presentation;
+          action = acceptedListings && globalRemoteAction(acceptedListings, current, payload.key);
           if (action?.type !== "tune" || action.occurrence.channelId !== payload.channelId) return reply({ id, result: "failed" });
         }
         if (!action || action.type === "off-air") return reply({ id, result: "failed" });
