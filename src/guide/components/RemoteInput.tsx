@@ -3,9 +3,7 @@ import QRCode from "qrcode";
 import { AppAuthError, type CuelightApp, type RemoteDescriptor, type RemoteEvent } from "../cuelightApp";
 
 function delay(milliseconds: number): Promise<void> {
-  const { promise, resolve } = Promise.withResolvers<void>();
-  window.setTimeout(resolve, milliseconds);
-  return promise;
+  return new Promise(resolve => window.setTimeout(resolve, milliseconds));
 }
 
 export function RemoteQRCode({ url }: { url: string }) {

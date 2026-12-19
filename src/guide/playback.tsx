@@ -1,6 +1,6 @@
 import * as React from "react";
 import { mediaSources, type MediaAccess, type MediaSources } from "./cuelightApp";
-import { localAsset, playbackAsset, type AssetAccess } from "./assets";
+import { localAsset, playbackAsset, streamingAsset, type AssetAccess } from "./assets";
 import { bedSlot, type BedSlot } from "../server/shared/bed";
 import { joinOffset } from "./playout";
 import type { Occurrence, OccurrenceBed, Presentation } from "./presentation";
@@ -81,7 +81,7 @@ export function FileSurface({ app, assets, occurrence, blur, video, muted = fals
   React.useEffect(() => {
     if (!assets || !file || sources.local) return;
     let active = true;
-    void playbackAsset(assets, file, artifactRevision, () => active).then(url => {
+    void playbackAsset(assets, "picture", file, artifactRevision, () => active).then(url => {
       if (!active) return;
       if (!url && assets.offline) return onFailure?.();
       started.current = false;
@@ -128,6 +128,7 @@ export function FileSurface({ app, assets, occurrence, blur, video, muted = fals
     // The old grant may expire during a range request on a long programme.
     // Only retry on a new grant, never every time the same source errors.
     if (next.src && next.src !== sources.src) {
+      if (sources.local && assets) streamingAsset(assets, "picture", artifactRevision);
       started.current = false;
       setSources(next);
     } else onFailure?.();
@@ -153,13 +154,13 @@ export function FileSurface({ app, assets, occurrence, blur, video, muted = fals
     if (resume > 0) element.currentTime = resume;
     // Register before play: even a single-frame source can submit its
     // only frame before the playing promise settles.
-    const frame = element.videoWidth && typeof element.requestVideoFrameCallback === "function"
-      ? Promise.withResolvers<void>() : undefined;
-    if (frame) element.requestVideoFrameCallback(() => frame.resolve());
-    const playing = async () => {
-      if (frame) await frame.promise;
-      if (element.isConnected && !element.error) ready();
+    let presented = !element.videoWidth || typeof element.requestVideoFrameCallback !== "function";
+    let startedPlaying = false;
+    const reveal = () => {
+      if (startedPlaying && presented && element.isConnected && !element.error) ready();
     };
+    if (!presented) element.requestVideoFrameCallback(() => { presented = true; reveal(); });
+    const playing = () => { startedPlaying = true; reveal(); };
     void element.play().then(playing, (error: unknown) => {
       if (!element.isConnected || expired()) return;
       if (error instanceof DOMException && error.name === "AbortError") return;
@@ -267,7 +268,7 @@ export function useAudioBed(ref: React.RefObject<HTMLAudioElement | null>, bed: 
       renewAfter = 0;
       const { mediaId, artifactRevision } = next.track;
       if (assets) clear();
-      const cached = assets && await playbackAsset(assets, mediaId, artifactRevision, () => active && slot === next);
+      const cached = assets && await playbackAsset(assets, "bed", mediaId, artifactRevision, () => active && slot === next);
       if (!active || slot !== next || (!cached && assets?.offline)) return;
       element.muted = element.volume === 0;
       local = Boolean(cached);
@@ -314,6 +315,7 @@ export function useAudioBed(ref: React.RefObject<HTMLAudioElement | null>, bed: 
       }
       const url = app.mediaUrl(mediaId, "content", artifactRevision);
       if (!assets?.offline && (local || url !== element.src)) {
+        if (local && assets) streamingAsset(assets, "bed", artifactRevision);
         local = false;
         element.src = url;
       } else if (assets) {

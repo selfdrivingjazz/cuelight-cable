@@ -136,6 +136,78 @@ test("posters hold through a cold join, rapid flips skip sites and a repeat keep
   assert.deepEqual(await page.evaluate(() => window.joins), [["film", digest]]);
 });
 
+test("a stalled native join withdraws its digest and plays the stream on older WebViews", async t => {
+  const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
+  t.after(() => server.close());
+  const browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(4000);
+  const video = Buffer.from(await record(page));
+  const errors = [], nominations = [], streams = [];
+  page.on("pageerror", error => errors.push(error.message));
+  const lineup = {
+    assetRevision: "first", revision: { id: "a", digest: "a", generatedAt: at(0), timezone: "UTC", stale: false },
+    bridge: { protocolVersion: "2", state: "online" }, theme: "nebula", channels: channels.slice(0, 1), blocks: [],
+    occurrences: [{ ...cut("film", 0, 310), seekPolicy: "restart" },
+      { ...cut("next", 310, 600), artifactRevision: "b".repeat(64), seekPolicy: "restart" }],
+  };
+  await page.clock.install({ time: new Date(start - 1000) });
+  await page.clock.pauseAt(new Date(start));
+  await page.addInitScript(bytes => {
+    delete Promise.withResolvers;
+    window.joins = [];
+    window.cuelightAssets = {
+      async resolveAsset() { return null; },
+      async joinAsset(id) {
+        window.joins.push(id);
+        // An open media pipe with no bytes triggers the real startup watchdog.
+        if (id === "film") return URL.createObjectURL(new MediaSource());
+        return URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: "video/webm" }));
+      },
+    };
+  }, Array.from(video));
+  await page.route("**/api/**", route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path.endsWith("/presentation")) return route.fulfill({ json: lineup });
+    if (path.endsWith("/assets")) {
+      const body = request.postDataJSON();
+      if (body.channelId) nominations.push(body);
+      return route.fulfill({ status: 204 });
+    }
+    if (path.endsWith("/content")) {
+      streams.push(path);
+      return route.fulfill({ contentType: "video/webm", body: video });
+    }
+    if (path.endsWith("/signals:exchange") || path.endsWith("/events")) return;
+    return route.fulfill({ json: { seq: 1, items: [] } });
+  });
+  await page.goto(`${server.resolvedUrls.local[0]}guide/?deployment=guide#cuelight-token=app-token&cuelight-api=https://control.test/api/v1`);
+  await page.locator('[data-runtime-state="ready"]').waitFor();
+  assert.ok(await page.evaluate(() => !Promise.withResolvers && !!HTMLVideoElement.prototype.requestVideoFrameCallback));
+  await page.keyboard.press("Enter");
+  await page.locator('video[src^="blob:"]').waitFor();
+  await page.clock.runFor(7999);
+  assert.deepEqual(streams, []);
+  assert.equal(nominations.length, 1);
+  await page.clock.runFor(1);
+  const player = page.locator('[data-runtime-state="player-ready"]');
+  await player.locator('video[src*="/film/content"]').waitFor();
+  assert.equal(await page.locator(".tune-transition").count(), 0);
+  assert.deepEqual(nominations.at(-1).streaming, [digest]);
+  const periodic = page.waitForResponse(r => r.url().endsWith("/assets"));
+  await page.clock.fastForward(292_000);
+  await periodic;
+  assert.deepEqual(nominations.at(-1).streaming, [digest]);
+  await page.clock.fastForward(10_000);
+  await player.locator('video[src^="blob:"]').waitFor();
+  assert.equal(nominations.at(-1).streaming, undefined);
+  assert.deepEqual(await page.evaluate(() => window.joins), ["film", "next"]);
+  assert.deepEqual(streams, ["/api/v1/app/media/film/content"]);
+  assert.deepEqual(errors, []);
+});
+
 test("native guide plays cached cuts across an outage, slates misses and rejoins live", async t => {
   const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
   t.after(() => server.close());

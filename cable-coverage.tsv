@@ -12,7 +12,7 @@ POST	/api/v1/app/remote/tuning	appTuning	Delegated to Cuelight with the screen a
 POST	/api/v1/app/signals:exchange	appSignals	Delegated to Cuelight with the screen app token	-	-	native	-	-	-	22a098795d79764e358cd7483e8e4147d1805365444b2ef5da6a455f7150c365
 GET	/api/v1/app/signals:sequence	appSequence	Screen app token only	-	-	native	-	-	-	22e3c6b3a727a1bc30af0e4f86500d7a23e20bfcbc127cd553d557d9134db8da
 POST	/api/v1/app/token:renew	appRenew	Delegated to Cuelight with the screen app token	-	-	native	-	-	-	91fe1c02034c8d6fe28efe6802b71b666c4895ede244a59760d0de846f652f36
-POST	/api/deployments/{id}/assets	appAssets	Screen app token only	-	-	native	-	-	-	1f47a4cde26cfab8f668990c2c2dd5170af74d58ecfdfff2215ef7de401119df
+POST	/api/deployments/{id}/assets	appAssets	Screen app token only	-	-	native	-	-	-	80d5a8ad109f4cea2c3ab685de32682dcde9b49ae32e287cfd3615eae844405c
 GET	/api/deployments/{id}/screen	appScreen	Screen app token only	-	-	native	-	-	-	754426392a6faa67bf61bbf4d0672e3e5c6182d10f4cab045b70fa945f05b36c
 PUT	/api/deployments/{id}/screen	appScreenSet	Screen app token only	-	-	native	-	-	-	d5d0f609bc421318330b15a42887de82268c72daa8cf306c1a571c7b8b8a3b47
 GET	/api/skins	skins	skins	read	member	read	true	false	true	924d1755d0a4b80d1a05c18bacb46d4173c6c29e38b1e79dc234d5537eafc2d9

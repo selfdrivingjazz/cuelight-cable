@@ -101,8 +101,21 @@ it("nominates only published current and upcoming files with the app and deploym
     assets: [current, bed, spot, next, last].map((id, priority) => ({ id, priority })) } }]);
   expect((await selectAssets(store, catalog, id, { channelId: tuned }, now + 36_000))[0]?.id).toBe(spot);
   expect(await selectAssets(store, catalog, id, {}, now)).toEqual([]);
-  const legacy = await selectAssets(store, catalog, id, { channelId: tuned, lookaheadOnly: true }, now);
-  expect(legacy.map(item => item.id)).toEqual([spot, next, last]);
+  const picture = "a".repeat(64);
+  const aliases = {
+    playlist: (key: string) => catalog.playlist(key),
+    async media(key: string) {
+      const entry = await catalog.media(key);
+      if (!entry?.artifact) return entry;
+      // A separate later media ID points at the same bytes as the live film.
+      const digest = key === current || key === next ? picture : key === bed ? "b".repeat(64) : "c".repeat(64);
+      return { ...entry, artifact: { ...entry.artifact, digest } };
+    },
+  };
+  const legacy = await selectAssets(store, aliases, id, { channelId: tuned, lookaheadOnly: true }, now);
+  expect(legacy.map(item => item.id)).toEqual([spot, last]);
+  const streaming = await selectAssets(store, aliases, id, { channelId: tuned, streaming: [picture] }, now);
+  expect(streaming.map(item => item.id)).toEqual([bed, spot, last]);
   const idle = await selectAssets(store, catalog, id, { channelId: tuned, adjacent: true }, now);
   expect(idle.map(item => item.id)).toEqual([current, bed, spot, next, last, spare]);
   const later = channel(6);

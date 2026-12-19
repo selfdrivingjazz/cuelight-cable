@@ -11,19 +11,26 @@ declare global {
   interface Window { cuelightAssets?: AssetBridge }
 }
 
+type Transport = "picture" | "bed";
+interface Nominations {
+  current?: Promise<boolean>;
+  publish?: () => void;
+  streaming: Partial<Record<Transport, string>>;
+}
+
 export interface AssetAccess {
   bridge: AssetBridge;
   offline: boolean;
-  nominated: { current: Promise<boolean> | undefined };
+  nominated: Nominations;
 }
 
-/** Only the local bridge gets the digest. The server accepts no file list. */
 export async function localAsset({ bridge }: AssetAccess, id: string, digest?: string) {
   if (!digest || !/^[0-9a-f]{64}$/.test(digest)) return null;
-  const { promise, resolve } = Promise.withResolvers<null>();
-  const timer = window.setTimeout(() => resolve(null), 1500);
+  // Some WebViews have video frame callbacks but not Promise.withResolvers.
+  let timer: number | undefined;
+  const timeout = new Promise<null>(resolve => { timer = window.setTimeout(() => resolve(null), 1500); });
   try {
-    return await Promise.race([bridge.resolveAsset(id, digest), promise]);
+    return await Promise.race([bridge.resolveAsset(id, digest), timeout]);
   } catch {
     return null;
   } finally {
@@ -31,14 +38,26 @@ export async function localAsset({ bridge }: AssetAccess, id: string, digest?: s
   }
 }
 
+/** Drop all aliases of a failed join, including future repetitions, until
+ * that transport changes. Keep the independent audio or picture eligible. */
+export function streamingAsset({ nominated, bridge }: AssetAccess, transport: Transport, digest?: string) {
+  if (!bridge.joinAsset || nominated.streaming[transport] === digest) return;
+  if (digest) nominated.streaming[transport] = digest;
+  else delete nominated.streaming[transport];
+  nominated.publish?.();
+}
+
 /** A warm hit never waits on Cable. On a miss both transports join the
  * signed download, not a second HTTP stream racing the native cache. */
-export async function playbackAsset(assets: AssetAccess, id: string, digest: string | undefined, active: () => boolean) {
+export async function playbackAsset(assets: AssetAccess, transport: Transport, id: string, digest: string | undefined, active: () => boolean) {
+  streamingAsset(assets, transport, undefined);
   const local = await localAsset(assets, id, digest);
   if (local || assets.offline || !digest || !assets.bridge.joinAsset || !active()) return local;
-  if (!await assets.nominated.current || !active()) return null;
   // The bridge bounds the foreground request, including a manifest poll.
-  return assets.bridge.joinAsset(id, digest).catch(() => null);
+  const joined = await assets.nominated.current && active()
+    ? await assets.bridge.joinAsset(id, digest).catch(() => null) : null;
+  if (!joined && active()) streamingAsset(assets, transport, digest);
+  return joined;
 }
 
 function spareBandwidth() {
@@ -60,7 +79,7 @@ function spareBandwidth() {
 
 export function useNominations(app: CuelightApp | undefined, deploymentId: string | undefined, revision: string | undefined,
   channelId: string | undefined, profile: "720p" | "1080p", settling: boolean) {
-  const nominated = useRef<Promise<boolean> | undefined>(undefined);
+  const nominated = useMemo<Nominations>(() => ({ streaming: {} }), [channelId]);
   useLayoutEffect(() => {
     if (!app || !deploymentId || !revision || settling) return;
     const controller = new AbortController();
@@ -68,10 +87,12 @@ export function useNominations(app: CuelightApp | undefined, deploymentId: strin
     let adjacent = false;
     const refresh = async () => {
       try {
+        const streaming = Object.values(nominated.streaming);
         const response = await fetch(`/api/deployments/${encodeURIComponent(deploymentId)}/assets`, {
           method: "POST", credentials: "omit", redirect: "error", cache: "no-store",
           headers: { ...app.headers(), "Content-Type": "application/json" },
-          body: JSON.stringify(channelId ? { channelId, profile, revision, adjacent, lookaheadOnly } : {}),
+          body: JSON.stringify(channelId ? { channelId, profile, revision, adjacent, lookaheadOnly,
+            streaming: streaming.length ? streaming : undefined } : {}),
           signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5_000)]),
         });
         await response.body?.cancel();
@@ -81,6 +102,7 @@ export function useNominations(app: CuelightApp | undefined, deploymentId: strin
       }
     };
     const publish = () => { nominated.current = refresh(); };
+    nominated.publish = publish;
     publish();
     let dwell: number | undefined;
     const reset = () => {
@@ -104,12 +126,13 @@ export function useNominations(app: CuelightApp | undefined, deploymentId: strin
     return () => {
       controller.abort();
       nominated.current = undefined;
+      nominated.publish = undefined;
       window.clearInterval(timer);
       window.clearTimeout(dwell);
       document.removeEventListener("playing", reset, true);
       document.removeEventListener("waiting", reset, true);
     };
-  }, [app, deploymentId, revision, channelId, profile, settling]);
+  }, [app, deploymentId, revision, channelId, profile, settling, nominated]);
   return nominated;
 }
 

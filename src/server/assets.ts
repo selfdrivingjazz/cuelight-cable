@@ -12,6 +12,8 @@ const spareBytes = 32 * 1024 * 1024;
 export const assetRequest = z.strictObject({
   channelId: z.uuid().optional(), profile: z.enum(["720p", "1080p"]).optional(), revision: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   adjacent: z.boolean().optional(), lookaheadOnly: z.boolean().optional(),
+  // Exclusions only: these values can never nominate an asset.
+  streaming: z.array(z.string().regex(/^[0-9a-f]{64}$/)).max(2).optional(),
 });
 
 /** Resolve once per request. Never mutate CachedCatalog's original or change
@@ -84,13 +86,15 @@ export async function selectAssets(store: Store, source: CuelightCatalog, deploy
     if (priorities.size >= maxAssets) break;
   }
   const assets: { id: string; priority: number; sha256?: string }[] = [];
+  const excluded = new Set(request.streaming);
   let spare = spareBytes;
   for (const [id, rank] of [...priorities].sort((a, b) => a[1] - b[1])) {
     // Older bridges cannot join a native download. Never nominate their
     // current stream, even if it appears again later in the same window.
-    if (lookaheadOnly && rank === now) continue;
     const media = await catalog.media(id);
     if (!media?.artifact || (pinned && media.artifact.digest !== pinned.get(id))) continue;
+    if (lookaheadOnly && rank === now) excluded.add(media.artifact.digest);
+    if (excluded.has(media.artifact.digest)) continue;
     if (rank >= now + halfHour) {
       if (media.artifact.size > spare) continue;
       spare -= media.artifact.size;
