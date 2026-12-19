@@ -45,8 +45,8 @@ export function controlClient(raw: string): { importMedia: ImportMedia; controlS
           if (rpc?.method === "tools/call") {
             const { name: op, arguments: args } = rpc.params;
             const iat = Math.floor(Date.now() / 1000);
-            const claims = { type: "mcp-delegation-v1", iss: issuer, aud: url, sub: actor.id, name: actor.name,
-              via: "service:cable", role: "member", op, iat, exp: iat + 45, jti: randomUUID(),
+            const claims = { type: "mcp-delegation-v1", iss: issuer, aud: url, sub: actor.kioskSubject ?? actor.id, name: actor.name,
+              via: "service:cable", role: actor.kioskSubject ? "kiosk" : "member", op, iat, exp: iat + 45, jti: randomUUID(),
               hash: createHash("sha256").update(JSON.stringify(args)).digest("hex") };
             const encoded = Buffer.from(JSON.stringify(claims)).toString("base64url");
             headers.set("X-MCP-Delegation", `${encoded}.${sign(null, Buffer.from(encoded), key).toString("base64url")}`);

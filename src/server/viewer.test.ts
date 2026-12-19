@@ -26,7 +26,7 @@ async function listen(server: Server) {
 const video = "/viewer/media/clip/content";
 const presentation = "/viewer/presentation";
 const weather = "https://weather.example/forecast";
-async function station() {
+async function station(publicScheme?: "https" | "http") {
   const now = Date.now();
   const time = { startsAt: new Date(now - 60_000), endsAt: new Date(now + 3600_000) };
   const cut = { ...time, channelId: "live", id: "one", title: "On air", credit: "private source", artifactRevision: "digest",
@@ -73,7 +73,7 @@ async function station() {
     res.end("abcd");
   }));
   const start = (deployment: string, cable = upstream) => listen(createViewer({
-    cable, control: upstream, deployment, token: "private", cableToken: "private-cable", web: new Set([weather]), bytesPerSecond: 12500000,
+    cable, control: upstream, deployment, publicScheme, token: "private", cableToken: "private-cable", web: new Set([weather]), bytesPerSecond: 12500000,
     assets: new Map([["/", { data: Buffer.from("guide"), type: "text/html" }]]),
   }));
   const base = await start("mars");
@@ -124,8 +124,8 @@ it("serves only exact paths and methods; no private fallthrough", async () => {
   expect(state.upstream).toEqual([]);
 });
 
-it("requires a fresh, intact grant for this IP and deployment", async () => {
-  const { get, grant, start } = await station();
+it.each([undefined, "http"] as const)("requires a fresh, intact grant for this IP and deployment (scheme: %s)", async scheme => {
+  const { get, grant, start } = await station(scheme);
   const cookie = await grant();
   expect((await get(video)).status).toBe(403);
   expect((await get(video, { cookie: cookie.slice(0, -1) + (cookie.endsWith("x") ? "y" : "x") })).status).toBe(403);
@@ -136,11 +136,25 @@ it("requires a fresh, intact grant for this IP and deployment", async () => {
   expect((await get(video, { cookie })).status).toBe(403);
 });
 
+it.each([undefined, "http"] as const)("issues a usable media cookie according to configuration, not forwarded headers (scheme: %s)", async scheme => {
+  const { get } = await station(scheme);
+  const plain = scheme === "http";
+  const response = await get(presentation, { "X-Forwarded-Proto": plain ? "https" : "http" });
+  const [cookie, ...attributes] = response.headers.get("set-cookie")!.split("; ");
+  expect(cookie!.split("=")[0]).toBe(plain ? "CableViewer" : "__Host-CableViewer");
+  const scope = plain ? ["Path=/viewer/media/"] : ["Path=/", "Secure"];
+  expect(attributes.sort()).toEqual([...scope, "HttpOnly", "SameSite=Strict", "Max-Age=180"].sort());
+  const range = await get(video, { cookie: cookie!, Range: "bytes=1-2" });
+  expect(range.status).toBe(206);
+  expect(await range.text()).toBe("bc");
+  const otherName = plain ? "__Host-CableViewer" : "CableViewer";
+  expect((await get(video, { cookie: cookie!.replace(/^[^=]+/, otherName) })).status).toBe(403);
+});
+
 it("projects approved web programs only and grants only recent scheduled files and beds", async () => {
   const { get, guide, state } = await station();
   const response = await get(presentation);
   const set = response.headers.get("set-cookie")!;
-  expect(set).toContain("HttpOnly; Secure; SameSite=Strict");
   const cookie = set.split(";")[0]!;
   const body = await response.text();
   expect(body).toContain(weather);

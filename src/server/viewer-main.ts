@@ -10,6 +10,7 @@ const https = z.url({ protocol: /^https$/ }).refine(value => {
 const origin = https.refine(value => new URL(value).origin === value);
 const env = z.object({
   VIEWER_DEPLOYMENT: z.uuid(),
+  VIEWER_PUBLIC_SCHEME: z.enum(["https", "http"]).default("https"),
   VIEWER_CABLE_URL: z.string().default("http://127.0.0.1:4190"),
   VIEWER_CABLE_TOKEN_FILE: z.string().min(1),
   VIEWER_CONTROL_URL: origin,
@@ -28,6 +29,7 @@ function privateToken(path: string) {
 const web = env.VIEWER_WEB_FILE ? z.array(https).parse(JSON.parse(readFileSync(env.VIEWER_WEB_FILE, "utf8"))) : [];
 const viewer = createViewer({
   deployment: env.VIEWER_DEPLOYMENT,
+  publicScheme: env.VIEWER_PUBLIC_SCHEME,
   cable: env.VIEWER_CABLE_URL,
   control: env.VIEWER_CONTROL_URL,
   token: privateToken(env.VIEWER_TOKEN_FILE),

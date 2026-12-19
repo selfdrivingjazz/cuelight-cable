@@ -44,6 +44,7 @@ export function guideAssets(dist: string) {
 
 interface ViewerOptions {
   deployment: string;
+  publicScheme?: "https" | "http";
   cable: string;
   cableToken: string;
   control: string;
@@ -55,7 +56,6 @@ interface ViewerOptions {
 }
 
 const lifetime = viewerWindowMs / 1000;
-const cookieName = "__Host-CableViewer";
 const mediaPath = /^\/viewer\/media\/([\w-]{1,80})\/content$/;
 const mediaCsp = "sandbox; default-src 'none'; frame-ancestors 'none'";
 const cacheMs = 15_000;
@@ -100,6 +100,10 @@ function throttle(bytesPerSecond: number) {
 
 export function createViewer(options: ViewerOptions) {
   const { deployment, control, token, cableToken, dispatcher, web, assets } = options;
+  // The loopback hop is always HTTP. Only the configured public origin determines cookie policy.
+  const plain = options.publicScheme === "http";
+  const cookieName = plain ? "CableViewer" : "__Host-CableViewer";
+  const cookieScope = plain ? "Path=/viewer/media/; HttpOnly" : "Path=/; HttpOnly; Secure";
   const upstream = new URL(options.cable);
   if (upstream.protocol !== "http:" || upstream.hostname !== "127.0.0.1" || upstream.origin !== options.cable) {
     throw new Error("Viewer requires a direct loopback Cable origin");
@@ -198,7 +202,7 @@ export function createViewer(options: ViewerOptions) {
     if (path === "/viewer/presentation") {
       const { gzip, json } = await current();
       const until = Date.now() + lifetime * 1000;
-      res.setHeader("Set-Cookie", `${cookieName}=${until}.${sign(ip, until)}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${lifetime}`);
+      res.setHeader("Set-Cookie", `${cookieName}=${until}.${sign(ip, until)}; ${cookieScope}; SameSite=Strict; Max-Age=${lifetime}`);
       const compress = /(?:^|,\s*)gzip(?:,|$)/.test(req.headers["accept-encoding"] ?? "");
       if (compress) res.setHeader("Content-Encoding", "gzip");
       res.writeHead(200, { "Content-Type": "application/json", Vary: "Accept-Encoding" });

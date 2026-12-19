@@ -6,7 +6,8 @@ import { controlClient, type ImportMedia, type ControlScreen } from "./control-i
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const role = z.enum(["member", "organizer"]);
 const identity = z.strictObject({ sub: z.string().min(1).max(128), name: z.string().min(1).max(128), role });
-const delegate = z.strictObject({ issuer: z.string().min(1), audience: z.string().min(1), publicKey: z.string().transform(value => {
+const delegate = z.strictObject({ issuer: z.string().min(1), audience: z.string().min(1),
+  kioskSubject: z.string().regex(/^kiosk:[a-z0-9][a-z0-9-]{0,63}$/).optional(), publicKey: z.string().transform(value => {
   const key = createPublicKey({ key: Buffer.from(value, "base64url"), type: "spki", format: "der" });
   if (key.asymmetricKeyType !== "ed25519") throw new Error("Expected Ed25519");
   return key;
@@ -28,7 +29,7 @@ const access = z.strictObject({
 export type Access = z.output<typeof access> & { importMedia?: ImportMedia; controlScreen?: ControlScreen };
 export type Grant = Access["grants"][number];
 export type ViewerGrant = z.output<typeof localGrant>;
-export interface Actor { id: string; name: string; organizer: boolean; via: string; correlation: string }
+export interface Actor { id: string; name: string; organizer: boolean; kioskSubject?: string; via: string; correlation: string }
 export class Denied extends Error {}
 
 export function parseAccess(raw: string, importer?: string): Access {
@@ -52,7 +53,7 @@ export function authenticates(header: string | undefined, sha256: string): boole
   return !!header?.startsWith("Bearer ") && timingSafeEqual(createHash("sha256").update(header.slice(7)).digest(), Buffer.from(sha256, "hex"));
 }
 
-const claims = identity.extend({ iss: z.string(), aud: z.string(), op: z.string(), hash: digest,
+const claims = identity.extend({ role: role.or(z.literal("kiosk")), iss: z.string(), aud: z.string(), op: z.string(), hash: digest,
   iat: z.int(), exp: z.int(), jti: z.uuid(), via: z.string().min(1).max(128), type: z.literal("mcp-delegation-v1") });
 
 export function actorFor(store: Store, grant: Grant, assertion: string | undefined, op: string, args: unknown): Actor {
@@ -66,8 +67,11 @@ export function actorFor(store: Store, grant: Grant, assertion: string | undefin
   if (data.iss !== principal.issuer || data.aud !== principal.audience || data.op !== op || data.iat > now + 5 ||
       data.exp <= now || data.exp <= data.iat || data.exp - data.iat > 60 ||
       data.hash !== createHash("sha256").update(JSON.stringify(args)).digest("hex")) throw new Denied();
+  if (data.role === "kiosk" ? data.sub !== principal.kioskSubject || !data.via.startsWith("service:")
+    : data.sub.startsWith("kiosk:")) throw new Denied();
   store.db.prepare("DELETE FROM mcp_nonces WHERE expires <= ?").run(now);
   if (!store.db.prepare("INSERT OR IGNORE INTO mcp_nonces VALUES (?, ?)").run(data.jti, data.exp).changes) throw new Denied();
   return { id: JSON.stringify([data.iss, data.sub]), name: data.name, via: data.via,
+    kioskSubject: data.role === "kiosk" ? data.sub : undefined,
     organizer: grant.maxRole === "organizer" && data.role === "organizer", correlation: data.jti };
 }
