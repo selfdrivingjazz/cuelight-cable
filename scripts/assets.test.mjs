@@ -208,6 +208,94 @@ test("a stalled native join withdraws its digest and plays the stream on older W
   assert.deepEqual(errors, []);
 });
 
+test("picture and bed fallback serialize grants and release their exclusions independently", async t => {
+  const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
+  t.after(() => server.close());
+  const browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(4000);
+  const video = Buffer.from(await record(page));
+  const song = "b".repeat(64);
+  const bed = { startsAt: at(0), level: 0.7, policy: "mix", tracks: [{ mediaId: "song", durationSeconds: 900, artifactRevision: song }] };
+  const site = { kind: "web", mediaId: "site", url: "https://forecast.test/" };
+  const lineup = {
+    assetRevision: "first", revision: { id: "a", digest: "a", generatedAt: at(0), timezone: "UTC", stale: false },
+    bridge: { protocolVersion: "2", state: "online" }, theme: "nebula", channels: channels.slice(0, 1), blocks: [],
+    occurrences: [
+      { ...cut("film", 0, 310), seekPolicy: "restart", audioBed: bed },
+      { ...cut("weather", 310, 320, "Film", site), audioBed: bed },
+      cut("forecast", 320, 330, "Film", site),
+    ],
+  };
+  const release = Promise.withResolvers();
+  const started = [], applied = [];
+  await page.clock.install({ time: new Date(start - 1000) });
+  await page.clock.pauseAt(new Date(start));
+  await page.addInitScript(() => {
+    const picture = Promise.withResolvers(), bed = Promise.withResolvers();
+    window.denyPicture = () => picture.resolve(null);
+    window.denyBed = () => bed.resolve(null);
+    window.joining = [];
+    window.cuelightAssets = {
+      async resolveAsset() { return null; },
+      async joinAsset(id) {
+        window.joining.push(id);
+        return id === "song" ? bed.promise : picture.promise;
+      },
+      onFrameFailure() { return () => {}; },
+    };
+  });
+  await page.route("https://forecast.test/", route => route.fulfill({ contentType: "text/html", body: "Forecast" }));
+  await page.route("**/api/**", async route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path.endsWith("/presentation")) return route.fulfill({ json: lineup });
+    if (path.endsWith("/assets")) {
+      const { channelId, streaming = [] } = request.postDataJSON();
+      if (channelId) {
+        started.push(streaming);
+        // A concurrent writer could finish the combined withdrawal before
+        // this slow one, putting the song back in the signed manifest.
+        if (streaming.length === 1 && streaming[0] === digest) await release.promise;
+        applied.push(streaming);
+      }
+      return route.fulfill({ status: 204 });
+    }
+    if (path.endsWith("/content")) return route.fulfill({ contentType: "video/webm", body: video });
+    if (path.endsWith("/signals:exchange") || path.endsWith("/events")) return;
+    return route.fulfill({ json: { seq: 1, items: [] } });
+  });
+  await page.goto(`${server.resolvedUrls.local[0]}guide/?deployment=guide#cuelight-token=app-token&cuelight-api=https://control.test/api/v1`);
+  await page.locator('[data-runtime-state="ready"]').waitFor();
+  await page.keyboard.press("Enter");
+  // Fail just before the timer renewal; don't advance beyond the real
+  // five-second request deadline while the POST is held.
+  await page.waitForFunction(() => window.joining.length === 2);
+  await page.clock.fastForward(299_000);
+  const reached = page.waitForRequest(r => r.url().endsWith("/assets") && r.postDataJSON().streaming?.[0] === digest);
+  await page.evaluate(() => window.denyPicture());
+  await reached;
+  await page.locator('[data-runtime-state="player-ready"] video').waitFor();
+  const fallback = page.waitForRequest(r => r.url().includes("/song/content"));
+  await page.evaluate(() => window.denyBed());
+  await fallback;
+  await page.clock.fastForward(1000);
+  assert.deepEqual(started, [[], [digest]], "the bed fallback and timer must queue behind the picture POST");
+  const next = () => page.waitForResponse(r => r.url().endsWith("/assets"));
+  const both = page.waitForResponse(r => r.url().endsWith("/assets") && r.request().postDataJSON().streaming?.length === 2);
+  release.resolve();
+  await both;
+  const siteWithBed = next();
+  await page.clock.fastForward(10_000);
+  await siteWithBed;
+  await page.locator('[data-runtime-state="player-ready"] iframe').waitFor();
+  const noBed = next();
+  await page.clock.fastForward(10_000);
+  await noBed;
+  assert.deepEqual(applied, [[], [digest], [digest, song], [song], []]);
+});
+
 test("native guide plays cached cuts across an outage, slates misses and rejoins live", async t => {
   const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
   t.after(() => server.close());

@@ -1,8 +1,15 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { EventEmitter, once } from "node:events";
 import test from "node:test";
 import { chromium } from "playwright";
 import { preview } from "vite";
+import { parseAccess } from "../src/server/access.ts";
+import { createApp } from "../src/server/app.ts";
+import { CuelightClient } from "../src/server/cuelight.ts";
+import { parseBlockInput, parseDeploymentInput } from "../src/server/domain.ts";
+import { controlGuide } from "../src/server/screen-control.ts";
+import { Store } from "../src/server/store.ts";
 
 const start = Date.parse("2026-01-01T12:00:00Z");
 const at = seconds => new Date(start + seconds * 1000).toISOString();
@@ -120,10 +127,10 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     await page.close();
   });
 
-  async function screen(schedule = lineup) {
+  async function screen(schedule = lineup, now = start) {
     const page = await browser.newPage();
     page.setDefaultTimeout(4000);
-    await page.clock.setFixedTime(new Date(start));
+    await page.clock.setFixedTime(new Date(now));
     await sequenceServer(page);
     await page.route("**/presentation", route => route.fulfill({ json: schedule }));
     await page.route("**/api/skins", route => route.fulfill({ json: { items: [] } }));
@@ -164,7 +171,7 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
       await ready;
     };
     const send = async (payload, predicate, overrides = {}) => {
-      const signal = { id: crypto.randomUUID(), generation: 8, expiresAt: at(45), type: "cable.tune.v1", payload, ...overrides };
+      const signal = { id: crypto.randomUUID(), generation: 8, expiresAt: new Date(now + 45_000).toISOString(), type: "cable.tune.v1", payload, ...overrides };
       const result = next(r => r.ack?.id === signal.id && predicate(r));
       await pending.fulfill({ json: { generation: 8, signal } });
       await result;
@@ -172,6 +179,110 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     };
     return { page, reports, phone, startScreen, send, next, reply: signal => pending.fulfill({ json: { generation: 8, signal } }) };
   }
+
+  await t.test("MCP create → add → tune reaches a running guide before its next minute poll", async t => {
+    const store = new Store(":memory:");
+    t.after(() => store.close());
+    const { id } = store.createDeployment(parseDeploymentInput({ name: "Live", timezone: "UTC", guideHorizonSeconds: 3600 }));
+    store.setDeploymentCuelightMedia(id, crypto.randomUUID());
+    const { page, startScreen, send } = await screen(lineup, Date.now() + 5000);
+    t.after(() => page.close());
+    const hash = key => createHash("sha256").update(key).digest("hex");
+    const access = parseAccess(JSON.stringify({ editor: hash("editor"), grants: [{
+      sha256: hash("host"), deployment: id, scopes: ["channels", "lineup", "tune"],
+      principal: { sub: "host", name: "Host", role: "member" },
+    }] }));
+    const nodeId = crypto.randomUUID();
+    // Only replace Cuelight's mailbox. Exercise Cable's MCP operations,
+    // actual slice encoding, browser playback and confirmation checks.
+    access.controlScreen = (_actor, input) => controlGuide(async (_op, { requestId, payload }) => {
+      const report = await send(payload, r => r.state.state === "playing" || r.ack.result !== "accepted", { id: requestId });
+      return { ...report, signalId: requestId, generation: 8, delivery: report.ack.result, nodeId, node: input.node, mediaId: input.mediaId };
+    }, input, crypto.randomUUID());
+    const bytes = await page.evaluate(() => document.createElement("canvas").toDataURL().split(",")[1]);
+    const catalog = { media: async mediaId => ({ id: mediaId, title: "Marbles", kind: "file", tags: [],
+      artifact: { digest: hash(bytes), size: bytes.length, mediaType: "image/png", state: "ready" } }) };
+    const app = createApp({ store, catalog, access, publicUrl: "https://cable.test",
+      cuelight: new CuelightClient({ url: "http://localhost", token: "unused" }) });
+    const call = async (name, args) => {
+      const response = await app.request("/mcp", { method: "POST", headers: { Authorization: "Bearer host",
+        "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) });
+      const { result } = await response.json();
+      assert.ok(result.structuredContent, JSON.stringify(result));
+      return result.structuredContent;
+    };
+    const pulls = [];
+    await page.route("**/presentation", async route => {
+      const headers = route.request().headers();
+      assert.equal(headers["x-cable-slices"], "1");
+      const response = await app.request(`/api/deployments/${id}/presentation`, { headers: {
+        "X-Cable-Slices": "1", "X-Cable-Profile": headers["x-cable-profile"], "If-None-Match": headers["if-none-match"] ?? "",
+      } });
+      const json = await response.json();
+      const tag = response.headers.get("etag");
+      pulls.push({ prior: headers["if-none-match"], tag, slices: json.slices });
+      return route.fulfill({ json, headers: { ETag: tag } });
+    });
+    await page.route("**/media/*/content?*", route => route.fulfill({ contentType: "image/png", body: Buffer.from(bytes, "base64") }));
+    const empty = await call("channel_create", { name: "Initially empty", number: 14 });
+    // Retain an unchanged historical slice while neither target has a live cut.
+    const boundary = Math.floor(Date.now() / 1_800_000) * 1_800_000;
+    store.createBlock(empty.channelId, parseBlockInput({ mediaId: crypto.randomUUID(),
+      startsAt: new Date(boundary - 1_800_000).toISOString(), endsAt: new Date(boundary).toISOString() }));
+    await startScreen();
+    assert.equal(pulls.length, 1);
+    const began = performance.now();
+    const created = await call("channel_create", { name: "Marble Run", number: 15 });
+    for (const { channelId } of [created, empty]) {
+      await call("lineup_add", { channelId, version: 1, mediaId: crypto.randomUUID() });
+      const result = await call("tune", { node: "Screen", channel: channelId === created.channelId ? "Marble Run" : 14 });
+      assert.equal(result.confirmed, true, JSON.stringify(result));
+      assert.equal(result.channel.id, channelId);
+      if (channelId === created.channelId) {
+        const elapsed = performance.now() - began;
+        t.diagnostic(`MCP create + add + confirmed playback: ${Math.round(elapsed)} ms`);
+        assert.ok(elapsed < 2000);
+      }
+      const { prior, slices } = pulls.at(-1);
+      assert.equal(prior, pulls.at(-2).tag);
+      assert.ok(slices.some(s => s.data) && slices.some(s => !s.data), "sent changed slices and reused unchanged ones");
+    }
+    assert.equal((await call("tune", { node: "Screen", channel: 15 })).confirmed, true);
+    assert.equal(pulls.length, 3, "known live cuts never wait for another poll");
+  });
+
+  await t.test("a phone command supersedes a named tune waiting for listings", async () => {
+    const { page, startScreen, send, phone } = await screen();
+    await startScreen();
+    await page.route("**/presentation", () => {});
+    const blocked = page.waitForRequest("**/presentation");
+    const stale = send({ key: "ChannelNumber:15", channelId: "new" }, () => true);
+    const request = await blocked;
+    const cancelled = page.waitForEvent("requestfailed", event => event === request);
+    phone.resolve("Guide");
+    await cancelled;
+    const result = await stale;
+    assert.equal(result.ack.result, "ignored");
+    assert.equal(result.state.state, "guide");
+    assert.equal(result.causedBy, undefined);
+    await page.close();
+  });
+
+  await t.test("a stalled listings refresh fails only the new tune, not the playing channel", async () => {
+    const { page, startScreen, send } = await screen();
+    await startScreen();
+    await send({ key: "ChannelNumber:1", channelId: "Ad Break" }, r => r.state.state === "playing");
+    let reads = 0;
+    await page.route("**/presentation", () => { reads++; });
+    const result = await send({ key: "ChannelNumber:15", channelId: "new" }, () => true);
+    assert.equal(reads, 1);
+    assert.equal(result.ack.result, "failed");
+    assert.equal(result.causedBy, undefined);
+    assert.equal(result.state.state, "playing");
+    assert.equal(result.state.channel.id, "Ad Break");
+    await page.close();
+  });
 
   await t.test("an open guide keeps tuning after the Cable server rolls back", async () => {
     const { page, startScreen, reports } = await screen();

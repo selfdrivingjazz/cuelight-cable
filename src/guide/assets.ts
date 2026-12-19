@@ -79,10 +79,14 @@ function spareBandwidth() {
 
 export function useNominations(app: CuelightApp | undefined, deploymentId: string | undefined, revision: string | undefined,
   channelId: string | undefined, profile: "720p" | "1080p", settling: boolean) {
+  // Control replaces the entire grant in arrival order. Keep one writer
+  // across channel/revision changes; aborting an issued POST doesn't undo it.
+  const tail = useRef<Promise<boolean> | undefined>(undefined);
   const nominated = useMemo<Nominations>(() => ({ streaming: {} }), [channelId]);
   useLayoutEffect(() => {
     if (!app || !deploymentId || !revision || settling) return;
-    const controller = new AbortController();
+    let closed = false;
+    let queued = false;
     const lookaheadOnly = !window.cuelightAssets?.joinAsset;
     let adjacent = false;
     const refresh = async () => {
@@ -93,7 +97,7 @@ export function useNominations(app: CuelightApp | undefined, deploymentId: strin
           headers: { ...app.headers(), "Content-Type": "application/json" },
           body: JSON.stringify(channelId ? { channelId, profile, revision, adjacent, lookaheadOnly,
             streaming: streaming.length ? streaming : undefined } : {}),
-          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5_000)]),
+          signal: AbortSignal.timeout(5_000),
         });
         await response.body?.cancel();
         return response.status === 204;
@@ -101,7 +105,15 @@ export function useNominations(app: CuelightApp | undefined, deploymentId: strin
         return false;
       }
     };
-    const publish = () => { nominated.current = refresh(); };
+    const publish = () => {
+      if (queued) return;
+      queued = true;
+      nominated.current = tail.current = (tail.current ?? Promise.resolve()).then(() => {
+        queued = false;
+        // Read the latest picture, bed and dwell state only at submission.
+        return closed ? false : refresh();
+      });
+    };
     nominated.publish = publish;
     publish();
     let dwell: number | undefined;
@@ -124,7 +136,7 @@ export function useNominations(app: CuelightApp | undefined, deploymentId: strin
       publish();
     }, 300_000) : undefined;
     return () => {
-      controller.abort();
+      closed = true;
       nominated.current = undefined;
       nominated.publish = undefined;
       window.clearInterval(timer);
