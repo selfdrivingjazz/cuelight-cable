@@ -1,6 +1,6 @@
 import type { components } from "../cuelight-api.d.ts";
 import { tuneType, type LegacyCommand, type LegacyReport, type SignalExchange, type SignalPage } from "../server/shared/tuning";
-import { PresentationError, type OccurrenceMedia, type PresentationSource } from "./presentation";
+import { ListingSnapshot, PresentationError, type OccurrenceMedia, type PresentationSource } from "./presentation";
 
 export class GuideLinkError extends PresentationError {
   constructor(message: string) {
@@ -227,11 +227,12 @@ export interface MediaSources {
  * app token, web pages from their own URL; thumbnails from Cuelight, or the
  * Cable thumbnail proxy in preview mode.
  */
-export function mediaSources(app: MediaAccess | undefined, media: OccurrenceMedia, revision?: string): MediaSources {
+export function mediaSources(app: MediaAccess | undefined, media: OccurrenceMedia, revision?: string, posterRevision?: string): MediaSources {
   if (media.kind === "slate") return {};
   if (app instanceof ViewerSource) return { src: media.kind === "web" ? media.url : app.mediaUrl(media.mediaId) };
   const live = app && !app.error ? app : undefined;
-  const poster = live ? live.mediaUrl(media.mediaId, "thumbnail") : `/api/media/${encodeURIComponent(media.mediaId)}/thumbnail`;
+  const poster = live ? live.mediaUrl(media.mediaId, "thumbnail", posterRevision)
+    : `/api/media/${encodeURIComponent(media.mediaId)}/thumbnail${posterRevision ? `?v=${encodeURIComponent(posterRevision)}` : ""}`;
   if (media.kind === "web") return { src: media.url, poster };
   return live ? { src: live.mediaUrl(media.mediaId, "content", revision), poster } : { poster };
 }
@@ -241,7 +242,8 @@ export class CableServerSource implements PresentationSource {
   private readonly deploymentId: string;
   private readonly fetcher: Fetcher;
 
-  constructor(deploymentId: string, fetcher: Fetcher = (input, init) => fetch(input, init)) {
+  private snapshot?: ListingSnapshot;
+  constructor(deploymentId: string, fetcher: Fetcher = (input, init) => fetch(input, init), readonly profile?: "720p" | "1080p") {
     this.deploymentId = deploymentId;
     this.fetcher = fetcher;
   }
@@ -249,18 +251,26 @@ export class CableServerSource implements PresentationSource {
   async read(): Promise<unknown> {
     let response: Response;
     try {
+      const headers = new Headers({ Accept: "application/json", "X-Cable-Slices": "1" });
+      if (this.profile) headers.set("X-Cable-Profile", this.profile);
+      if (this.snapshot?.tag) headers.set("If-None-Match", this.snapshot.tag);
       response = await this.fetcher(`/api/deployments/${encodeURIComponent(this.deploymentId)}/presentation`, {
-        cache: "no-store", headers: { Accept: "application/json" }, signal: AbortSignal.timeout(20_000),
+        cache: "no-store", headers, signal: AbortSignal.timeout(20_000),
       });
     } catch {
       throw new PresentationError("The Cable guide could not be reached.");
     }
+    if (response.status === 304 && this.snapshot) return this.snapshot;
     if (response.status === 404) throw new GuideLinkError("This guide's deployment no longer exists.");
     if (!response.ok) throw new PresentationError(`The Cable guide returned HTTP ${response.status}.`);
+    let payload: unknown;
     try {
-      return await response.json();
+      payload = await response.json();
     } catch {
       throw new PresentationError("The Cable guide returned invalid JSON.");
     }
+    if (!payload || typeof payload !== "object" || !("slices" in payload)) return payload;
+    this.snapshot = ListingSnapshot.parse(payload, response.headers.get("ETag"), this.snapshot);
+    return this.snapshot;
   }
 }

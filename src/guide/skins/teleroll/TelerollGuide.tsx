@@ -30,7 +30,7 @@ function Tab({ channel }: { channel?: Channel }) {
 /* Early-90s cable listings channel: live window flanked by promo and ad
    cards, a striped time bar holding the clock, and a listings grid that the
    shared crawl rolls from bottom to top. */
-export function TelerollGuide({ presentation, selectedChannelId, offline, mediaSources, renderPreview, remoteURL, showQR, onSelectChannel, onTune }: GuideProps) {
+export function TelerollGuide({ presentation, selectedChannelId, offline, renderPreview, remoteURL, showQR, onSelectChannel, onTune }: GuideProps) {
   const { scale, view } = React.useContext(GuideStyle)!;
   const grid = view === "grid";
   const [now, setNow] = React.useState(Date.now);
@@ -60,7 +60,6 @@ export function TelerollGuide({ presentation, selectedChannelId, offline, mediaS
     return air.next ? [{ channel: row.channel, show: air.next }] : [];
   }).sort((a, b) => a.show.startsAt.localeCompare(b.show.startsAt) || a.channel.number - b.channel.number));
   const ad = useCard(Math.floor((now + beat / 2) / beat), () => ads);
-  const adSources = ad && mediaSources(ad.media);
   const clock = time(now);
 
   return <main className="teleroll" data-view={view} style={{ "--slots": slots } as React.CSSProperties}>
@@ -74,7 +73,7 @@ export function TelerollGuide({ presentation, selectedChannelId, offline, mediaS
         </div>}
       </aside>
       <div className="tr-window">
-        <div className="tr-screen">{current && renderPreview?.(current)}</div>
+        <div className="tr-screen">{current && renderPreview(current)}</div>
         <div className="tr-caption">
           <Tab channel={selected?.channel} />
           <div className="tr-caption-text">
@@ -89,9 +88,7 @@ export function TelerollGuide({ presentation, selectedChannelId, offline, mediaS
       </div>
       <aside className="tr-side tr-right">
         {ad && <figure key={ad.title} className="tr-ad tr-wipe">
-          <div className="tr-ad-art">{ad.hasThumbnail === false && ad.media.kind === "video"
-            ? adSources?.src && <video src={adSources.src} preload="metadata" muted playsInline />
-            : <img src={ad.hasThumbnail === false ? adSources?.src : adSources?.poster} alt="" />}</div>
+          <div className="tr-ad-art">{renderPreview(ad)}</div>
           <figcaption>{ad.title}</figcaption>
         </figure>}
         {showQR && remoteURL && <RemoteQRCode url={remoteURL} />}

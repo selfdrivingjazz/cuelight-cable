@@ -100,6 +100,32 @@ describe("media sources", () => {
 });
 
 describe("Cable server presentation source", () => {
+  it("retains only complete windows, with shared beds and no stale cuts after a failed delta", async () => {
+    const { occurrences, blocks, ...head } = presentationFixture;
+    const bed = { policy: "mix", startsAt: occurrences[0]!.startsAt, tracks: [{ mediaId: "audio", durationSeconds: 300 }], level: 0.5 };
+    const part = { id: "a", data: { blocks, beds: [bed], occurrences: occurrences.map(cut => ({ ...cut, audioBed: 0 })) } };
+    const obsolete = { id: "b", data: { blocks: [], beds: [], occurrences: [{ ...occurrences[0], id: "removed" }] } };
+    const replies = [
+      Response.json({ ...head, slices: [part, obsolete] }, { headers: { ETag: '"first"' } }),
+      new Response(null, { status: 304 }),
+      Response.json({ ...head, slices: [{ id: "missing" }] }, { headers: { ETag: '"broken"' } }),
+      Response.json({ ...head, slices: [{ id: "a" }, { ...part, id: "bad", data: { ...part.data, beds: [] } }] }),
+      Response.json({ ...head, slices: [{ id: "a" }] }, { headers: { ETag: '"last"' } }),
+    ];
+    const source = new CableServerSource("dep", async (_, init) => {
+      if (replies.length < 5) expect(new Headers(init?.headers).get("If-None-Match")).toBe('"first"');
+      return replies.shift()!;
+    });
+    const first = await loadPresentation(source);
+    expect(first.occurrences[0]?.audioBed).toEqual(bed);
+    expect(first.occurrences[1]?.audioBed).toBe(first.occurrences[0]?.audioBed);
+    expect(await loadPresentation(source)).toBe(first);
+    await expect(loadPresentation(source)).rejects.toThrow("invalid presentation");
+    await expect(loadPresentation(source)).rejects.toThrow("invalid presentation");
+    const final = await loadPresentation(source);
+    expect(final.occurrences[0]).toBe(first.occurrences[0]);
+    expect(final.occurrences.map(item => item.id)).toEqual(occurrences.map(item => item.id));
+  });
   it("reads the deployment's live presentation", async () => {
     let url = "";
     const source = new CableServerSource("dep 1", async (input) => {

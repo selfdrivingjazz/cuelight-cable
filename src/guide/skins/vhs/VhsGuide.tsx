@@ -17,15 +17,10 @@ function Mark({ skin }: { skin: Skin }) {
     : <strong className="vhs-mark vhs-cg">{skin.name}</strong>;
 }
 
-function Poster({ current, channel, mediaSources, renderPreview }: Pick<GuideProps, "mediaSources" | "renderPreview"> & { current?: Occurrence; channel?: Channel }) {
-  const sources = current && !renderPreview ? mediaSources(current.media) : undefined;
+function Poster({ current, channel, renderPreview }: Pick<GuideProps, "renderPreview"> & { current?: Occurrence; channel?: Channel }) {
   return <div className="vhs-poster">
     <span className="vhs-poster-label">{channel?.callsign}</span>
-    <div className="poster-preview">{current && (renderPreview ? renderPreview(current) : sources && (
-      current.media.kind === "video" && sources.src
-        ? <video key={current.id} src={sources.src} poster={sources.poster} autoPlay muted loop playsInline />
-        : <img key={current.id} src={current.media.kind === "image" ? sources.src ?? sources.poster : sources.poster} alt="" onError={(event) => { event.currentTarget.style.visibility = "hidden"; }} />
-    ))}</div>
+    <div className="poster-preview">{current && renderPreview(current)}</div>
   </div>;
 }
 
@@ -69,7 +64,7 @@ const Crawl = React.memo(function Crawl(props: CrawlProps) {
   </footer>;
 });
 
-export function VhsGuide({ presentation, selectedChannelId, offline, mediaSources, renderPreview, remoteURL, showQR, onSelectChannel, onTune }: GuideProps) {
+export function VhsGuide({ presentation, selectedChannelId, offline, renderPreview, remoteURL, showQR, onSelectChannel, onTune }: GuideProps) {
   const { skin, scale, view, setView } = React.useContext(GuideStyle)!;
   const grid = view === "grid";
   const [now, setNow] = React.useState(Date.now);
@@ -105,7 +100,7 @@ export function VhsGuide({ presentation, selectedChannelId, offline, mediaSource
     </header>
 
     <section className="vhs-now vhs-box" aria-label="Selected channel">
-      <Poster channel={selected?.channel} current={current} mediaSources={mediaSources} renderPreview={renderPreview} />
+      <Poster channel={selected?.channel} current={current} renderPreview={renderPreview} />
       <div className="vhs-now-text">
         <div className="vhs-now-channel"><b>{pad(selected?.channel.number)}</b><span>{selected?.channel.name}</span>
           {current && <time>{time(current.startsAt)} – {time(current.endsAt)}</time>}</div>

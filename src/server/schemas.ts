@@ -68,3 +68,9 @@ export const presentationView = z.object({ ...guide, timezone: id, guideDensity:
     media: z.looseObject({ kind: z.enum(["video", "image", "web", "slate"]), mediaId: id.optional(), url: id.optional() }),
     seekPolicy: seek, audioBed: bed.optional(), loop: z.boolean(), muted: z.boolean(), volume: z.number(), fit: z.enum(["fit", "fill"]) })),
 });
+export const slicedView = presentationView.omit({ blocks: true, occurrences: true }).extend({
+  slices: z.array(z.object({ id, data: z.object({
+    blocks: presentationView.shape.blocks, beds: z.array(bed.extend({ startsAt: time })),
+    occurrences: z.array(presentationView.shape.occurrences.element.extend({ audioBed: z.int().nonnegative().optional() })),
+  }).optional() })),
+});

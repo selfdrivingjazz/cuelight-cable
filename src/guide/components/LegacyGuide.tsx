@@ -1,6 +1,5 @@
 import * as React from "react";
-import type { Channel, Occurrence, OccurrenceMedia, Presentation } from "../presentation";
-import type { MediaSources } from "../cuelightApp";
+import type { Channel, Occurrence, Presentation } from "../presentation";
 import { GuideStyle } from "../skins/SkinRoot";
 import { layoutFor } from "../skins/layouts";
 import { clockFor, indexListings, isProgram, onAir } from "./listings";
@@ -11,23 +10,17 @@ export interface LegacyGuideProps {
   presentation: Presentation;
   selectedChannelId: string | null;
   offline: boolean;
-  mediaSources(media: OccurrenceMedia): MediaSources;
-  renderPreview?: (occurrence: Occurrence) => React.ReactNode;
+  renderPreview(occurrence: Occurrence): React.ReactNode;
   remoteURL?: string;
   showQR?: boolean;
   onSelectChannel(channel: Channel): void;
   onTune(occurrence: Occurrence): void;
 }
 
-function Poster({ current, mediaSources, renderPreview, channel }: Pick<LegacyGuideProps, "mediaSources" | "renderPreview"> & { current?: Occurrence; channel?: Channel }) {
-  const sources = current && !renderPreview ? mediaSources(current.media) : undefined;
+function Poster({ current, renderPreview, channel }: Pick<LegacyGuideProps, "renderPreview"> & { current?: Occurrence; channel?: Channel }) {
   return <div className="poster">
     <div className="poster-label">{channel?.callsign}</div>
-    <div className="poster-preview">{current && (renderPreview ? renderPreview(current) : sources && (
-      current.media.kind === "video" && sources.src
-        ? <video key={current.id} className="poster-preview-media" src={sources.src} poster={sources.poster} autoPlay muted loop playsInline />
-        : <img key={current.id} className="poster-preview-media" src={current.media.kind === "image" ? sources.src ?? sources.poster : sources.poster} alt="" onError={(event) => { event.currentTarget.style.visibility = "hidden"; }} />
-    ))}</div>
+    <div className="poster-preview">{current && renderPreview(current)}</div>
   </div>;
 }
 
@@ -37,7 +30,7 @@ export function LegacyGuide(props: LegacyGuideProps) {
   return <Guide {...props} />;
 }
 
-export function ListingsGuide({ presentation, selectedChannelId, offline, mediaSources, renderPreview, remoteURL, showQR, onSelectChannel, onTune }: LegacyGuideProps) {
+export function ListingsGuide({ presentation, selectedChannelId, offline, renderPreview, remoteURL, showQR, onSelectChannel, onTune }: LegacyGuideProps) {
   const { skin, scale, view, setView } = React.useContext(GuideStyle)!;
   const horizon = skin.layout === "horizon", digibox = skin.layout === "digibox", classic = skin.layout === "classic";
   const grid = view === "grid";
@@ -60,7 +53,7 @@ export function ListingsGuide({ presentation, selectedChannelId, offline, mediaS
   const qr = showQR && remoteURL && <RemoteQRCode url={remoteURL} />;
   const clock = <div className="header-clock"><span className="clock-time">{time(now)}</span><span className="clock-date">{date(now)}</span></div>;
   const status = offline && <span className="offline-label">Offline</span>;
-  const poster = <Poster channel={selected?.channel} current={current} mediaSources={mediaSources} renderPreview={renderPreview} />;
+  const poster = <Poster channel={selected?.channel} current={current} renderPreview={renderPreview} />;
   const title = <h1 className="header-title">{current?.title ?? selected?.channel.standbyMessage ?? "Off air"}</h1>;
   const meter = <div className="header-progress"><div className="header-progress-bar" style={{ width: `${progress}%` }} /></div>;
   const selector = <nav className="guide-views" aria-label="Guide view">

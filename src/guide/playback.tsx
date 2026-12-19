@@ -1,10 +1,11 @@
 import * as React from "react";
 import { mediaSources, type MediaAccess, type MediaSources } from "./cuelightApp";
-import { localAsset, useFrameHealth, type AssetAccess } from "./assets";
+import { localAsset, playbackAsset, type AssetAccess } from "./assets";
 import { bedSlot, type BedSlot } from "../server/shared/bed";
-import { joinOffset, liveOccurrence, playbackKey } from "./playout";
+import { joinOffset } from "./playout";
 import type { Occurrence, OccurrenceBed, Presentation } from "./presentation";
 import { PictureBackground } from "./components/PictureBackground";
+import { ChibaMandala } from "./components/SplashScreen";
 import "./playback.css";
 
 /** Schedules against wall clock (long blocks can exceed the browser timer limit). */
@@ -36,7 +37,6 @@ interface FileSurfaceProps {
   app?: MediaAccess;
   assets?: AssetAccess;
   occurrence: Occurrence;
-  preview?: boolean;
   blur?: boolean;
   video?: React.RefObject<HTMLVideoElement | null>;
   muted?: boolean;
@@ -48,13 +48,12 @@ interface FileSurfaceProps {
 }
 
 /** Parent keys this by playbackKey and access mode, not by the current app token. */
-export function FileSurface({ app, assets, occurrence, preview, blur, video, muted = false, volume = 1, onExpired, onReady, onFailure, onBlocked }: FileSurfaceProps) {
+export function FileSurface({ app, assets, occurrence, blur, video, muted = false, volume = 1, onExpired, onReady, onFailure, onBlocked }: FileSurfaceProps) {
   const image = React.useRef<HTMLImageElement>(null);
   const { media, artifactRevision } = occurrence;
   const file = assets && (media.kind === "video" || media.kind === "image") ? media.mediaId : undefined;
   const [sources, setSources] = React.useState<MediaSources & { local?: boolean }>(() =>
     file ? {} : mediaSources(app, media, artifactRevision));
-  const [missing, setMissing] = React.useState(false);
   const fallbackVideo = React.useRef<HTMLVideoElement>(null);
   const videoRef = video ?? fallbackVideo;
   const started = React.useRef(false);
@@ -63,26 +62,29 @@ export function FileSurface({ app, assets, occurrence, preview, blur, video, mut
   const recovering = React.useRef<MediaSources | undefined>(undefined);
   const renewAfter = React.useRef(0);
   const deadline = React.useRef<number | undefined>(undefined);
-  const unavailable = () => {
-    if (preview) setMissing(true);
-    else onFailure?.();
-  };
-  const poster = occurrence.hasThumbnail === false ? undefined : sources.poster;
-  const web = preview && app && !poster && media.kind === "web" ? media.url : undefined;
-  const frame = useFrameHealth(missing ? undefined : web, assets, () => setMissing(false), unavailable);
-  React.useEffect(() => {
-    if (!web || !missing || !assets || assets.offline) return;
-    const timer = window.setTimeout(() => setMissing(false), 15_000);
-    return () => window.clearTimeout(timer);
-  }, [assets, missing, web]);
+  const prior = React.useRef(occurrence.id);
+  React.useLayoutEffect(() => {
+    if (prior.current === occurrence.id) return;
+    prior.current = occurrence.id;
+    const element = videoRef.current;
+    if (!element || !started.current) return;
+    // A contiguous repeat normally wraps in the decoder. Only correct a
+    // clipped cut, accumulated drift or a late restart-policy tune.
+    const offset = joinOffset(occurrence, Date.now(), element.duration);
+    if (offset === undefined) return;
+    const distance = Math.abs(element.currentTime - offset);
+    if (!occurrence.loop || (distance > 0.15 && Math.abs(element.duration - distance) > 0.15)) {
+      element.currentTime = offset;
+      if (element.paused) void element.play().catch(() => { if (element.isConnected) onFailure?.(); });
+    }
+  }, [occurrence, videoRef]);
   React.useEffect(() => {
     if (!assets || !file || sources.local) return;
     let active = true;
-    void localAsset(assets, file, artifactRevision).then(url => {
+    void playbackAsset(assets, file, artifactRevision, () => active).then(url => {
       if (!active) return;
-      if (!url && assets.offline) return unavailable();
+      if (!url && assets.offline) return onFailure?.();
       started.current = false;
-      setMissing(false);
       setSources(url ? { src: url, local: true } : mediaSources(app, media, artifactRevision));
     });
     return () => { active = false; };
@@ -97,11 +99,11 @@ export function FileSurface({ app, assets, occurrence, preview, blur, video, mut
     if (videoRef.current) videoRef.current.volume = volume;
   }, [volume, videoRef, sources.src]);
   React.useEffect(() => {
-    if (occurrence.media.kind === "slate") {
+    if (occurrence.media.kind === "slate" || (!app && occurrence.hasThumbnail === false)) {
       if (joinOffset(occurrence, Date.now(), Infinity) === undefined) onExpired();
       else onReady?.();
     }
-  }, [occurrence, onExpired, onReady]);
+  }, [occurrence, app, onExpired, onReady]);
   const ready = () => {
     window.clearTimeout(deadline.current);
     if (!expired()) onReady?.();
@@ -121,14 +123,14 @@ export function FileSurface({ app, assets, occurrence, preview, blur, video, mut
         return;
       }
     }
-    if (assets?.offline) return unavailable();
+    if (assets?.offline) return onFailure?.();
     const next = mediaSources(app, occurrence.media, occurrence.artifactRevision);
     // The old grant may expire during a range request on a long programme.
     // Only retry on a new grant, never every time the same source errors.
     if (next.src && next.src !== sources.src) {
       started.current = false;
       setSources(next);
-    } else unavailable();
+    } else onFailure?.();
   };
   const watch = () => {
     if (!file || !sources.src) return;
@@ -149,7 +151,15 @@ export function FileSurface({ app, assets, occurrence, preview, blur, video, mut
     started.current = true;
     const resume = restart ? position.current : offset;
     if (resume > 0) element.currentTime = resume;
-    const playing = () => { if (element.isConnected) ready(); };
+    // Register before play: even a single-frame source can submit its
+    // only frame before the playing promise settles.
+    const frame = element.videoWidth && typeof element.requestVideoFrameCallback === "function"
+      ? Promise.withResolvers<void>() : undefined;
+    if (frame) element.requestVideoFrameCallback(() => frame.resolve());
+    const playing = async () => {
+      if (frame) await frame.promise;
+      if (element.isConnected && !element.error) ready();
+    };
     void element.play().then(playing, (error: unknown) => {
       if (!element.isConnected || expired()) return;
       if (error instanceof DOMException && error.name === "AbortError") return;
@@ -160,12 +170,13 @@ export function FileSurface({ app, assets, occurrence, preview, blur, video, mut
       } else failed();
     });
   };
-  const className = preview ? "poster-preview-media" : "player-content-media";
-  if (occurrence.media.kind === "slate") return <div className={`cable-station-slate ${className}`}>{preview ? "Cable" : occurrence.title}</div>;
-  if (missing || (web && assets?.offline)) return <div className={`cable-station-slate ${className}`}>Off air</div>;
+  const className = "player-content-media";
+  if (occurrence.media.kind === "slate" || (!app && occurrence.hasThumbnail === false)) {
+    return <div className={`cable-station-slate ${className}`}>{occurrence.title}</div>;
+  }
   if (occurrence.media.kind === "video" && sources.src) {
     return <>
-      <video key={sources.src} ref={videoRef} className={className} src={sources.src} poster={poster} preload="auto" playsInline muted={muted || preview} loop={occurrence.loop ?? false} onLoadedMetadata={(event) => start(event.currentTarget)} onError={failed}
+      <video key={sources.src} ref={videoRef} className={className} src={sources.src} preload="auto" playsInline muted={muted} loop={occurrence.loop ?? false} onLoadedMetadata={(event) => start(event.currentTarget)} onError={failed}
         onTimeUpdate={file && restart ? event => {
           if (event.currentTarget.readyState > 0) position.current = event.currentTarget.currentTime;
         } : undefined}
@@ -173,29 +184,33 @@ export function FileSurface({ app, assets, occurrence, preview, blur, video, mut
       {blur && <PictureBackground key={`blur:${sources.src}`} source={videoRef} />}
     </>;
   }
-  // Controllers without a capture browser have no web posters. Only a
-  // paired screen gets a live, non-interactive preview without app access.
-  if (web) {
-    // Weather pages need their own storage. Never give an embedded page
-    // that shares Cable's origin script access to the parent.
-    const external = new URL(web).origin !== location.origin;
-    return <iframe name={frame.frameName} className={className} title={occurrence.title} src={web} tabIndex={-1} inert
-      onLoad={frame.onLoad} style={{ visibility: frame.visible ? "visible" : "hidden" }}
-      sandbox={external ? "allow-scripts allow-same-origin" : "allow-scripts"} allow="autoplay 'none'" referrerPolicy="no-referrer" />;
-  }
+  const poster = occurrence.hasThumbnail === false ? undefined : sources.poster;
   const src = occurrence.media.kind === "image" ? sources.src ?? poster : poster;
   if (!src) return null;
   return <>
-    <img ref={image} className={className} src={src} alt={preview ? "" : occurrence.title} onLoad={ready} onError={preview && !assets ? (event) => { event.currentTarget.style.visibility = "hidden"; } : failed} />
+    <img ref={image} className={className} src={src} alt={occurrence.title} onLoad={ready} onError={failed} />
     {blur && <PictureBackground source={image} />}
   </>;
 }
 
-export function LivePreview({ app, assets, occurrence, presentation }: { app?: MediaAccess; assets?: AssetAccess; occurrence: Occurrence; presentation: Presentation }) {
-  const [, redraw] = React.useReducer((value: number) => value + 1, 0);
-  const current = liveOccurrence(presentation, occurrence.channelId, Date.now());
-  useBoundary(current?.endsAt, redraw);
-  return current ? <FileSurface key={`${playbackKey(current)}:${Boolean(app)}:${Boolean(assets)}:${assets?.offline}`} app={app} assets={assets} occurrence={current} onExpired={redraw} preview /> : null;
+/** No frame, decoder or full-size image in the grid. Keep the station art
+ * underneath until the browser has actually decoded the new poster. */
+export function StationStill({ app, occurrence, presentation, tuning }: { app?: MediaAccess; occurrence: Occurrence; presentation: Presentation; tuning?: boolean }) {
+  const channel = presentation.channels.find(c => c.id === occurrence.channelId);
+  const media = occurrence.media;
+  const poster = occurrence.hasThumbnail !== false && (media.kind === "video" || media.kind === "image")
+    ? mediaSources(app, media, undefined, occurrence.posterRevision).poster : undefined;
+  return <div className={tuning ? "tune-transition" : "tune-transition station-preview"} role={tuning ? "status" : undefined}>
+    <div className="tune-ident">
+      <ChibaMandala />
+      <b>{String(channel?.number ?? "").padStart(2, "0")}</b>
+      <span>{tuning ? channel?.name : channel?.callsign}</span>
+    </div>
+    {poster && <img key={poster} className="station-poster" src={poster} alt="" onLoad={event => {
+      const img = event.currentTarget;
+      void img.decode().then(() => { img.style.visibility = "visible"; }, () => {});
+    }} />}
+  </div>;
 }
 
 export function GalleryOverlay({ occurrence, children }: { occurrence: Occurrence; children?: React.ReactNode }) {
@@ -252,7 +267,7 @@ export function useAudioBed(ref: React.RefObject<HTMLAudioElement | null>, bed: 
       renewAfter = 0;
       const { mediaId, artifactRevision } = next.track;
       if (assets) clear();
-      const cached = assets && await localAsset(assets, mediaId, artifactRevision);
+      const cached = assets && await playbackAsset(assets, mediaId, artifactRevision, () => active && slot === next);
       if (!active || slot !== next || (!cached && assets?.offline)) return;
       element.muted = element.volume === 0;
       local = Boolean(cached);

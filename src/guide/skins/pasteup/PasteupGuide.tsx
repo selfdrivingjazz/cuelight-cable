@@ -34,7 +34,7 @@ function Wordmark({ skin }: { skin: Skin }) {
       style={{ transform: `translateY(${lift[i % lift.length]}em) rotate(${lean[i % lean.length]}deg)` }}>{letter}</span>)}</strong>;
 }
 
-export function PasteupGuide({ presentation, selectedChannelId, offline, mediaSources, renderPreview, remoteURL, showQR, onSelectChannel, onTune }: LegacyGuideProps) {
+export function PasteupGuide({ presentation, selectedChannelId, offline, renderPreview, remoteURL, showQR, onSelectChannel, onTune }: LegacyGuideProps) {
   const { skin, view, setView, scale } = React.useContext(GuideStyle)!;
   const grid = view === "grid";
   const [now, setNow] = React.useState(Date.now);
@@ -52,16 +52,11 @@ export function PasteupGuide({ presentation, selectedChannelId, offline, mediaSo
   const start = slotStart(now, minutes);
   const span = slots * minutes * 60_000;
   const end = start + span;
-  const sources = current && !renderPreview ? mediaSources(current.media) : undefined;
 
   return <main className="pasteup" data-view={view} style={{ "--slots": slots } as React.CSSProperties}>
     <header className="pa-header">
       <figure className="pa-photo">
-        <div className="poster-preview">{current && (renderPreview ? renderPreview(current) : sources && (
-          current.media.kind === "video" && sources.src
-            ? <video key={current.id} src={sources.src} poster={sources.poster} autoPlay muted loop playsInline />
-            : <img key={current.id} src={current.media.kind === "image" ? sources.src ?? sources.poster : sources.poster} alt="" onError={(event) => { event.currentTarget.style.visibility = "hidden"; }} />
-        ))}</div>
+        <div className="poster-preview">{current && renderPreview(current)}</div>
       </figure>
       <section className="pa-now pa-paper" aria-label="Selected channel">
         <div className="pa-now-channel">

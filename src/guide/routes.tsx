@@ -2,17 +2,17 @@ import * as React from "react";
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, Link, Outlet, useNavigate } from "@tanstack/react-router";
 import { loadPresentation, type Occurrence, type Presentation, type PresentationSource } from "./presentation";
 import { initialRuntimeState, runtimeReducer, type RuntimeAction, type RuntimeState } from "./state";
-import { CableServerSource, GuideLinkError, mediaSources, ViewerSource, type CuelightApp, type GuideSession, type RemoteDescriptor, type RemoteEvent } from "./cuelightApp";
+import { CableServerSource, GuideLinkError, ViewerSource, type CuelightApp, type GuideSession, type RemoteDescriptor, type RemoteEvent } from "./cuelightApp";
 import { PhoneGuide, ViewerControls } from "./components/Viewer";
 import { globalRemoteAction, type GlobalRemoteAction } from "./remoteActions";
 import { useTuning } from "./tuning";
 import { useFrameHealth, useNominations, type AssetAccess } from "./assets";
-import { FileSurface, LivePreview, useAudioBed, useBoundary } from "./playback";
+import { FileSurface, StationStill, useAudioBed, useBoundary } from "./playback";
 import { TuneBanner } from "./components/TuneBanner";
 import { WebStage } from "./components/WebStage";
 import { sandboxSource } from "./sandbox";
 import { defaultFit } from "../server/shared/fit";
-import { useScreenContext } from "./skins/screen";
+import { initialScreen, useScreenContext, videoProfile } from "./skins/screen";
 import { bedSlot } from "../server/shared/bed";
 import { joinOffset, liveOccurrence, playbackKey } from "./playout";
 import { useControlBridge, useGuideControls } from "./controlBridge";
@@ -30,6 +30,7 @@ interface RuntimeContextValue {
   assets?: AssetAccess;
   viewer?: ViewerSource;
   suspended: boolean;
+  settling: boolean;
   /** Set when the guide link itself is unusable (no or unknown deployment); retrying cannot help. */
   linkBroken: boolean;
   /** Called when the Cuelight app API rejects the token; the guide falls back to preview mode. */
@@ -80,7 +81,8 @@ export interface RuntimeProviderProps {
 const refreshInterval = 60_000;
 
 export function RuntimeProvider({ children, session, linkError, source }: RuntimeProviderProps) {
-  const activeSource = React.useMemo(() => source ?? (session ? new CableServerSource(session.deploymentId) : undefined), [session, source]);
+  const [profile] = React.useState(() => videoProfile(initialScreen(new URLSearchParams(location.search)).display));
+  const activeSource = React.useMemo(() => source ?? (session ? new CableServerSource(session.deploymentId, undefined, session.app ? profile : undefined) : undefined), [session, source, profile]);
   const [state, reducerDispatch] = React.useReducer(runtimeReducer, initialRuntimeState);
   const [attempt, setAttempt] = React.useState(0);
   const [linkBroken, setLinkBroken] = React.useState(Boolean(linkError));
@@ -90,8 +92,18 @@ export function RuntimeProvider({ children, session, linkError, source }: Runtim
   const bridge = app && window.cuelightAssets;
   const revision = bridge && presentationOf(state)?.assetRevision;
   const enabled = Boolean(revision);
-  const assets = React.useMemo(() => bridge && enabled ? { bridge, offline } : undefined, [bridge, enabled, offline]);
-  useNominations(app, session?.deploymentId, offline ? undefined : revision, "occurrence" in state ? state.occurrence.channelId : undefined);
+  const channelId = "occurrence" in state ? state.occurrence.channelId : undefined;
+  // Show the requested station immediately, but don't open transports or
+  // publish a manifest for every key repeat. Enter from the grid is instant.
+  const [committed, commit] = React.useState<string>();
+  const settling = Boolean(committed && channelId && committed !== channelId);
+  React.useLayoutEffect(() => {
+    if (!settling) { commit(channelId); return; }
+    const timer = window.setTimeout(() => commit(channelId), 90);
+    return () => window.clearTimeout(timer);
+  }, [channelId, settling]);
+  const nominated = useNominations(app, session?.deploymentId, offline ? undefined : revision, channelId, profile, settling);
+  const assets = React.useMemo(() => bridge && enabled ? { bridge, offline, nominated } : undefined, [bridge, enabled, offline, nominated]);
   const viewer = source instanceof ViewerSource ? source : undefined;
   const [suspended, setSuspended] = React.useState(false);
   const [remote, setRemote] = React.useState<RemoteDescriptor>();
@@ -166,7 +178,7 @@ export function RuntimeProvider({ children, session, linkError, source }: Runtim
     };
   }, [activeSource, attempt, fail, session, viewer]);
 
-  return <RuntimeContext.Provider value={{ state, dispatch, app, assets, viewer, suspended, linkBroken, appRejected, remote, setRemote }}>{children}</RuntimeContext.Provider>;
+  return <RuntimeContext.Provider value={{ state, dispatch, app, assets, viewer, suspended, settling, linkBroken, appRejected, remote, setRemote }}>{children}</RuntimeContext.Provider>;
 }
 
 function presentationOf(state: RuntimeState): Presentation | undefined {
@@ -331,8 +343,7 @@ function GuidePage() {
     presentation={presentation}
     selectedChannelId={selectedId}
     offline={state.kind === "stale-offline" || presentation.revision.stale || Boolean(assets?.offline)}
-    mediaSources={(media) => mediaSources(app ?? viewer, media)}
-    renderPreview={(occurrence) => !suspended && <LivePreview app={app ?? viewer} assets={assets} occurrence={occurrence} presentation={presentation} />}
+    renderPreview={(occurrence) => !suspended && <StationStill app={app ?? viewer} occurrence={occurrence} presentation={presentation} />}
     remoteURL={remote?.url}
     showQR={!remoteQr && remote?.showQr}
     onSelectChannel={(channel) => viewer ? tuneChannel(channel.id) : selectChannel(channel.id)}
@@ -392,7 +403,7 @@ function PlayerSurface({ occurrence, presentation, ready, onReady, onExpired, on
   const { skin, preferences } = React.useContext(GuideStyle)!;
   const gallery = useScreenContext().galleryMode ?? presentation.gallery ?? false;
   const [volume, setVolume] = React.useState(100);
-  const { app, assets, viewer, dispatch } = useRuntime();
+  const { app, assets, viewer, dispatch, state, settling } = useRuntime();
   const access = app ?? viewer;
   const [muted, setMuted] = React.useState(Boolean(viewer));
   const [blockedVideoKey, setBlockedVideoKey] = React.useState<string>();
@@ -400,9 +411,9 @@ function PlayerSurface({ occurrence, presentation, ready, onReady, onExpired, on
   const video = React.useRef<HTMLVideoElement>(null);
   const audio = React.useRef<HTMLAudioElement>(null);
   const { frame, connect, forward } = useControlBridge(app, occurrence);
-  const key = playbackKey(occurrence);
+  const key = (state.kind === "player-ready" && state.transportKey) || playbackKey(occurrence);
   const blockedVideo = blockedVideoKey === key;
-  const bed = access ? occurrence.audioBed : undefined;
+  const bed = access && !settling ? occurrence.audioBed : undefined;
   const bedBlocked = Boolean(bed && blockedBed);
   const programMuted = muted || occurrence.muted || bed?.policy === "replace";
   useAudioBed(audio, bed, access, muted ? 0 : volume / 100, setBlockedBed, assets);
@@ -443,7 +454,7 @@ function PlayerSurface({ occurrence, presentation, ready, onReady, onExpired, on
   useRemoteEvents(handleRemote);
   const fit = preferences.fit ?? presentation.channels.find(c => c.id === occurrence.channelId)?.fit ?? presentation.fit ?? defaultFit;
   const blur = fit === "blur-fill";
-  const media = occurrence.media.kind === "web"
+  const media = settling ? null : occurrence.media.kind === "web"
     ? <WebStage key={`${key}:${Boolean(assets)}`} url={occurrence.media.url} blur={blur}>
         <WebProgram frame={frame} url={occurrence.media.url} title={occurrence.title} assets={assets} onFailure={onFailure} onReady={() => {
           if (joinOffset(occurrence, Date.now(), Infinity) === undefined) onExpired();
@@ -469,7 +480,7 @@ function PlayerSurface({ occurrence, presentation, ready, onReady, onExpired, on
   return <section className="player-surface" data-band={band || undefined} aria-label="Cable player">
     <div className="player-viewport">{media}</div>
     <audio ref={audio} preload="auto" />
-    <TuneBanner key={occurrence.channelId} occurrence={occurrence} presentation={presentation} skin={skin} settings={preferences} ready={ready} gallery={gallery} />
+    <TuneBanner key={occurrence.channelId} occurrence={occurrence} presentation={presentation} skin={skin} settings={preferences} ready={ready} gallery={gallery} app={access} />
     {viewer ? <ViewerControls back={onBack} change={change} toggle={silent ? enableAudio : () => setMuted(true)} silent={silent} />
       : (blockedVideo || bedBlocked) && <button type="button" className="button cable-enable-audio" onClick={enableAudio}>Enable audio</button>}
   </section>;

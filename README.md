@@ -78,8 +78,12 @@ sandbox so the game can verify its parent and accept remote controls.
 Other clients still load the wrapper. Only one child directory on the
 guide's origin is allowed. Its scripts must load in an opaque frame.
 
-Tune to a channel while online. The guide prioritizes the current programme
-and audio, then the next 30 minutes. Misses still stream. The open guide can
+Tune to a channel while online. Cable asks for the current programme and
+audio, then up to 30 minutes on that channel. After 20 seconds of buffered
+playback it can also request what's on either side, up to 32 MiB total.
+Returning to the grid clears the request. Players with shared downloads
+can start watching while the file fills. Older players stream the current
+programme and cache only upcoming files. The open guide can
 continue with cached files on its last valid schedule. It cannot fetch new
 listings or open a website without a connection. Restarting the player requires
 a connection to launch the guide again. Browsers and Android still stream.
@@ -278,7 +282,8 @@ schedule automation to append blocks and prune its own unedited, expired ones.
 - **Programs**: standalone programme entries with metadata, kept for authoring (the guide plays
   blocks).
 
-Edits reach screens within a minute: the guide re-reads the live schedule every 60 s.
+The guide checks for edits every minute. It keeps the full guide horizon
+and reuses unchanged half-hour sections, including across a lost connection.
 
 ## Putting the guide on a screen
 
@@ -317,15 +322,17 @@ in preview mode with thumbnails proxied by the Cable server. The keyboard stands
 remote: arrows, Enter, Escape/Backspace, PageUp/PageDown for channel up/down, digits for a
 channel number, `G` for the guide, `I` (Info) to cycle skins, `M` and `+`/`-` for audio.
 
-With **Join in progress**, both the tuned player and the guide's live video preview seek to the
-on-air offset. A looping video wraps at its source duration; a website runs on its own clock.
+With **Join in progress**, the tuned player seeks to the on-air offset.
+A looping video wraps at its source duration; a website runs on its own clock.
 Set **On tune** on a block to override its deployment. Gallery mode shows the current title
 and attribution through programme, bumper and slate cuts. The screen's Gallery setting wins
 over Cable's deployment default. Add the artist in Cuelight and put `Credit: …` on a separate
 line in the media description for any additional credit.
 
-The guide uses Cuelight’s saved website thumbnails. When none is available, a paired screen
-shows the site in a non-interactive preview with autoplay disabled.
+The guide shows saved posters for videos and images, and station art for
+websites, games and missing posters. Only tuning starts playback. Screens
+use the 1080p video when the display supports it, otherwise 720p. If no
+suitable rendition is ready, the original plays unless it needs HEVC decoding.
 
 Web programmes play in an `<iframe>` at the media item's URL, in preview mode too.
 RetroCast and WeatherStar kiosk forecasts keep their broadcast aspect ratio; other

@@ -61,6 +61,7 @@ export interface PresentationProgram {
   artifactRevision?: string;
   media: PresentationMedia;
   hasThumbnail: boolean;
+  posterRevision?: string;
   seekPolicy: SeekPolicy;
   audioBed?: PresentationAudioBed;
   placard: "start";
@@ -100,7 +101,7 @@ function readyMime(media: CuelightMedia | undefined): string | undefined {
   return artifact && (!artifact.state || artifact.state === "ready") ? artifact.mediaType.trim().toLowerCase() : undefined;
 }
 
-type Art = Pick<PresentationProgram, "title" | "artist" | "credit" | "artifactRevision" | "media" | "hasThumbnail" | "fit" | "loop" | "muted" | "volume">;
+type Art = Pick<PresentationProgram, "title" | "artist" | "credit" | "artifactRevision" | "media" | "hasThumbnail" | "posterRevision" | "fit" | "loop" | "muted" | "volume">;
 type Item = { ms: number; art?: Art; itemId?: string; itemPosition?: number; subtitle?: string; wholeBlock?: boolean };
 type Run = { items: Item[]; ms: number; repeat: number | "fill" };
 type Fill = { spots: (Art & { ms: number })[]; slate: Art };
@@ -122,6 +123,7 @@ function artwork(media: CuelightMedia | undefined, title?: string): Art | undefi
     title: title || media.title, artist: media.artist || (web ? byline : undefined),
     credit: credit || tagged || (web ? (sourceLine === 2 ? lines?.[1] : undefined) || source || new URL(playable.url).hostname : byline || source),
     artifactRevision: media.artifact?.digest, media: playable, hasThumbnail: !!media.thumbnail,
+    posterRevision: web ? undefined : media.thumbnail?.digest,
     fit: media.playback?.fit ?? "fill", loop: media.playback?.loop ?? true,
     muted: media.playback?.muted ?? false, volume: media.playback?.volume ?? 100,
   };
@@ -163,20 +165,27 @@ async function resolveFill(resolve: Resolve, pool: BumperPool | undefined, seed:
   return { spots, slate: slate && slate.media.kind !== "web" ? { ...slate, loop: true } : { title: "Station slate", media: { kind: "slate" }, hasThumbnail: false, fit: "fit", loop: true, muted: true, volume: 0 } };
 }
 
-/** Compile stable slots in a moving window without replaying old rotations. */
-export async function buildPresentation(store: Store, catalog: CuelightCatalog, deploymentId: string, now = new Date(), viewer = false, appAssets = false): Promise<Presentation> {
+async function stationWindow(store: Store, catalog: CuelightCatalog, deploymentId: string, now: Date, viewer: boolean, appAssets: boolean, align = 0) {
   const deployment = store.deployment(deploymentId);
   const { theme, timezone, guideDensity, skin, uiScale, gallery, seekPolicy, fit, banner, bannerSeconds, autoScroll, rowsPerMinute, topHoldSeconds, bottomHoldSeconds } = deployment;
   const horizon = Math.min(deployment.guideHorizonSeconds * 1000, viewer ? viewerGridMs : Infinity);
   // Unlike the moving guide digest, the asset revision follows edits, not
   // every short cut entering or leaving the guide window.
   const edits = appAssets && deployment.cuelightMediaId ? createHash("sha256").update(`${deployment.version};`) : undefined;
+  const at = align ? Math.floor(now.getTime() / align) * align : now.getTime();
+  const end = align ? at + (Math.ceil(horizon / align) + 1) * align : at + horizon;
   const { channels, blocks, occurrences } = await compileListings(store, catalog, deployment, store.listChannels(deploymentId),
-    now.getTime(), now.getTime() + horizon, Infinity, viewer, edits);
+    at, end, Infinity, viewer, edits);
   const content = { theme, timezone, guideDensity, skin, uiScale, gallery, seekPolicy, fit, banner, bannerSeconds, autoScroll, rowsPerMinute, topHoldSeconds, bottomHoldSeconds, channels, blocks, occurrences };
+  return { content, version: deployment.version, assetRevision: edits?.digest("hex"), at };
+}
+
+/** Compile stable slots in a moving window without replaying old rotations. */
+export async function buildPresentation(store: Store, catalog: CuelightCatalog, deploymentId: string, now = new Date(), viewer = false, appAssets = false): Promise<Presentation> {
+  const { content, version, assetRevision } = await stationWindow(store, catalog, deploymentId, now, viewer, appAssets);
   const hash = createHash("sha256");
   let remaining = viewerByteLimit;
-  for (const chunk of presentationJSON({ deploymentId, version: deployment.version, ...content })) {
+  for (const chunk of presentationJSON({ deploymentId, version, ...content })) {
     if (viewer) {
       remaining -= Buffer.byteLength(chunk);
       if (remaining < 0) throw new Error("Viewer presentation too large");
@@ -184,7 +193,80 @@ export async function buildPresentation(store: Store, catalog: CuelightCatalog, 
     hash.update(chunk);
   }
   const digest = hash.digest("hex");
-  return { ...content, ...(edits && { assetRevision: edits.digest("hex") }), revision: { id: digest, digest: `sha256:${digest}`, generatedAt: now.toISOString(), timezone, stale: false, guideDensity }, bridge: { protocolVersion: guideBridgeProtocol, state: "online" } };
+  const { timezone, guideDensity } = content;
+  return { ...content, ...(assetRevision && { assetRevision }), revision: { id: digest, digest: `sha256:${digest}`, generatedAt: now.toISOString(), timezone, stale: false, guideDensity }, bridge: { protocolVersion: guideBridgeProtocol, state: "online" } };
+}
+
+const sliceMs = 30 * minuteMs;
+
+/** Every cut belongs to its start slice. Carry a spanning cut or block into
+ * the first retained slice only, without clipping its original clock. */
+export async function listingSlices(store: Store, catalog: CuelightCatalog, deploymentId: string, appAssets: boolean, now = new Date()) {
+  const { content, version, assetRevision, at } = await stationWindow(store, catalog, deploymentId, now, false, appAssets, sliceMs);
+  const { blocks, occurrences, ...settings } = content;
+  const first = at - guideLookbackMs;
+  type Slice = { blocks: PresentationBlock[]; occurrences: PresentationProgram[] };
+  const slices = new Map<number, Slice>();
+  const slice = (item: { startsAt: string }) => {
+    const start = Math.max(first, Math.floor(Date.parse(item.startsAt) / sliceMs) * sliceMs);
+    let entry = slices.get(start);
+    if (!entry) slices.set(start, entry = { blocks: [], occurrences: [] });
+    return entry;
+  };
+  for (const block of blocks) slice(block).blocks.push(block);
+  for (const cut of occurrences) slice(cut).occurrences.push(cut);
+  const hash = createHash("sha256").update(JSON.stringify({ deploymentId, version, assetRevision, settings }));
+  const parts = [...slices].sort(([a], [b]) => a - b).map(([start, slice]) => {
+    const digest = createHash("sha256");
+    for (const chunk of compactJSON(slice)) digest.update(chunk);
+    const id = digest.digest("base64url");
+    hash.update(`${start}:${id};`);
+    return { id, slice };
+  });
+  const digest = hash.digest("hex");
+  const { timezone, guideDensity } = settings;
+  const header = { ...settings, assetRevision, revision: { id: digest, digest: `sha256:${digest}`, generatedAt: now.toISOString(), timezone, stale: false, guideDensity },
+    bridge: { protocolVersion: guideBridgeProtocol, state: "online" } };
+  function* encode(known?: Set<string>) {
+    yield JSON.stringify(header).slice(0, -1) + ',"slices":[';
+    for (const [index, { id, slice }] of parts.entries()) {
+      yield `${index ? "," : ""}{"id":"${id}"`;
+      if (!known?.has(id)) {
+        yield ',"data":';
+        yield* compactJSON(slice);
+      }
+      yield "}";
+    }
+    yield "]}";
+  }
+  const files = new Map<string, string>();
+  if (assetRevision) {
+    const seen = new Set<PresentationAudioBed>();
+    for (const cut of occurrences) {
+      if (cut.artifactRevision && (cut.media.kind === "video" || cut.media.kind === "image")) files.set(cut.media.mediaId, cut.artifactRevision);
+      if (!cut.audioBed || seen.has(cut.audioBed)) continue;
+      seen.add(cut.audioBed);
+      for (const track of cut.audioBed.tracks) if (track.artifactRevision) files.set(track.mediaId, track.artifactRevision);
+    }
+  }
+  return { tag: `W/"${digest}"`, ids: new Set(parts.map(part => part.id)), assetRevision, files, encode };
+}
+
+// The compiler shares a bed across its block. Intern the track list rather
+// than repeating it on every cut, retaining the block's independent clock.
+function* compactJSON({ blocks, occurrences }: Pick<Presentation, "blocks" | "occurrences">) {
+  const beds = new Map<PresentationAudioBed, number>();
+  yield '{"blocks":' + JSON.stringify(blocks) + ',"occurrences":[';
+  for (let i = 0; i < occurrences.length; i += 64) {
+    const batch = occurrences.slice(i, i + 64).map(cut => {
+      const bed = cut.audioBed;
+      if (!bed) return cut;
+      if (!beds.has(bed)) beds.set(bed, beds.size);
+      return { ...cut, audioBed: beds.get(bed) };
+    });
+    yield (i ? "," : "") + JSON.stringify(batch).slice(1, -1);
+  }
+  yield '],"beds":' + JSON.stringify([...beds.keys()]) + "}";
 }
 
 export async function compileListings(store: Store, catalog: CuelightCatalog, deployment: ReturnType<Store["deployment"]>,

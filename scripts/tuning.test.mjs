@@ -272,13 +272,11 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
   await t.test("the default bar expires after four seconds and stays gone across the next ad", async () => {
     const page = await open();
     const transition = page.locator(".tune-transition"), bar = page.locator(".tune-banner");
-    await page.clock.runFor(300);
-    assert.equal(await transition.isVisible(), true);
-    await page.clock.runFor(300);
+    assert.equal(await transition.isVisible(), false);
     assert.match(await bar.innerText(), /First/);
     await page.clock.fastForward(4100);
     assert.equal(await bar.isVisible(), false);
-    await page.clock.fastForward(1500);
+    await page.clock.fastForward(2000);
     await page.locator(".cable-station-slate", { hasText: "Second" }).waitFor();
     await page.locator('[data-runtime-state="player-ready"]').waitFor();
     assert.equal(await transition.isVisible(), false);
@@ -286,7 +284,7 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     await page.close();
   });
 
-  await t.test("waits past the minimum for iframe load; a second flip abandons the old timer", async () => {
+  await t.test("holds station art until iframe load", async () => {
     const page = await open("&banner=off");
     const load = Promise.withResolvers();
     await page.route("https://forecast.test/", async route => {
@@ -294,6 +292,7 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
       await route.fulfill({ contentType: "text/html", body: "<h1>Weather</h1>" });
     });
     await page.keyboard.press("PageUp");
+    await page.clock.runFor(100);
     await page.locator(".player-web").waitFor();
     await page.clock.fastForward(1800);
     const transition = page.locator(".tune-transition");
@@ -333,6 +332,7 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
       const page = await open(black ? "&fit=black" : "", schedule);
       await page.route(site.url, route => route.fulfill({ contentType: "text/html", body: '<body style="background:#00c0ff"></body>' }));
       await page.keyboard.press("PageUp");
+      await page.clock.runFor(100);
       await page.locator('[data-runtime-state="player-ready"] .player-web').waitFor();
       await page.clock.runFor(600);
       assert.equal(await page.locator(".player-viewport iframe").count(), 1);
@@ -354,6 +354,7 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     const page = await open("", schedule);
     await page.route(site.url, route => route.fulfill({ contentType: "text/html", body: '<body style="background:blue"></body>' }));
     await page.keyboard.press("PageUp");
+    await page.clock.runFor(100);
     await page.locator('[data-runtime-state="player-ready"] .player-web').waitFor();
     await page.clock.runFor(600);
     assert.deepEqual(await page.locator(".player-web").boundingBox(), { x: 0, y: 0, width: 1920, height: 1080 });
@@ -382,6 +383,7 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     });
     await page.route("**/still/thumbnail", route => route.fulfill({ contentType: "image/png", body: Buffer.from(png, "base64") }));
     await page.keyboard.press("PageUp");
+    await page.clock.runFor(100);
     await page.locator('[data-runtime-state="player-ready"] .player-viewport img').waitFor();
     await page.clock.runFor(600);
     const [top, [, , blue]] = await pixels(page, [960, 18], [100, 540]);
@@ -397,6 +399,7 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     const load = Promise.withResolvers();
     await page.route("https://forecast.test/", async route => { await load.promise; await route.abort(); });
     await page.keyboard.press("PageUp");
+    await page.clock.runFor(100);
     await page.locator(".player-web").waitFor();
     await page.clock.fastForward(10100);
     await page.clock.runFor(100);

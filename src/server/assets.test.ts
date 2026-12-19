@@ -7,7 +7,7 @@ import { configFromEnv } from "./config.ts";
 import { CachedCatalog, CuelightClient } from "./cuelight.ts";
 import { parseBlockInput, parseChannelInput, parseDeploymentInput } from "./domain.ts";
 import { buildPresentation } from "./presentation.ts";
-import { presentationView } from "./schemas.ts";
+import { presentationView, slicedView } from "./schemas.ts";
 import { Store } from "./store.ts";
 import { createFakeCuelight } from "./testing/fakeCuelight.ts";
 
@@ -30,7 +30,7 @@ it("bounds a dense looping channel without displacing its live item", async ({ o
         artifact: { digest: "a".repeat(64), state: "ready", size: 2048, mediaType: "video/mp4" } };
     },
     async playlist() { throw new Error("Unexpected playlist lookup"); },
-  }, deployment.id, tuned.id, now);
+  }, deployment.id, { channelId: tuned.id }, now);
   expect(assets).toEqual(ids.slice(0, 128).map((id, priority) => ({ id, priority })));
 });
 
@@ -98,8 +98,27 @@ it("nominates only published current and upcoming files with the app and deploym
   expect(assetRevision).toMatch(/^[0-9a-f]{64}$/);
   expect((await request({ channelId: tuned })).status).toBe(204);
   expect(sent).toEqual([{ auth: `Bearer ${token}`, app: upstream.appToken, body: { deploymentId: id,
-    assets: [current, bed, spot, next, last, spare].map((id, priority) => ({ id, priority })) } }]);
-  expect((await selectAssets(store, catalog, id, tuned, now + 36_000))[0]?.id).toBe(spot);
+    assets: [current, bed, spot, next, last].map((id, priority) => ({ id, priority })) } }]);
+  expect((await selectAssets(store, catalog, id, { channelId: tuned }, now + 36_000))[0]?.id).toBe(spot);
+  expect(await selectAssets(store, catalog, id, {}, now)).toEqual([]);
+  const legacy = await selectAssets(store, catalog, id, { channelId: tuned, lookaheadOnly: true }, now);
+  expect(legacy.map(item => item.id)).toEqual([spot, next, last]);
+  const idle = await selectAssets(store, catalog, id, { channelId: tuned, adjacent: true }, now);
+  expect(idle.map(item => item.id)).toEqual([current, bed, spot, next, last, spare]);
+  const later = channel(6);
+  book(later, other);
+  const capped = await selectAssets(store, {
+    playlist: key => catalog.playlist(key),
+    async media(key) {
+      const entry = await catalog.media(key);
+      return entry && key === spare ? { ...entry, artifact: { ...entry.artifact!, size: 40 * 1024 * 1024 } } : entry;
+    },
+  }, id, { channelId: tuned, adjacent: true }, now);
+  expect(capped.map(item => item.id)).toEqual([current, bed, spot, next, last]);
+  const wire = slicedView.parse(await (await app.request(`${base}/presentation`, { headers: { "X-Cable-Slices": "1", "X-Cable-Profile": "720p" } })).json());
+  expect((await request({ channelId: tuned, profile: "720p", revision: wire.assetRevision })).status).toBe(204);
+  expect(sent.at(-1)?.body).toEqual(sent[0]!.body);
+  expect((await request({ channelId: tuned, profile: "720p", revision: "f".repeat(64) })).status).toBe(409);
   store.deleteChannel(off, 1);
   expect((await buildPresentation(store, catalog, id, new Date(now), false, true)).assetRevision).not.toBe(assetRevision);
 });

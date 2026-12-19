@@ -23,11 +23,11 @@ import {
   type BumperPool,
   type Deployment,
 } from "./domain.ts";
-import { buildPresentation, playableMedia, presentationJSON } from "./presentation.ts";
+import { buildPresentation, listingSlices, playableMedia, presentationJSON } from "./presentation.ts";
 import type { Store } from "./store.ts";
 import { authenticates, Denied, type Access, type ViewerGrant } from "./access.ts";
 import { effectiveBlocks } from "./rotation.ts";
-import { selectAssets } from "./assets.ts";
+import { screenCatalog, selectAssets } from "./assets.ts";
 import { executeChannel, mcpRequest } from "./mcp.ts";
 import { executeAction, type ChannelCall } from "./mcp-actions.ts";
 
@@ -287,9 +287,14 @@ export function createApp({ store, cuelight, catalog, publicUrl, distDir, access
     store.deleteDeployment(c.req.param("id"), ifMatch(c));
     return c.body(null, 204);
   });
-  route("appAssets", async (c, { channelId }) => {
+  // Derivatives may finish between a schedule read and a tune. Nominate
+  // only the representation the screen is actually about to open.
+  const selections = new Map<string, ReadonlyMap<string, string>>();
+  route("appAssets", async (c, request) => {
     const id = c.req.param("id");
-    const assets = await selectAssets(store, catalog, id, channelId, Date.now());
+    const pinned = request.revision ? selections.get(`${id}:${request.revision}`) : undefined;
+    if (request.revision && !pinned) return c.body(null, 409);
+    const assets = await selectAssets(store, catalog, id, request, Date.now(), pinned);
     await cuelight.nominateAssets(appAssets!.get(id)!, c.req.header("Authorization")!.slice(7), id, assets, c.req.raw.signal);
     return c.body(null, 204);
   });
@@ -312,11 +317,33 @@ export function createApp({ store, cuelight, catalog, publicUrl, distDir, access
     return c.json(value, 200, { ETag: etag(value.version) });
   });
   app.use(routes.presentation.path, compress());
-  route("presentation", c => present(c.req.param("id"), false));
+  // Remember only revision → slice hashes, not the programmes. After a
+  // restart or eviction the next changed response simply includes all data.
+  const history = new Map<string, Set<string>>();
+  route("presentation", async c => {
+    const id = c.req.param("id");
+    if (c.req.header("X-Cable-Slices") !== "1") return present(id, false);
+    const profile = z.enum(["720p", "1080p"]).optional().parse(c.req.header("X-Cable-Profile"));
+    const source = profile ? screenCatalog(catalog, profile) : catalog;
+    const snapshot = await listingSlices(store, source, id, Boolean(appAssets?.has(id)));
+    if (snapshot.assetRevision) {
+      selections.set(`${id}:${snapshot.assetRevision}`, snapshot.files);
+      if (selections.size > 64) selections.delete(selections.keys().next().value!);
+    }
+    const prior = c.req.header("If-None-Match");
+    const headers = { "Cache-Control": "no-store", ETag: snapshot.tag, Vary: "X-Cable-Slices, X-Cable-Profile" };
+    if (prior === snapshot.tag) return new Response(null, { status: 304, headers });
+    const known = prior && history.get(prior);
+    history.set(snapshot.tag, snapshot.ids);
+    if (history.size > 64) history.delete(history.keys().next().value!);
+    return streamJSON(snapshot.encode(known || undefined), headers);
+  });
   route("viewerPresentation", c => present(c.req.param("id"), true));
   async function present(id: string, bounded: boolean) {
     const presentation = await buildPresentation(store, catalog, id, new Date(), bounded, !bounded && appAssets?.has(id));
-    const chunks = presentationJSON(presentation);
+    return streamJSON(presentationJSON(presentation), { "Cache-Control": "no-store" });
+  }
+  function streamJSON(chunks: Generator<string>, headers: Record<string, string>) {
     const stream = new ReadableStream<Uint8Array>({
       pull(controller) {
         const chunk = chunks.next();
@@ -324,7 +351,7 @@ export function createApp({ store, cuelight, catalog, publicUrl, distDir, access
         else controller.enqueue(Buffer.from(chunk.value));
       },
     });
-    return new Response(stream, { headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
+    return new Response(stream, { headers: { "Content-Type": "application/json", ...headers } });
   }
   route("guide_publish", async (c) => {
     const deployment = store.deployment(c.req.param("id"));

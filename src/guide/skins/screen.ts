@@ -39,6 +39,13 @@ export function initialScreen(query: URLSearchParams): ScreenContext {
   catch { return defaults; }
 }
 
+export function videoProfile(display: ScreenContext["display"]): "720p" | "1080p" {
+  if (!display) return "720p";
+  const w = display.outputWidth ?? display.viewportWidth * display.devicePixelRatio;
+  const h = display.outputHeight ?? display.viewportHeight * display.devicePixelRatio;
+  return Math.max(w, h) >= 1920 && Math.min(w, h) >= 1080 ? "1080p" : "720p";
+}
+
 export function useScreenUpdates(query: URLSearchParams) {
   const [screen, setScreen] = React.useState(() => initialScreen(query));
   React.useEffect(() => {

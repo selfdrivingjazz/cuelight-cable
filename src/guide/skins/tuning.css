@@ -64,6 +64,16 @@
   background: radial-gradient(white 12%, var(--flare) 36%, transparent 70%);
   box-shadow: 0 0 1.6vmin var(--flare);
 }
+.tune-transition .station-poster {
+  position: absolute; inset: 0; width: 100%; height: 100%; visibility: hidden;
+  object-fit: contain; background: var(--night);
+}
+.tune-transition.station-preview { position: relative; width: 100%; height: 100%; z-index: auto; container-type: size; }
+.station-preview .tune-ident { grid-template-columns: 95cqw; gap: 4cqh; }
+.station-preview .tune-ident .splash-mandala { --mandala-size: min(68cqh, 68cqw); }
+.station-preview .tune-ident :is(.splash-mandala, .splash-mandala-spin, .splash-burst) { animation: none; }
+.station-preview .tune-ident > b { font-size: 14cqh; }
+.station-preview .tune-ident > span { font-size: 10cqh; }
 @keyframes tune-bloom { from { transform: rotate(-50deg) scale(.6); } }
 @keyframes tune-orbit { to { transform: rotate(1turn); } }
 @keyframes tune-burst {

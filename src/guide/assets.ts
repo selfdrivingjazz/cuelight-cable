@@ -3,6 +3,7 @@ import type { CuelightApp } from "./cuelightApp";
 
 interface AssetBridge {
   resolveAsset(id: string, sha256: string): Promise<string | null>;
+  joinAsset?(id: string, sha256: string): Promise<string | null>;
   onFrameFailure(callback: (failure: { frameName: string; origin: string }) => void): () => void;
 }
 
@@ -13,6 +14,7 @@ declare global {
 export interface AssetAccess {
   bridge: AssetBridge;
   offline: boolean;
+  nominated: { current: Promise<boolean> | undefined };
 }
 
 /** Only the local bridge gets the digest. The server accepts no file list. */
@@ -29,26 +31,86 @@ export async function localAsset({ bridge }: AssetAccess, id: string, digest?: s
   }
 }
 
-export function useNominations(app: CuelightApp | undefined, deploymentId: string | undefined, revision: string | undefined, channelId: string | undefined) {
-  useEffect(() => {
-    if (!app || !deploymentId || !revision) return;
+/** A warm hit never waits on Cable. On a miss both transports join the
+ * signed download, not a second HTTP stream racing the native cache. */
+export async function playbackAsset(assets: AssetAccess, id: string, digest: string | undefined, active: () => boolean) {
+  const local = await localAsset(assets, id, digest);
+  if (local || assets.offline || !digest || !assets.bridge.joinAsset || !active()) return local;
+  if (!await assets.nominated.current || !active()) return null;
+  // The bridge bounds the foreground request, including a manifest poll.
+  return assets.bridge.joinAsset(id, digest).catch(() => null);
+}
+
+function spareBandwidth() {
+  const connection = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
+  if (connection?.saveData || (connection?.effectiveType && connection.effectiveType !== "4g")) return false;
+  const video = document.querySelector<HTMLVideoElement>(".player-viewport video");
+  if (!video || !video.currentSrc.startsWith("cuelight-asset:")) return false;
+  for (const element of document.querySelectorAll<HTMLMediaElement>(".player-surface :is(video,audio)[src]")) {
+    if (element.paused || element.seeking || element.readyState < 4) return false;
+    const { buffered, currentTime, duration } = element;
+    let ahead = 0;
+    for (let i = 0; i < buffered.length; i++) {
+      if (buffered.start(i) <= currentTime) ahead = buffered.end(i) - currentTime;
+    }
+    if (ahead < Math.min(12, duration - currentTime - 0.05)) return false;
+  }
+  return true;
+}
+
+export function useNominations(app: CuelightApp | undefined, deploymentId: string | undefined, revision: string | undefined,
+  channelId: string | undefined, profile: "720p" | "1080p", settling: boolean) {
+  const nominated = useRef<Promise<boolean> | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (!app || !deploymentId || !revision || settling) return;
     const controller = new AbortController();
+    const lookaheadOnly = !window.cuelightAssets?.joinAsset;
+    let adjacent = false;
     const refresh = async () => {
       try {
         const response = await fetch(`/api/deployments/${encodeURIComponent(deploymentId)}/assets`, {
           method: "POST", credentials: "omit", redirect: "error", cache: "no-store",
-          headers: { ...app.headers(), "Content-Type": "application/json" }, body: JSON.stringify({ channelId }),
-          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]),
+          headers: { ...app.headers(), "Content-Type": "application/json" },
+          body: JSON.stringify(channelId ? { channelId, profile, revision, adjacent, lookaheadOnly } : {}),
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5_000)]),
         });
         await response.body?.cancel();
+        return response.status === 204;
       } catch {
-        // A speculative download must never interrupt the current programme.
+        return false;
       }
     };
-    void refresh();
-    const timer = window.setInterval(refresh, 300_000);
-    return () => { controller.abort(); window.clearInterval(timer); };
-  }, [app, deploymentId, revision, channelId]);
+    const publish = () => { nominated.current = refresh(); };
+    publish();
+    let dwell: number | undefined;
+    const reset = () => {
+      window.clearTimeout(dwell);
+      if (adjacent) { adjacent = false; publish(); }
+      dwell = window.setTimeout(() => {
+        if (!spareBandwidth()) return;
+        adjacent = true;
+        publish();
+      }, 20_000);
+    };
+    if (channelId && !lookaheadOnly) {
+      document.addEventListener("playing", reset, true);
+      document.addEventListener("waiting", reset, true);
+      reset();
+    }
+    const timer = channelId ? window.setInterval(() => {
+      if (adjacent && !spareBandwidth()) adjacent = false;
+      publish();
+    }, 300_000) : undefined;
+    return () => {
+      controller.abort();
+      nominated.current = undefined;
+      window.clearInterval(timer);
+      window.clearTimeout(dwell);
+      document.removeEventListener("playing", reset, true);
+      document.removeEventListener("waiting", reset, true);
+    };
+  }, [app, deploymentId, revision, channelId, profile, settling]);
+  return nominated;
 }
 
 /** A Chromium error document also fires load. Require an independent,

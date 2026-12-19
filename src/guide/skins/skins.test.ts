@@ -2,9 +2,16 @@ import { describe, expect, it } from "vitest";
 import example from "../../../public/skins/desert-radio.json";
 import digibox from "../../../public/skins/digibox.json?raw";
 import { parsePackage } from "../../server/shared/manifest";
-import { guideScale, initialScreen } from "./screen";
+import { guideScale, initialScreen, videoProfile } from "./screen";
 
 const viewport = { width: 1920, height: 1080, userAgent: "Chromium", dpr: 1 };
+
+it("uses the physical display ceiling in either orientation, defaulting low", () => {
+  const display = { deviceClass: "electron" as const, viewportWidth: 540, viewportHeight: 960, devicePixelRatio: 2 };
+  expect(videoProfile(display)).toBe("1080p");
+  expect(videoProfile({ ...display, outputWidth: 1280, outputHeight: 720 })).toBe("720p");
+  expect(videoProfile(undefined)).toBe("720p");
+});
 
 describe("operator packages", () => {
   it("keeps assets local and rejects raw CSS, arbitrary paths and built-in replacement", () => {

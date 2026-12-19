@@ -24,6 +24,11 @@ export function openapi() {
     const path = openPath(route.path);
     const parameters: unknown[] = Object.entries(params(route.path).shape).map(([name, field]) => ({ in: "path", name, required: true, schema: json(field) }));
     if (route.match !== undefined) parameters.push({ ...tag, in: "header", name: "If-Match", required: route.match });
+    if (name === "presentation") parameters.push(
+      { in: "header", name: "X-Cable-Slices", schema: { type: "string", enum: ["1"] }, description: "Request half-hour slices. Reuse omitted data by slice ID." },
+      { in: "header", name: "X-Cable-Profile", schema: { type: "string", enum: ["720p", "1080p"] } },
+      { in: "header", name: "If-None-Match", schema: { type: "string" }, description: "Previous sliced response ETag" },
+    );
     if (route.query) {
       const schema = json(route.query);
       for (const [name, field] of Object.entries(schema.properties ?? {})) parameters.push({ in: "query", name, schema: field, required: schema.required?.includes(name) ?? false });
@@ -37,7 +42,8 @@ export function openapi() {
       ...(route.native ? { "x-native-only": route.native } : { "x-mcp-tools": bindings }),
       ...(route.body && { requestBody: { required: true, content: content(route.body) } }),
       responses: { [route.status ?? 200]: { description: "Success", ...(route.etag && { headers: { ETag: tag } }),
-        ...(route.result && { content: content(route.result) }) }, default: failure },
+        ...(route.result && { content: content(route.result) }) },
+        ...(name === "presentation" && { 304: { description: "No listings changed" } }), default: failure },
     };
   }
   return { openapi: "3.1.0", info: { title: "Cuelight Cable", version: apiVersion }, paths,

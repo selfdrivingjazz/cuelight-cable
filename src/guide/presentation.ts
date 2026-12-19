@@ -26,7 +26,7 @@ const occurrenceSchema = z.object({
   itemPosition: z.number().int().positive().optional(), occurrence: z.number().int().positive().optional(),
   channelId: z.string(), startsAt: z.iso.datetime(), endsAt: z.iso.datetime(),
   title: z.string(), subtitle: z.string().optional(), artist: z.string().optional(), credit: z.string().optional(),
-  artifactRevision: z.string().optional(), media: mediaSchema, hasThumbnail: z.boolean().optional(),
+  artifactRevision: z.string().optional(), media: mediaSchema, hasThumbnail: z.boolean().optional(), posterRevision: z.string().optional(),
   seekPolicy: seekSchema.optional(), audioBed: audioBedSchema.optional(),
   placard: z.enum(["always", "start", "never"]), fit: z.enum(["fit", "fill"]).optional(),
   loop: z.boolean().optional(), muted: z.boolean().optional(), volume: z.number().min(0).max(100).optional(),
@@ -64,6 +64,48 @@ export class PresentationError extends Error {
   }
 }
 
+const slicedSchema = presentationSchema.omit({ blocks: true, occurrences: true }).extend({
+  slices: z.array(z.object({ id: z.string().min(1), data: z.object({
+    blocks: z.array(blockSchema), beds: z.array(audioBedSchema),
+    occurrences: z.array(occurrenceSchema.extend({ audioBed: z.int().nonnegative().optional() })),
+  }).optional() })),
+});
+type Listings = Pick<Presentation, "blocks" | "occurrences">;
+const invalid = () => new PresentationError("The Cable guide returned an invalid presentation.");
+
+/** Only commit a validator once the entire new window has been validated.
+ * Missing references must not punch holes in the last usable offline guide. */
+export class ListingSnapshot {
+  private constructor(readonly value: Presentation, readonly tag: string | null, private parts: Map<string, Listings>) {}
+
+  static parse(payload: unknown, tag: string | null, previous?: ListingSnapshot) {
+    const result = slicedSchema.safeParse(payload);
+    if (!result.success) throw invalid();
+    const { slices, ...settings } = result.data;
+    const parts = new Map<string, Listings>();
+    const blocks: Presentation["blocks"] = [];
+    const occurrences: Occurrence[] = [];
+    for (const { id, data } of slices) {
+      if (parts.has(id)) throw invalid();
+      let part = previous?.parts.get(id);
+      if (data) {
+        const cuts = data.occurrences.map(({ audioBed, ...cut }) => {
+          if (audioBed === undefined) return cut;
+          const bed = data.beds[audioBed];
+          if (!bed) throw invalid();
+          return { ...cut, audioBed: bed };
+        });
+        part = { blocks: data.blocks, occurrences: cuts };
+      }
+      if (!part) throw invalid();
+      parts.set(id, part);
+      for (const block of part.blocks) blocks.push(block);
+      for (const cut of part.occurrences) occurrences.push(cut);
+    }
+    return new ListingSnapshot({ ...settings, blocks, occurrences }, tag, parts);
+  }
+}
+
 export async function loadPresentation(source: PresentationSource): Promise<Presentation> {
   let payload: unknown;
   try {
@@ -72,8 +114,9 @@ export async function loadPresentation(source: PresentationSource): Promise<Pres
     if (error instanceof PresentationError) throw error;
     throw new PresentationError("The Cable guide could not be reached.");
   }
+  if (payload instanceof ListingSnapshot) return payload.value;
   const result = presentationSchema.safeParse(payload);
-  if (!result.success) throw new PresentationError("The Cable guide returned an invalid presentation.");
+  if (!result.success) throw invalid();
   return result.data;
 }
 

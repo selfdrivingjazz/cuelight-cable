@@ -10,7 +10,7 @@ export type RuntimeState =
   | { kind: "empty-lineup"; presentation: Presentation }
   | { kind: "warming"; presentation: Presentation; occurrence: Occurrence }
   | { kind: "player-opening"; presentation: Presentation; occurrence: Occurrence; retrying?: boolean }
-  | { kind: "player-ready"; presentation: Presentation; occurrence: Occurrence }
+  | { kind: "player-ready"; presentation: Presentation; occurrence: Occurrence; transportKey?: string }
   | { kind: "player-failure"; presentation: Presentation; occurrence: Occurrence; message: string; gap?: boolean }
   | { kind: "diagnostics"; presentation: Presentation };
  
@@ -110,6 +110,14 @@ function reconcilePlayer(state: Extract<RuntimeState, { occurrence: Occurrence }
     return { kind: "player-failure", presentation, occurrence: state.occurrence, message: "Off air", gap: true };
   }
   if (!occurrence) return { kind: "ready", presentation, mode: "guide", selectedId: state.occurrence.channelId };
+  const prior = state.occurrence;
+  if (state.kind === "player-ready" && prior.endsAt === occurrence.startsAt &&
+      prior.media.kind === "video" && occurrence.media.kind === "video" &&
+      prior.media.mediaId === occurrence.media.mediaId && prior.artifactRevision === occurrence.artifactRevision &&
+      prior.kind === occurrence.kind && prior.seekPolicy === occurrence.seekPolicy && prior.loop === occurrence.loop) {
+    // Advance the station clock, credits and banner, not the decoder.
+    return { ...state, presentation, occurrence, transportKey: state.transportKey ?? playbackKey(prior) };
+  }
   if (!(state.kind === "player-failure" && state.gap) && playbackKey(occurrence) === playbackKey(state.occurrence)) {
     return occurrence === state.occurrence && presentation === state.presentation ? state : { ...state, presentation, occurrence };
   }

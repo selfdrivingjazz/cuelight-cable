@@ -38,6 +38,104 @@ async function record(page) {
   });
 }
 
+test("posters hold through a cold join, rapid flips skip sites and a repeat keeps its decoder", async t => {
+  const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(4000);
+  const video = await record(page);
+  const poster = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 32;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "gold";
+    ctx.fillRect(0, 0, 32, 32);
+    return canvas.toDataURL().split(",")[1];
+  });
+  const film = { ...cut("film", 0, 225), hasThumbnail: true, posterRevision: "b".repeat(64), seekPolicy: "restart" };
+  const lineup = {
+    assetRevision: "first", revision: { id: "a", digest: "a", generatedAt: at(0), timezone: "UTC", stale: false },
+    bridge: { protocolVersion: "2", state: "online" }, theme: "nebula", channels, blocks: [],
+    occurrences: [
+      film, { ...film, id: "repeat", title: "Second pass", startsAt: at(225), endsAt: at(450) },
+      cut("site", 0, 450, "Weather", { kind: "web", mediaId: "site", url: "https://forecast.test/" }),
+      { ...cut("warm", 0, 450, "Game"), seekPolicy: "restart" },
+    ],
+  };
+  const nominated = [], downloads = [], requested = [];
+  const grant = Promise.withResolvers();
+  await page.clock.install({ time: new Date(start - 1000) });
+  await page.clock.pauseAt(new Date(start));
+  await page.addInitScript(bytes => {
+    const clip = new Blob([new Uint8Array(bytes)], { type: "video/webm" });
+    window.joins = [];
+    window.cuelightAssets = {
+      async resolveAsset(id) {
+        return id === "warm" ? URL.createObjectURL(clip) : null;
+      },
+      async joinAsset(id, sha) {
+        window.joins.push([id, sha]);
+        return URL.createObjectURL(clip);
+      },
+    };
+  }, video);
+  await page.route("https://forecast.test/", route => { downloads.push("site"); return route.abort(); });
+  await page.route("**/api/**", async route => {
+    const req = route.request();
+    const url = new URL(req.url());
+    const path = url.pathname;
+    if (path.endsWith("/presentation")) return route.fulfill({ json: lineup });
+    if (path.endsWith("/thumbnail")) {
+      requested.push([path, url.searchParams.get("v")]);
+      return route.fulfill({ contentType: "image/png", body: Buffer.from(poster, "base64") });
+    }
+    if (path.endsWith("/assets")) {
+      const { channelId } = req.postDataJSON();
+      if (channelId) nominated.push(channelId);
+      if (channelId === "Film") await grant.promise;
+      return route.fulfill({ status: 204 });
+    }
+    if (path.endsWith("/content")) { downloads.push(path); return route.abort(); }
+    if (path.endsWith("/events") || path.endsWith("/signals:exchange")) return;
+    return route.fulfill({ json: { seq: 1, items: [] } });
+  });
+  await page.goto(`${server.resolvedUrls.local[0]}guide/?deployment=guide&gallery=1#cuelight-token=app-token&cuelight-api=https://control.test/api/v1`);
+  await page.locator(".station-preview .station-poster").waitFor();
+  assert.equal(await page.locator("video,iframe").count(), 0);
+  assert.deepEqual(requested[0], ["/api/v1/app/media/film/thumbnail", film.posterRevision]);
+  await page.keyboard.press("Enter");
+  await page.locator(".player-surface .station-poster").waitFor();
+  assert.deepEqual(await page.evaluate(() => window.joins), []);
+  grant.resolve();
+  const player = page.locator('[data-runtime-state="player-ready"]');
+  await player.locator("video").waitFor();
+  assert.deepEqual(await page.evaluate(() => window.joins), [["film", digest]]);
+  assert.equal(await page.locator(".tune-transition").count(), 0);
+  await page.evaluate(() => {
+    window.first = document.querySelector("video");
+    window.openings = [];
+    const root = document.querySelector("[data-runtime-state]");
+    new MutationObserver(events => window.openings.push(...events.map(e => e.oldValue)))
+      .observe(root, { attributes: true, attributeOldValue: true, attributeFilter: ["data-runtime-state"] });
+  });
+  const repeat = page.waitForRequest(req => req.url().endsWith("/signals:exchange") && req.postDataJSON().state.program === "Second pass");
+  await page.clock.fastForward(225_000);
+  await repeat;
+  assert.ok(await player.locator("video").evaluate(video => video === window.first && video.isConnected && !video.paused));
+  assert.deepEqual(await page.evaluate(() => window.openings), []);
+  assert.deepEqual(await page.evaluate(() => window.joins), [["film", digest]]);
+  await page.keyboard.press("PageUp");
+  await page.locator(".tune-ident", { hasText: "Weather" }).waitFor();
+  await page.keyboard.press("PageUp");
+  await page.clock.runFor(100);
+  await player.locator("video").waitFor();
+  assert.deepEqual(nominated, ["Film", "Game"]);
+  assert.deepEqual(downloads, []);
+  assert.deepEqual(await page.evaluate(() => window.joins), [["film", digest]]);
+});
+
 test("native guide plays cached cuts across an outage, slates misses and rejoins live", async t => {
   const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
   t.after(() => server.close());
@@ -118,7 +216,8 @@ test("native guide plays cached cuts across an outage, slates misses and rejoins
   await page.keyboard.press("Enter");
   await player.locator('video[src^="blob:"]').waitFor();
   await page.waitForFunction(() => window.resolved.some(([id]) => id === "song"));
-  assert.deepEqual(nominations, [{}, { channelId: "Film" }]);
+  const legacy = { channelId: "Film", profile: "720p", adjacent: false, lookaheadOnly: true };
+  assert.deepEqual(nominations, [{}, { ...legacy, revision: "first" }]);
   assert.ok(network.every(path => path.endsWith("/song/content")));
   reachable = false;
   await page.context().setOffline(true);
@@ -147,7 +246,7 @@ test("native guide plays cached cuts across an outage, slates misses and rejoins
   const edited = page.waitForResponse(r => r.url().endsWith("/assets"));
   await page.clock.fastForward(60_000);
   await edited;
-  assert.deepEqual(nominations.at(-1), { channelId: "Film" });
+  assert.deepEqual(nominations.at(-1), { ...legacy, revision: "new-edit" });
   const previous = nominations.length;
   const periodic = page.waitForResponse(r => r.url().endsWith("/assets"));
   await page.clock.fastForward(299_000);
@@ -156,9 +255,10 @@ test("native guide plays cached cuts across an outage, slates misses and rejoins
   await periodic;
   assert.equal(nominations.length, previous + 1);
   await page.keyboard.press("PageUp");
+  await page.clock.runFor(100);
   await player.locator("iframe").waitFor();
   assert.ok(probes > 0);
-  assert.deepEqual(nominations.at(-1), { channelId: "Weather" });
+  assert.deepEqual(nominations.at(-1), { ...legacy, revision: "new-edit", channelId: "Weather" });
   const weather = player.locator("iframe");
   const frameName = await weather.getAttribute("name");
   assert.match(frameName, /^[0-9a-f]{32}$/);
@@ -193,6 +293,7 @@ test("native guide plays cached cuts across an outage, slates misses and rejoins
   await page.evaluate(frameName => window.failNavigation({ origin: "https://forecast.test", frameName }), frameName);
   assert.equal(await weather.getAttribute("name"), retried);
   await page.keyboard.press("PageUp");
+  await page.clock.runFor(100);
   await player.locator('iframe[src$="/game/"]').waitFor();
   const game = page.frames().find(frame => frame.url().endsWith("/game/"));
   assert.equal(await game.evaluate(() => window.origin), "null");

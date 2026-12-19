@@ -89,19 +89,14 @@ function useSubpage(list: React.RefObject<HTMLDivElement | null>, view: string) 
   return subpage;
 }
 
-function Preview({ current, channel, mediaSources, renderPreview }: Pick<GuideProps, "mediaSources" | "renderPreview"> & { current?: Occurrence; channel?: string }) {
-  const sources = current && !renderPreview ? mediaSources(current.media) : undefined;
+function Preview({ current, channel, renderPreview }: Pick<GuideProps, "renderPreview"> & { current?: Occurrence; channel?: string }) {
   return <div className="tt-preview">
     <Cells text={channel ?? ""} fg="cyan" />
-    <div className="poster-preview">{current && (renderPreview ? renderPreview(current) : sources && (
-      current.media.kind === "video" && sources.src
-        ? <video key={current.id} src={sources.src} poster={sources.poster} autoPlay muted loop playsInline />
-        : <img key={current.id} src={current.media.kind === "image" ? sources.src ?? sources.poster : sources.poster} alt="" onError={(event) => { event.currentTarget.style.visibility = "hidden"; }} />
-    ))}</div>
+    <div className="poster-preview">{current && renderPreview(current)}</div>
   </div>;
 }
 
-export function TeletextGuide({ presentation, selectedChannelId, offline, mediaSources, renderPreview, onSelectChannel, onTune }: GuideProps) {
+export function TeletextGuide({ presentation, selectedChannelId, offline, renderPreview, onSelectChannel, onTune }: GuideProps) {
   const { skin, view } = React.useContext(GuideStyle)!;
   const grid = view === "grid";
   const page = React.useRef<HTMLDivElement>(null);
@@ -213,7 +208,7 @@ export function TeletextGuide({ presentation, selectedChannelId, offline, mediaS
           </div>
         </div>
       </div>
-      <Preview current={current} channel={selected?.channel.callsign} mediaSources={mediaSources} renderPreview={renderPreview} />
+      <Preview current={current} channel={selected?.channel.callsign} renderPreview={renderPreview} />
     </div>
   </main>;
 }

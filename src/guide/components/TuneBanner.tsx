@@ -2,12 +2,13 @@ import * as React from "react";
 import type { Occurrence, Presentation } from "../presentation";
 import type { Skin } from "../../server/shared/manifest";
 import type { BannerSettings } from "../../server/shared/banner";
-import { GalleryOverlay } from "../playback";
+import { GalleryOverlay, StationStill } from "../playback";
+import type { MediaAccess } from "../cuelightApp";
 import { layoutFor } from "../skins/layouts";
 import { clockFor } from "./listings";
-import { ChibaMandala } from "./SplashScreen";
 
 interface Props {
+  app?: MediaAccess;
   occurrence: Occurrence;
   presentation: Presentation;
   skin: Skin;
@@ -18,23 +19,18 @@ interface Props {
 
 // The player keys this by channel, not item. Opening the next spot on the
 // same channel must neither re-arm the transition nor restart the tune timer.
-export function TuneBanner({ occurrence, presentation, skin, settings, ready, gallery }: Props) {
+export function TuneBanner({ occurrence, presentation, skin, settings, ready, gallery, app }: Props) {
   const [firstItem] = React.useState(occurrence.id);
   const [tuning, setTuning] = React.useState(true);
-  const [started] = React.useState(() => performance.now());
+  const web = occurrence.media.kind === "web";
   React.useLayoutEffect(() => {
     if (!tuning) return;
-    // A page may already be usable while a subresource holds up iframe load.
-    const minimum = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 420;
-    const remaining = started + (ready ? minimum : 10_000) - performance.now();
-    let frame: number;
-    const timer = window.setTimeout(() => {
-      // play() resolves at playing, not loadedmetadata. Allow the compositor a
-      // paint after that signal (or image/iframe load) before revealing it.
-      frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => setTuning(false)); });
-    }, Math.max(0, remaining));
-    return () => { window.clearTimeout(timer); cancelAnimationFrame(frame); };
-  }, [tuning, started, ready]);
+    if (ready) { setTuning(false); return; }
+    // A web page can be usable while a subresource holds up iframe load.
+    if (!web) return;
+    const timer = window.setTimeout(() => setTuning(false), 10_000);
+    return () => window.clearTimeout(timer);
+  }, [tuning, web, ready]);
 
   const channel = presentation.channels.find(c => c.id === occurrence.channelId);
   const number = String(channel?.number ?? "").padStart(2, "0");
@@ -45,13 +41,7 @@ export function TuneBanner({ occurrence, presentation, skin, settings, ready, ga
   </TimedInfo>;
   return <>
     {gallery ? <GalleryOverlay occurrence={occurrence}>{info}</GalleryOverlay> : info}
-    {tuning && <div className="tune-transition" role="status">
-      <div className="tune-ident">
-        <ChibaMandala />
-        <b>{number}</b>
-        <span>{channel?.name}</span>
-      </div>
-    </div>}
+    {tuning && <StationStill app={app} occurrence={occurrence} presentation={presentation} tuning />}
   </>;
 }
 
