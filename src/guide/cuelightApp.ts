@@ -203,8 +203,8 @@ export type RemoteDescriptor = components["schemas"]["AppRemote"];
 
 /** No screen API, credentials or deployment selection on the dedicated viewer origin. */
 export class ViewerSource implements PresentationSource {
-  async read(): Promise<unknown> {
-    const response = await fetch("/viewer/presentation", { cache: "no-store", redirect: "error" });
+  async read(signal?: AbortSignal): Promise<unknown> {
+    const response = await fetch("/viewer/presentation", { cache: "no-store", redirect: "error", signal });
     if (!response.ok) throw new PresentationError("Off air");
     return response.json();
   }

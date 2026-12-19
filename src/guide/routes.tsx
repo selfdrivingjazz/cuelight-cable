@@ -6,6 +6,7 @@ import { CableServerSource, GuideLinkError, ViewerSource, type CuelightApp, type
 import { PhoneGuide, ViewerControls } from "./components/Viewer";
 import { globalRemoteAction, type GlobalRemoteAction } from "./remoteActions";
 import { useTuning } from "./tuning";
+import { withCancellation } from "./cancel";
 import { useFrameHealth, useNominations, type AssetAccess } from "./assets";
 import { FileSurface, StationStill, useAudioBed, useBoundary } from "./playback";
 import { TuneBanner } from "./components/TuneBanner";
@@ -139,11 +140,10 @@ export function RuntimeProvider({ children, session, linkError, source }: Runtim
       reading?.abort();
       const request = new AbortController();
       reading = request;
-      window.clearTimeout(retry);
-      const signal = AbortSignal.any([request.signal, tune ?? AbortSignal.timeout(20_000)]);
       try {
-        const value = await loadPresentation(activeSource, signal);
-        if (signal.aborted) return;
+        window.clearTimeout(retry);
+        const value = await withCancellation(request.signal, tune ?? 20_000, signal => loadPresentation(activeSource, signal));
+        if (request.signal.aborted || tune?.aborted) return;
         if (viewer) setSuspended(document.hidden);
         reducerDispatch(loaded
           ? { type: "REFRESH_REVISION", presentation: value, now: Date.now(), holdChannel: Boolean(window.cuelightAssets && session?.app && value.assetRevision) }

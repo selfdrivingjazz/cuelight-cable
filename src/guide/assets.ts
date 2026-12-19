@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CuelightApp } from "./cuelightApp";
+import { withCancellation } from "./cancel";
 
 interface AssetBridge {
   resolveAsset(id: string, sha256: string): Promise<string | null>;
@@ -187,10 +188,9 @@ export function useFrameHealth(url: string | undefined, assets: AssetAccess | un
       if (!active) return;
       if (assets.offline || !navigator.onLine) return fail();
       try {
-        const response = await fetch(url, {
-          method: "HEAD", mode: "no-cors", cache: "no-store", credentials: "omit", referrerPolicy: "no-referrer",
-          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]),
-        });
+        const response = await withCancellation(controller.signal, 5000, signal => fetch(url, {
+          method: "HEAD", mode: "no-cors", cache: "no-store", credentials: "omit", referrerPolicy: "no-referrer", signal,
+        }));
         if (!response.ok && response.type !== "opaque" && response.status !== 405) return fail();
         if (!healthy) { healthy = true; reveal(); }
       } catch { fail(); }

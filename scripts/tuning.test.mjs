@@ -127,10 +127,13 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     await page.close();
   });
 
-  async function screen(schedule = lineup, now = start) {
+  async function screen(schedule = lineup, now = start, manual = false) {
     const page = await browser.newPage();
     page.setDefaultTimeout(4000);
-    await page.clock.setFixedTime(new Date(now));
+    if (manual) {
+      await page.clock.install({ time: new Date(now - 1000) });
+      await page.clock.pauseAt(new Date(now));
+    } else await page.clock.setFixedTime(new Date(now));
     await sequenceServer(page);
     await page.route("**/presentation", route => route.fulfill({ json: schedule }));
     await page.route("**/api/skins", route => route.fulfill({ json: { items: [] } }));
@@ -178,6 +181,80 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
       return reports.at(-1);
     };
     return { page, reports, phone, startScreen, send, next, reply: signal => pending.fulfill({ json: { generation: 8, signal } }) };
+  }
+
+  await t.test("the standalone viewer boots and refreshes without AbortSignal.any", async t => {
+    const page = await browser.newPage();
+    t.after(() => page.close());
+    page.setDefaultTimeout(4000);
+    await page.clock.install({ time: new Date(start - 1000) });
+    await page.clock.pauseAt(new Date(start));
+    await page.addInitScript(() => { delete AbortSignal.any; });
+    const origin = server.resolvedUrls.local[0];
+    // The dedicated viewer serves the guide document at the origin root.
+    await page.route(origin, async route => route.fulfill({ response: await route.fetch({ url: `${origin}guide/` }) }));
+    await page.route("**/api/skins", route => route.fulfill({ json: { items: [] } }));
+    let reads = 0;
+    await page.route("**/viewer/presentation", route => {
+      reads++;
+      return route.fulfill({ json: reads === 1 ? lineup : { ...lineup, occurrences: [] } });
+    });
+    await page.goto(origin);
+    await page.locator('[data-mode="viewer"][data-runtime-state="ready"]').waitFor();
+    await page.clock.fastForward(60_000);
+    await page.locator('[data-mode="viewer"][data-runtime-state="empty-lineup"]').waitFor();
+    assert.equal(reads, 2);
+  });
+
+  for (const expires of [false, true]) {
+    await t.test(`short cuts keep one tune refresh and its original ${expires ? "deadline" : "result"}`, async t => {
+      const schedule = structuredClone(lineup);
+      schedule.occurrences = Array.from({ length: 4 }, (_, i) => ({
+        ...lineup.occurrences[0], id: `cut-${i}`, title: `Cut ${i}`, startsAt: at(i * 0.4), endsAt: at(i === 3 ? 30 : (i + 1) * 0.4),
+      }));
+      const { page, startScreen, send, next, reply } = await screen(schedule, start, true);
+      t.after(() => page.close());
+      await startScreen();
+      await send({ key: "ChannelNumber:1", channelId: "Ad Break" }, r => r.state.state === "playing");
+      const pending = [];
+      await page.route("**/presentation", route => { pending.push(route); });
+      const cmd = { id: crypto.randomUUID(), generation: 8, expiresAt: at(45), type: "cable.tune.v1",
+        payload: { key: "ChannelNumber:15", channelId: "new" } };
+      const started = page.waitForRequest("**/presentation");
+      await reply(cmd);
+      const request = await started;
+      for (let i = 1; i <= 3; i++) {
+        const playing = next(r => r.state.program === `Cut ${i}` && r.state.state === "playing");
+        await page.clock.runFor(400);
+        await playing;
+        if (i < 3) await reply(cmd);
+      }
+      // Settle the original read between exchanges. Re-delivery must not
+      // restart a failed read or forget a successful one.
+      assert.equal(pending.length, 1);
+      if (expires) {
+        const failed = page.waitForEvent("requestfailed", r => r === request);
+        await page.clock.runFor(800);
+        await failed;
+      } else {
+        schedule.channels.push({ ...channels[0], name: "New", number: 15, id: "new" });
+        schedule.occurrences.push({ ...lineup.occurrences[0], id: "new-1", title: "New show", channelId: "new" });
+        await pending[0].fulfill({ json: schedule });
+      }
+      const result = next(r => r.ack?.id === cmd.id);
+      await reply(cmd);
+      let report = await result;
+      if (report.state.state === "opening") {
+        const playing = next(r => r.ack?.id === cmd.id && r.state.state === "playing");
+        await page.clock.runFor(100);
+        report = await playing;
+      }
+      assert.equal(report.state.state, "playing");
+      assert.equal(report.ack.result, expires ? "failed" : "accepted");
+      assert.equal(report.state.channel.id, expires ? "Ad Break" : "new");
+      assert.equal(report.causedBy, expires ? undefined : cmd.id);
+      assert.equal(pending.length, 1);
+    });
   }
 
   await t.test("MCP create → add → tune reaches a running guide before its next minute poll", async t => {
