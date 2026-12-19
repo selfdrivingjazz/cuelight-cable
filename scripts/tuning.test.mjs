@@ -359,10 +359,17 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     await page.clock.runFor(600);
     assert.deepEqual(await page.locator(".player-web").boundingBox(), { x: 0, y: 0, width: 1920, height: 1080 });
     await page.setViewportSize({ width: 540, height: 960 });
-    await page.clock.runFor(50);
+    // Advancing the JS clock doesn't deliver ResizeObserver or composite
+    // the resized cross-origin frame. Wait for both portrait filters and
+    // a stable picture before sampling the margins.
+    await page.locator("#cable-edge-top").waitFor({ state: "attached" });
+    await page.locator("#cable-edge-bottom").waitFor({ state: "attached" });
+    const forecast = page.frame({ url: site.url });
+    await forecast.waitForFunction(() => innerWidth === 540 && Math.abs(innerHeight - 304) <= 1);
+    await (await forecast.locator("html").elementHandle()).waitForElementState("stable");
     const [above, center, below] = await pixels(page, [270, 295], [270, 480], [270, 665]);
     assert.deepEqual(center, [0, 0, 255]);
-    for (const color of [above, below]) assert.ok(color[2] > 80 && color[2] < 200);
+    for (const color of [above, below]) assert.ok(color[2] > 80 && color[2] < 200, `Expected dimmed blue, got ${color}`);
     await page.close();
   });
 
