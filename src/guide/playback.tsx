@@ -79,7 +79,8 @@ export function FileSurface({ app, assets, occurrence, blur, video, muted = fals
     }
   }, [occurrence, videoRef]);
   React.useEffect(() => {
-    if (!assets || !file || sources.local) return;
+    if (!assets || !file) return;
+    if (sources.local) return () => streamingAsset(assets, "picture");
     let active = true;
     void playbackAsset(assets, "picture", file, artifactRevision, () => active).then(url => {
       if (!active) return;
@@ -87,7 +88,10 @@ export function FileSurface({ app, assets, occurrence, blur, video, muted = fals
       started.current = false;
       setSources(url ? { src: url, local: true } : mediaSources(app, media, artifactRevision));
     });
-    return () => { active = false; };
+    return () => {
+      active = false;
+      streamingAsset(assets, "picture");
+    };
     // Identity is keyed by the parent. Never restart on a metadata refresh.
   }, [assets, app, file, artifactRevision]);
   const expired = () => {
@@ -255,6 +259,7 @@ export function useAudioBed(ref: React.RefObject<HTMLAudioElement | null>, bed: 
     let renewAfter = 0;
     let retry: number | undefined;
     const clear = () => {
+      if (assets) streamingAsset(assets, "bed");
       element.muted = true;
       if (element.hasAttribute("src")) {
         element.removeAttribute("src");
@@ -334,6 +339,7 @@ export function useAudioBed(ref: React.RefObject<HTMLAudioElement | null>, bed: 
       element.removeEventListener("loadedmetadata", loaded);
       element.removeEventListener("error", recover);
       document.removeEventListener("visibilitychange", sync);
+      if (assets) streamingAsset(assets, "bed");
     };
   }, [app, assets, onBlocked, ref, schedule]);
 }
