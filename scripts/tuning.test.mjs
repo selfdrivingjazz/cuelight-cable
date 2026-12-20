@@ -183,6 +183,40 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     return { page, reports, phone, startScreen, send, next, reply: signal => pending.fulfill({ json: { generation: 8, signal } }) };
   }
 
+  for (const viewport of [{ width: 390, height: 844 }, { width: 1366, height: 768 }]) {
+    await t.test(`viewer channel links at ${viewport.width}px`, async t => {
+      const page = await browser.newPage({ viewport });
+      t.after(() => page.close());
+      page.setDefaultTimeout(4000);
+      await page.clock.install({ time: new Date(start - 1000) });
+      await page.clock.pauseAt(new Date(start));
+      const origin = server.resolvedUrls.local[0];
+      await page.route(`${origin}?ch=*`, async route => route.fulfill({ response: await route.fetch({ url: `${origin}guide/` }) }));
+      await page.route("https://forecast.test/", route => route.fulfill({ contentType: "text/html", body: "Forecast" }));
+      const schedule = { ...lineup, channels: [channels[0], { ...channels[1], number: 66 }] };
+      await page.route("**/viewer/presentation", route => route.fulfill({ json: schedule }));
+      const viewer = state => page.locator(`[data-mode="viewer"][data-runtime-state="${state}"]`);
+      for (const ch of ["66", "Forecast"]) {
+        await page.goto(`${origin}?ch=${ch}`);
+        await viewer("player-ready").locator(".player-viewport iframe").waitFor();
+        await page.keyboard.press("PageUp");
+        await page.clock.runFor(200);
+        await viewer("player-ready").waitFor();
+        assert.equal(await page.locator(".player-viewport iframe").count(), 0);
+        await page.keyboard.press("g");
+        await viewer("ready").waitFor();
+      }
+      await page.goto(`${origin}?ch=unknown`);
+      await viewer("ready").waitFor();
+      schedule.occurrences = lineup.occurrences.filter(item => item.channelId !== "Forecast");
+      await page.goto(`${origin}?ch=66`);
+      await viewer("ready").waitFor();
+      schedule.occurrences = [];
+      await page.reload();
+      await viewer("empty-lineup").waitFor();
+    });
+  }
+
   await t.test("the standalone viewer boots and refreshes without AbortSignal.any", async t => {
     const page = await browser.newPage();
     t.after(() => page.close());

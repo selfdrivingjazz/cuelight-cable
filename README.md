@@ -107,6 +107,9 @@ to return. Reopening a background tab rejoins the current program. Unapproved
 web pages, including games, show a slate. Approved sites load in the viewer's
 browser and must permit framing.
 
+Share `/?ch=66` to open channel 66 live. An exact channel ID also works.
+If the channel is unknown or off air, the viewer opens the guide.
+
 Use a private directory (0700), a separate environment file (0600), and a new
 Cuelight operator with **only** `media_read`. Never reuse the editor's bearer.
 For the example user unit `deploy/cable-viewer.service`, the one-time issuance
@@ -174,7 +177,8 @@ the network; never expose it to the Internet.
 On a dedicated host, restrict source networks to the LAN and overwrite
 `X-Real-IP` from the socket peer. Forward only query-free GET/HEAD for `/`,
 `/assets/*`, `/skins/*`, `/viewer/presentation` and `/viewer/media/<id>/content`
-to 4191. Preserve cookies and byte ranges. Deny everything else, omit request
+to 4191, except that `/` also accepts a single `ch` parameter (up to 256
+characters). Preserve cookies and byte ranges. Deny everything else, omit request
 URLs and headers from logs, and never fall back to the editor or control.
 Use a dedicated hostname: cookies are not scoped to ports.
 

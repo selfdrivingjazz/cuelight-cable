@@ -5,6 +5,12 @@ export function liveOccurrence(presentation: Presentation, channelId: string, no
   return presentation.occurrences.find((item) => item.channelId === channelId && Date.parse(item.startsAt) <= now && now < Date.parse(item.endsAt));
 }
 
+export function viewerTune(presentation: Presentation, ch: string | null, now: number): Occurrence | undefined {
+  if (!ch) return undefined;
+  const channel = presentation.channels.find(row => String(row.number) === ch);
+  return liveOccurrence(presentation, channel?.id ?? ch, now);
+}
+
 /** The source identity does not include credentials, metadata or the timer's deadline. */
 export function playbackKey(item: Occurrence): string {
   const media = item.media;

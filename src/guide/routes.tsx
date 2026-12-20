@@ -16,7 +16,7 @@ import { defaultFit } from "../server/shared/fit";
 import { initialScreen, useScreenContext, videoProfile } from "./skins/screen";
 import { bedSlot } from "../server/shared/bed";
 import { retryDelay } from "../server/shared/retry";
-import { joinOffset, liveOccurrence, playbackKey } from "./playout";
+import { joinOffset, liveOccurrence, playbackKey, viewerTune } from "./playout";
 import { useControlBridge, useGuideControls } from "./controlBridge";
 import { GuideInput, useGuideScroll } from "./guideScroll";
 import { LegacyGuide } from "./components/LegacyGuide";
@@ -246,6 +246,13 @@ function Shell() {
       void navigate({ to: "/player" });
     }
   }, [dispatch, input, navigate]);
+  const opened = React.useRef(false);
+  React.useLayoutEffect(() => {
+    if (!viewer || !presentation || opened.current) return;
+    opened.current = true;
+    const occurrence = viewerTune(presentation, new URLSearchParams(location.search).get("ch"), Date.now());
+    if (occurrence) apply({ type: "tune", occurrence });
+  }, [viewer, presentation, apply]);
   const localInput = useTuning(app, state, apply, appRejected, revalidate);
   const relayRemoteEvent = React.useCallback((event: RemoteEvent) => {
     localInput();

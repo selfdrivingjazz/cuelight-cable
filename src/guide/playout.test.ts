@@ -1,10 +1,23 @@
 import { expect, it } from "vitest";
 import { bedSlot } from "../server/shared/bed";
-import { joinOffset, playbackKey } from "./playout";
+import { joinOffset, playbackKey, viewerTune } from "./playout";
 import { presentationFixture, type Occurrence } from "./presentation";
 
 const item: Occurrence = { ...presentationFixture.occurrences[0]!, seekPolicy: "live" };
 const start = Date.parse(item.startsAt);
+
+it("opens only an enabled, live station by number or exact ID", () => {
+  const station = presentationFixture.channels[0]!;
+  const schedule = { ...presentationFixture, channels: [station], occurrences: [item] };
+  for (const ch of [String(station.number), station.id]) {
+    expect(viewerTune(schedule, ch, start)).toBe(item);
+    expect(viewerTune(schedule, ch, Date.parse(item.endsAt))).toBeUndefined();
+    expect(viewerTune({ ...schedule, channels: [{ ...station, enabled: false }] }, ch, start)).toBeUndefined();
+  }
+  for (const ch of [null, "", "1e0", "1.0", "CHANNEL-1", "999"]) {
+    expect(viewerTune(schedule, ch, start)).toBeUndefined();
+  }
+});
 
 it("joins 30 minutes into a programme, and wraps only a looping finite source", () => {
   const now = start + 30 * 60_000;
