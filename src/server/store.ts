@@ -180,6 +180,21 @@ const migrations = [
      deployment TEXT NOT NULL, kind TEXT NOT NULL, resource TEXT NOT NULL, version INTEGER NOT NULL,
      snapshot TEXT NOT NULL, PRIMARY KEY(deployment, kind, resource, version)
    );`,
+  `ALTER TABLE block_segments ADD COLUMN playlist_slot TEXT;
+   ALTER TABLE blocks ADD COLUMN roller_version INTEGER;
+   UPDATE blocks SET roller_version=1 WHERE scheduled_by='roller';
+   ALTER TABLE cable_audit ADD COLUMN conversion_id TEXT;
+   ALTER TABLE cable_audit ADD COLUMN playlist_id TEXT;
+   CREATE TABLE editor_conversions (
+     id TEXT PRIMARY KEY, channel_id TEXT NOT NULL, actor TEXT NOT NULL, created_at INTEGER NOT NULL,
+     snapshot TEXT NOT NULL, request TEXT NOT NULL, playlist_id TEXT, template TEXT,
+     state TEXT NOT NULL CHECK (state IN ('pending','applied','restored','stale'))
+   );
+   CREATE UNIQUE INDEX editor_current ON editor_conversions(channel_id) WHERE state IN ('pending','applied');
+   CREATE TABLE editor_pruned (
+     conversion_id TEXT NOT NULL REFERENCES editor_conversions(id), block_id TEXT NOT NULL,
+     PRIMARY KEY(conversion_id,block_id)
+   );`,
 ];
 
 export interface ScreenSettings {
@@ -444,13 +459,13 @@ export class Store {
 
   private readBlocks(where: "b.channel_id" | "b.id", id: string): Block[] {
     const rows = this.db.prepare(`SELECT b.*,
-      (SELECT json_group_array(json_object('playlistId', playlist_id, 'mediaId', media_id, 'durationSeconds', duration_seconds, 'repeat', repeat_count) ORDER BY position)
+      (SELECT json_group_array(json_object('playlistId', playlist_id, 'slot', json(playlist_slot), 'mediaId', media_id, 'durationSeconds', duration_seconds, 'repeat', repeat_count) ORDER BY position)
         FROM block_segments WHERE block_id = b.id) AS segments
       FROM blocks b WHERE ${where} = ? ORDER BY starts_at, id`).all(id) as Row[];
     return rows.map((row) => {
-      const sources = JSON.parse(String(row.segments)) as { playlistId: string | null; mediaId: string | null; durationSeconds: number | null; repeat: number | null }[];
+      const sources = JSON.parse(String(row.segments)) as { playlistId: string | null; slot: BlockSegment["slot"] | null; mediaId: string | null; durationSeconds: number | null; repeat: number | null }[];
       return blockRow(row, sources.map((item) => item.playlistId
-        ? { playlistId: item.playlistId, repeat: item.repeat ?? "fill" }
+        ? { playlistId: item.playlistId, ...(item.slot && { slot: item.slot }), repeat: item.repeat ?? "fill" }
         : { mediaId: item.mediaId!, durationSeconds: item.durationSeconds ?? undefined, repeat: item.repeat ?? "fill" }));
     });
   }
@@ -468,9 +483,9 @@ export class Store {
 
   private writeSegments(id: string, input: BlockInput) {
     const segments: BlockSegment[] = "segments" in input ? input.segments : input.playlistId ? [{ playlistId: input.playlistId }] : [{ mediaId: input.mediaId! }];
-    const insert = this.db.prepare("INSERT INTO block_segments (block_id, position, playlist_id, media_id, duration_seconds, repeat_count) VALUES (?, ?, ?, ?, ?, ?)");
+    const insert = this.db.prepare("INSERT INTO block_segments (block_id, position, playlist_id, media_id, duration_seconds, repeat_count, playlist_slot) VALUES (?, ?, ?, ?, ?, ?, ?)");
     for (const [position, segment] of segments.entries()) {
-      insert.run(id, position, segment.playlistId ?? null, segment.mediaId ?? null, segment.durationSeconds ?? null, segment.repeat === "fill" ? null : segment.repeat ?? 1);
+      insert.run(id, position, segment.playlistId ?? null, segment.mediaId ?? null, segment.durationSeconds ?? null, segment.repeat === "fill" ? null : segment.repeat ?? 1, toJson(segment.slot));
     }
   }
 
@@ -493,7 +508,7 @@ export class Store {
       const at = this.stamp();
       this.db.prepare(`INSERT INTO blocks (id, channel_id, title, starts_at, ends_at, padding, seek_policy, audio_bed, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, channelId, input.title, input.startsAt, input.endsAt, toJson(input.padding), input.seekPolicy ?? null, toJson(input.audioBed), at, at);
-      if (scheduler) this.db.prepare("UPDATE blocks SET scheduled_by = ? WHERE id = ?").run(scheduler, id);
+      if (scheduler) this.db.prepare("UPDATE blocks SET scheduled_by = ?, roller_version = 1 WHERE id = ?").run(scheduler, id);
       this.writeSegments(id, input);
       return this.block(id);
     });
@@ -509,6 +524,18 @@ export class Store {
       this.db.prepare("DELETE FROM block_segments WHERE block_id = ?").run(id);
       this.writeSegments(id, input);
       return this.block(id);
+    });
+  }
+
+  /** Conversion is not a new booking: keep all timing, authorship and
+   * scheduler metadata intact, including the right to prune unedited rolls. */
+  repointBlock(block: Block, segments: BlockSegment[]) {
+    this.transaction(() => {
+      this.versioned("blocks", block.id, block.version, () => this.db.prepare(`UPDATE blocks SET version=version+1,
+        roller_version=CASE WHEN scheduled_by='roller' AND roller_version=version THEN version+1 ELSE roller_version END,
+        updated_at=? WHERE id=? AND version=?`).run(this.stamp(), block.id, block.version));
+      this.db.prepare("DELETE FROM block_segments WHERE block_id=?").run(block.id);
+      this.writeSegments(block.id, { ...block, segments });
     });
   }
 

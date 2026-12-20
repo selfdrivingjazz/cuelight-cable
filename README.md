@@ -44,8 +44,7 @@ Open `CABLE_PUBLIC_URL` (or `http://127.0.0.1:4190`) for the editor. The header 
 whether Cuelight is reachable and whether the token can write media.
 
 Create the operator token in Cuelight with `media_read` (pickers, schedule metadata,
-thumbnails) and, optionally, `media_write` (lets **Add to Cuelight** create the guide's web
-media item).
+thumbnails) and, optionally, `media_write` (publish the guide or convert a channel to a playlist).
 
 ### Environment
 
@@ -233,6 +232,7 @@ screen changes, so enable the program grant before switching the gateway.
 | `screens` | Read and replace overrides for one node UUID on this deployment. |
 | `tune` | Change one screen’s channel or read its current Cable view. |
 | `library` | Browse media and playlists, including file posters up to 256 KiB. Web captures stay off MCP. |
+| `editor_prepare` | Delegated service only: `prepare_editor_playlist` returns a channel’s playlist IDs, converting media-only schedules first. |
 | `delete` | Retire, restore, set standby or delete a channel; remove individual bookings, programs and lineup items. Members can only do this to their own work, up to five operations per minute. |
 | `audit` | Organizer: `channel_audit` shows the last 100 changes and failed attempts in this deployment or on one channel. |
 | `publish` | Organizer: create or reuse app-access media for this deployment’s fixed guide URL. |
@@ -283,6 +283,35 @@ lineups; only creators or organizers can retire, restore or delete. Deletion
 requires retirement first, and only organizers can delete other contributors'
 work. The optional `scheduler` grant (`sha256`, `deployment`) permits local
 schedule automation to append blocks and prune its own unedited, expired ones.
+
+### Playlist editing
+
+For `editor_prepare`, set `editorService` on the grant to the exact signed
+`via`, e.g. `service:editor`. Only delegated members and organizers with
+numeric subjects can call it. Pass `{channelId}`. The result is `{playlistIds}`
+in schedule order. A mixed schedule keeps its existing playlists. An empty
+channel, unplayable or protected item, or fractional duration prevents conversion.
+
+Converted slots retain their time windows, repeats and padding. Each follows
+its position in the playlist, so reordering items changes playback. If the list
+grows, Cable divides it among fixed slots in order. Repeating schedules
+continue through the new order across cycles. If the list shrinks, it wraps.
+
+With a scheduler, set `CABLE_EXTENDER_PLAN` and `CABLE_EXTENDER_OWNED` to the
+absolute paths of the JSON roster (`deploymentId`, `channels` keyed by ID with
+`anchor`, `minutes`, `block`) and owned block ID array. Before each roll, use
+the local scheduler bearer to read `GET /api/channels/{id}/extender`. Prefer
+its `template` over the roster, skip additions when `recurring` is true, and
+send its `version` as `X-Cable-Channel-Version` on each POST and DELETE.
+Prune owned blocks only at `ownedVersions[id]` (default 1) using `If-Match`.
+Refresh after a conflict.
+
+Use `pnpm cable editor-list` with the service’s database settings to find a
+conversion. Retry an interrupted request with the same channel. To undo an
+applied conversion, run `pnpm cable editor-restore <conversion-id>` with the
+same roster settings. Restore includes subsequent rolls and skips expired
+blocks pruned by the scheduler. It refuses intervening channel, booking or
+template edits. The playlist remains in the library.
 
 ## Authoring
 

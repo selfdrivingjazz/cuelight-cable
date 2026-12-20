@@ -1,13 +1,12 @@
-import type { Block, Channel } from "./domain.ts";
+import type { Block, Channel, SegmentSource } from "./domain.ts";
 import type { Store } from "./store.ts";
 
-export interface LineupItem {
+export type LineupItem = SegmentSource & {
   id: string;
   title: string;
-  mediaId: string;
   slots: number;
   author: string;
-}
+};
 export interface Rotation { anchor: number; items: LineupItem[] }
 export const halfHour = 1_800_000;
 
@@ -61,7 +60,9 @@ export function effectiveBlocks(store: Store, channel: Channel, from: number, un
     if (end > from && (pos === booked.length || Date.parse(booked[pos]!.startsAt) >= end)) {
       blocks.push({ id: `${item.id}:${start}`, channelId: channel.id, recurring: true,
         title: item.title, startsAt: new Date(start).toISOString(), endsAt: new Date(end).toISOString(),
-        padding: { intervalMinutes: 30 }, segments: [{ mediaId: item.mediaId, repeat: "fill" }],
+        padding: { intervalMinutes: 30 }, segments: [item.playlistId
+          ? { playlistId: item.playlistId, slot: item.slot, repeat: "fill" }
+          : { mediaId: item.mediaId!, repeat: "fill" }],
         version: channel.version, createdAt: channel.createdAt, updatedAt: channel.updatedAt });
     }
     start = end;

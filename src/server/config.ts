@@ -1,4 +1,4 @@
-import { resolve } from "node:path";
+import { isAbsolute, resolve } from "node:path";
 import { z } from "zod";
 import { parseAccess, parseViewerGrant, type Access, type ViewerGrant } from "./access.ts";
 
@@ -21,6 +21,13 @@ export function dbPathFromEnv(env: NodeJS.ProcessEnv = process.env): string {
   return env.CABLE_DB_PATH?.trim() || defaultDbPath;
 }
 
+export function extenderFiles(env: NodeJS.ProcessEnv = process.env) {
+  const { CABLE_EXTENDER_PLAN: plan, CABLE_EXTENDER_OWNED: owned } = env;
+  if (plan === undefined && owned === undefined) return;
+  if (!plan || !owned || !isAbsolute(plan) || !isAbsolute(owned)) throw new Error("Set absolute CABLE_EXTENDER_PLAN and CABLE_EXTENDER_OWNED paths");
+  return { plan, owned };
+}
+
 function assetGrants(raw: string | undefined) {
   if (raw === undefined) return;
   const grant = z.strictObject({ deploymentId: z.uuid(), token: z.string().regex(/^[\w.~+/-]+=*$/), id: z.uuid().optional() });
@@ -39,6 +46,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
   const missing = ["CUELIGHT_URL", "CUELIGHT_TOKEN"].filter((name) => !env[name]?.trim());
   if (missing.length > 0) throw new Error(`missing required environment: ${missing.join(", ")}`);
   const access = env.CABLE_ACCESS === undefined ? undefined : parseAccess(env.CABLE_ACCESS, env.CABLE_CONTROL_IMPORT);
+  if (access) access.extender = extenderFiles(env);
   const host = env.HOST?.trim() || "127.0.0.1";
   const port = Number(env.PORT?.trim() || "4190");
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error(`PORT must be a TCP port, got ${env.PORT}`);

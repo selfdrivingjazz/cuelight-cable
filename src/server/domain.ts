@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { defaultScroll, scrollSchema, type ScrollSettings } from "./shared/scroll.ts";
 import { bannerSchema, defaultBanner, type BannerSettings } from "./shared/banner.ts";
 import { defaultFit, fitSchema, type Fit } from "./shared/fit.ts";
@@ -62,7 +63,15 @@ export interface BumperPool {
   slateMediaId?: string;
 }
 export interface Padding { intervalMinutes: number; poolId?: string; breakSeconds?: number }
-export type BlockSegment = ({ mediaId: string; durationSeconds?: number; playlistId?: never } | { playlistId: string; mediaId?: never; durationSeconds?: never }) & { repeat?: number | "fill" };
+export const playlistSlot = z.strictObject({
+  index: z.int().nonnegative(), count: z.int().positive(), hold: z.boolean().optional(),
+  cycle: z.strictObject({ anchor: z.int(), period: z.int().positive() }).optional(),
+})
+  .refine(({ index, count }) => index < count, "Playlist slot is outside the cycle");
+export type PlaylistSlot = z.output<typeof playlistSlot>;
+export type SegmentSource = { mediaId: string; durationSeconds?: number; playlistId?: never; slot?: never }
+  | { playlistId: string; slot?: PlaylistSlot; mediaId?: never; durationSeconds?: never };
+export type BlockSegment = SegmentSource & { repeat?: number | "fill" };
 
 export interface Deployment extends ScrollSettings, BannerSettings {
   fit: Fit;
@@ -345,7 +354,7 @@ function blockSegment(value: unknown): BlockSegment {
   if (Boolean(playlistId) === Boolean(mediaId)) throw new ValidationError("segments", "each segment must contain exactly one playlist or media item");
   const repeat = body.repeat === "fill" ? "fill" : integer(body, "repeat", 1);
   if (repeat !== "fill" && (repeat < 1 || repeat > 100)) throw new ValidationError("repeat", "must be between 1 and 100 or fill");
-  if (playlistId) return { playlistId, repeat };
+  if (playlistId) return { playlistId, repeat, ...(body.slot !== undefined && { slot: playlistSlot.parse(body.slot) }) };
   return { mediaId: mediaId!, durationSeconds: optionalDuration(body), repeat };
 }
 

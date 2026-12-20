@@ -155,6 +155,21 @@ export function createFakeCuelight(options: FakeCuelightOptions = {}) {
     return item ? c.body(thumbnailSvg(item), 200, { "Content-Type": "image/svg+xml" }) : problem(c, 404, "media not found");
   });
   operator.get("/playlists", (c) => c.json(page([...playlists.values()].map(playlistJson))));
+  const createdPlaylists = new Map<string, { body: string; result: FakePlaylist }>();
+  operator.post("/playlists", async c => {
+    if (!scopes.includes("media_write")) return problem(c, 403, "media_write required");
+    const key = c.req.header("Idempotency-Key");
+    if (!key) return problem(c, 400, "Idempotency-Key required");
+    const body = await c.req.text();
+    const replay = createdPlaylists.get(key);
+    if (replay) return replay.body === body ? c.json(replay.result, 201) : problem(c, 409, "idempotency conflict");
+    const input: FakePlaylist = JSON.parse(body);
+    const playlist = { ...input, id: randomUUID(), items: input.items.map(item => ({ ...item, id: randomUUID(), subtitle: item.subtitle ?? "" })) };
+    playlists.set(playlist.id, playlist);
+    const result = playlistJson(playlist);
+    createdPlaylists.set(key, { body, result });
+    return c.json(result, 201);
+  });
   operator.get("/playlists/:id", (c) => {
     const playlist = playlists.get(c.req.param("id"));
     return playlist ? c.json(playlistJson(playlist)) : problem(c, 404, "playlist not found");
@@ -223,6 +238,7 @@ export function createFakeCuelight(options: FakeCuelightOptions = {}) {
     operatorToken,
     appToken,
     media,
+    playlists,
     requests,
     /** Queues a remote key press for the app remote-events long poll. */
     pressKey(key: string) {

@@ -9,6 +9,7 @@ import { retryDelay } from "./shared/retry.ts";
 export type CuelightMedia = components["schemas"]["Media"];
 export type CuelightMediaPage = components["schemas"]["MediaPage"];
 export type CuelightPlaylist = components["schemas"]["Playlist"];
+export type PlaylistInput = components["schemas"]["PlaylistInput"];
 export type CuelightPlaylistPage = components["schemas"]["PlaylistPage"];
 
 export interface CuelightConfig {
@@ -204,6 +205,12 @@ export class CuelightClient implements CuelightCatalog {
 
   async listMedia(query: { cursor?: string; search?: string; kind?: "file" | "web"; limit?: number }): Promise<CuelightMediaPage> {
     return unwrap(await this.api.GET("/media", { params: { query: { cursor: query.cursor || undefined, search: query.search || undefined, kind: query.kind, limit: query.limit ?? 50 } } }));
+  }
+
+  async createPlaylist(input: PlaylistInput, conversionId: string, signal: AbortSignal): Promise<CuelightPlaylist> {
+    return unwrap(await this.api.POST("/playlists", {
+      params: { header: { "Idempotency-Key": `cable:editor:${conversionId}` } }, body: input, redirect: "error", signal,
+    }));
   }
 
   async playlist(id: string): Promise<CuelightPlaylist | undefined> {

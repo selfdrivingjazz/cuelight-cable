@@ -368,11 +368,30 @@ async function resolveRuns(resolve: Resolve, playlist: CuelightCatalog["playlist
       }
     } else {
       const source = await playlist(segment.playlistId!);
-      const resolved = await Promise.all((source?.items ?? []).map(async (item) => {
+      // Control returns position order. A converted segment keeps its own
+      // repeat and padding boundary even when the playlist length changes.
+      let selected = source?.items ?? [];
+      const slot = segment.slot;
+      if (slot && selected.length > 1) {
+        const { index, count, cycle } = slot;
+        const n = selected.length;
+        if (cycle && n !== count) {
+          // Advance through the new order across successive turns. Packing two
+          // full-length items into a padded slot would replace both by filler.
+          const turn = Math.floor((Date.parse(block.startsAt) - cycle.anchor) / cycle.period);
+          const position = (index + (turn % n) * count) % n;
+          selected = [selected[(position + n) % n]!];
+        } else if (n <= count) selected = [selected[index % n]!];
+        else selected = selected.slice(Math.floor(index * n / count), Math.floor((index + 1) * n / count));
+      }
+      const resolved = await Promise.all(selected.map(async (item) => {
         const media = item.mediaId ? await resolve(item.mediaId) : undefined;
         const duration = item.durationSeconds > 0 ? item.durationSeconds : media?.durationSeconds;
         if (duration == null) return undefined;
-        return { ms: ms(duration), art: artwork(media, item.title), itemId: item.id, itemPosition: item.position, subtitle: item.subtitle || undefined };
+        const art = artwork(media, item.title);
+        const wholeBlock = !!slot?.hold && ms(duration) === authoredMs;
+        if (art && wholeBlock) art.loop = true;
+        return { ms: ms(duration), art, wholeBlock, itemId: item.id, itemPosition: item.position, subtitle: item.subtitle || undefined };
       }));
       items = resolved.filter((item) => item !== undefined).sort((a, b) => a.itemPosition - b.itemPosition || a.itemId.localeCompare(b.itemId));
     }

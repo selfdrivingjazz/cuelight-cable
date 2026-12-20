@@ -16,6 +16,8 @@ export interface Context {
   catalog: CuelightCatalog;
   cuelight: CuelightClient;
   importMedia?: Access["importMedia"];
+  extender?: Access["extender"];
+  scheduler?: Access["scheduler"];
   controlScreen?: Access["controlScreen"];
   signal: AbortSignal;
   withGuide(deployment: Deployment): Deployment & { guideUrl: string };
@@ -27,7 +29,7 @@ export interface Context {
   setScreen(deployment: string, nodeId: string, settings: ScreenOverrides, version: number): ScreenSettings;
 }
 export type Call = { [K in Operation]: { op: K; input: Args<K> } }[Operation];
-export type ChannelCall = Extract<Call, { op: `channel_${string}` | `lineup_${string}` | "channels" }>;
+export type ChannelCall = Extract<Call, { op: `channel_${string}` | `lineup_${string}` | "channels" | "prepare_editor_playlist" }>;
 
 type RecordVersion = { id: string; version: number };
 interface Change {
@@ -36,15 +38,17 @@ interface Change {
   parent?: string;
   attempted?: Record<string, unknown>;
   nodeId?: string;
+  conversionId?: string;
+  playlistId?: string;
 }
 export function audit(store: Store, actor: Actor | undefined, deployment: string, operation: string,
-  outcome: "ok" | "failed" | "denied", { before, after, parent, attempted, nodeId }: Change) {
+  outcome: "ok" | "failed" | "denied", { before, after, parent, attempted, nodeId, conversionId, playlistId }: Change) {
   const resource = attempted && z.uuid().safeParse(attempted.blockId ?? attempted.programId ?? attempted.nodeId ?? attempted.channelId ?? attempted.deploymentId).data;
   const version = attempted && z.int().min(operation === "screen_update" ? 0 : 1).safeParse(attempted.version).data;
-  store.db.prepare(`INSERT INTO cable_audit(at,actor,origin,operation,deployment,resource,previous_version,version,outcome,correlation,attempted_version,parent)
-    VALUES (unixepoch(),?,?,?,?,?,?,?,?,?,?,?)`).run(actor?.id ?? null, actor?.via ?? "unverified", operation, deployment,
+  store.db.prepare(`INSERT INTO cable_audit(at,actor,origin,operation,deployment,resource,previous_version,version,outcome,correlation,attempted_version,parent,conversion_id,playlist_id)
+    VALUES (unixepoch(),?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(actor?.id ?? null, actor?.via ?? "unverified", operation, deployment,
     after?.id ?? before?.id ?? nodeId ?? resource ?? null, before?.version ?? null, after?.version ?? null,
-    outcome, actor?.correlation ?? randomUUID(), version ?? null, parent ?? null);
+    outcome, actor?.correlation ?? randomUUID(), version ?? null, parent ?? null, conversionId ?? null, playlistId ?? null);
 }
 
 export function destructive(store: Store, actor: Actor, owner: unknown) {

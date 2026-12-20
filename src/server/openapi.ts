@@ -24,6 +24,10 @@ export function openapi() {
     const path = openPath(route.path);
     const parameters: unknown[] = Object.entries(params(route.path).shape).map(([name, field]) => ({ in: "path", name, required: true, schema: json(field) }));
     if (route.match !== undefined) parameters.push({ ...tag, in: "header", name: "If-Match", required: route.match });
+    if (name === "block_create" || name === "block_delete") parameters.push({
+      in: "header", name: "X-Cable-Channel-Version", schema: { type: "integer", minimum: 1 },
+      description: "Schedule automation: channel version from the extender read",
+    });
     if (name === "presentation") parameters.push(
       { in: "header", name: "X-Cable-Slices", schema: { type: "string", enum: ["1"] }, description: "Request half-hour slices. Reuse omitted data by slice ID." },
       { in: "header", name: "X-Cable-Profile", schema: { type: "string", enum: ["720p", "1080p"] } },

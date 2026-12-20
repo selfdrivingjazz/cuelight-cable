@@ -9,17 +9,19 @@ import { ConflictError, NotFoundError, OverlapError, parseChannelInput, Validati
 import { compileListings, type PresentationProgram } from "./presentation.ts";
 import { cycleStart, halfHour, rotationFor, rotationStart, type LineupItem } from "./rotation.ts";
 import { apiVersion } from "./openapi.ts";
+import { prepareEditorPlaylist } from "./editor-playlist.ts";
 import { audit, destructive, executeAction, page, playable, scopedChannel, type Context, type Call, type ChannelCall } from "./mcp-actions.ts";
 
 function permitted(grant: Grant, name: Operation) {
   const { principal, scopes, maxRole } = grant;
   const { scope, role } = operations[name];
+  if (scope === "editor_prepare" && ("sub" in principal || !grant.editorService)) return false;
   if (!scopes.includes(scope) || (scope === "deployments" && !("sub" in principal))) return false;
   return role === "member" || (maxRole === "organizer" && (!("sub" in principal) || principal.role === "organizer"));
 }
 
 function channelCall(call: Call): call is ChannelCall {
-  return call.op === "channels" || call.op.startsWith("channel_") || call.op.startsWith("lineup_");
+  return call.op === "channels" || call.op === "prepare_editor_playlist" || call.op.startsWith("channel_") || call.op.startsWith("lineup_");
 }
 
 function toolsFor(grant: Grant, deploymentName: string): Tool[] {
@@ -38,7 +40,7 @@ async function summaries({ store, catalog }: Context, deployment: string, select
     return { channelId: id, name, number, version, retired: !enabled,
       ...(detail && { callsign: channel.callsign, description: channel.description,
         rotationStartsAt: enabled && rotation ? rotationStart(rotation, store.listBlocks(id), now) : null,
-        lineup: rotation?.items.map(({ id, title, mediaId, slots }) => ({ id, title, mediaId, minutes: slots * 30 })) ?? [] }) };
+        lineup: rotation?.items.map(({ id, title, mediaId, playlistId, slot, slots }) => ({ id, title, mediaId, playlistId, slot, minutes: slots * 30 })) ?? [] }) };
   });
   const { occurrences } = await compileListings(store, catalog, store.deployment(deployment),
     selected.filter(c => c.enabled), now, now + 49 * 3600_000, 2);
@@ -76,9 +78,14 @@ export async function executeChannel(ctx: Context, deployment: string, actor: Ac
   const { store } = ctx;
   const { db } = store;
   const { op, input } = call;
+  if (op === "prepare_editor_playlist") {
+    const scheduled = ctx.scheduler?.deployment === deployment;
+    if (scheduled && !ctx.extender) throw new ConflictError("The schedule extender is not configured");
+    return prepareEditorPlaylist(store, ctx.cuelight, deployment, input.channelId, actor, ctx.signal, scheduled ? ctx.extender : undefined);
+  }
   if (op === "channel_audit") {
     const id = input.channelId ?? null;
-    return { events: db.prepare(`SELECT at,actor,origin,operation,resource,parent,previous_version,version,attempted_version,outcome,correlation FROM cable_audit
+    return { events: db.prepare(`SELECT at,actor,origin,operation,resource,parent,previous_version,version,attempted_version,outcome,correlation,conversion_id,playlist_id FROM cable_audit
       WHERE deployment = ? AND (? IS NULL OR resource = ? OR parent = ?) ORDER BY id DESC LIMIT 100`).all(deployment, id, id, id) };
   }
   if (op === "channels") {

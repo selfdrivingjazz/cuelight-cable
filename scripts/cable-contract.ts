@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, generateKeyPairSync, randomBytes } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -27,15 +27,35 @@ const publicUrl = "http://127.0.0.1";
 const cuelight = new CuelightClient({ url: publicUrl, token: randomBytes(32).toString("hex") });
 const key = randomBytes(32).toString("hex");
 const scopes = [...new Set(names.map(name => operations[name].scope))];
+const delegated = randomBytes(32).toString("hex");
 const access = parseAccess(JSON.stringify({ editor: randomBytes(32).toString("hex"), grants: [{
   sha256: hash(key), deployment: deployment.id, scopes, maxRole: "organizer", principal: { sub: "contract", name: "Contract", role: "organizer" },
+}, {
+  sha256: hash(delegated), deployment: deployment.id, scopes: ["editor_prepare"], editorService: "service:contract",
+  principal: { issuer: "contract", audience: publicUrl, publicKey: generateKeyPairSync("ed25519").publicKey.export({ type: "spki", format: "der" }).toString("base64url") },
 }] }));
 const app = createApp({ store, access, publicUrl, cuelight, catalog: cuelight });
-const client = new Client({ name: "contract", version: "1" });
-const transport = new StreamableHTTPClientTransport(new URL("/mcp", publicUrl), {
-  requestInit: { headers: { Authorization: `Bearer ${key}` } },
-  fetch: async (url, init) => app.fetch(new Request(url, init)),
-});
+async function discover(key: string, discovered: Map<string, Tool>) {
+  const client = new Client({ name: "contract", version: "1" });
+  const transport = new StreamableHTTPClientTransport(new URL("/mcp", publicUrl), {
+    requestInit: { headers: { Authorization: `Bearer ${key}` } },
+    fetch: async (url, init) => app.fetch(new Request(url, init)),
+  });
+  try {
+    await client.connect(transport);
+    let cursor: string | undefined;
+    do {
+      const page = await client.listTools({ cursor });
+      for (const tool of page.tools) {
+        assert(!discovered.has(tool.name), `duplicate tool: ${tool.name}`);
+        discovered.set(tool.name, tool);
+      }
+      cursor = page.nextCursor;
+    } while (cursor);
+  } finally {
+    await client.close();
+  }
+}
 const binding = ToolSchema.extend({ scope: z.string(), role: z.enum(["member", "organizer"]), effect: z.string() });
 const operation = z.object({ operationId: z.string(), "x-mcp-tools": z.array(binding).optional(), "x-native-only": z.string().min(1).optional() });
 const report = ["METHOD\tPATH\tOPERATION\tTOOL\tSCOPE\tROLE\tEFFECT\tREAD_ONLY\tDESTRUCTIVE\tIDEMPOTENT\tCONTRACT_SHA256"];
@@ -47,17 +67,10 @@ try {
   assert.equal(Object.values(document.paths).flatMap(path => Object.keys(path)).length, live.length, "OpenAPI collision or missing operation");
   const response = await app.request("/api/openapi.json");
   assert.deepEqual(await response.json(), JSON.parse(JSON.stringify(document)));
-  await client.connect(transport);
   const discovered = new Map<string, Tool>();
-  let cursor: string | undefined;
-  do {
-    const page = await client.listTools({ cursor });
-    for (const tool of page.tools) {
-      assert(!discovered.has(tool.name), `duplicate tool: ${tool.name}`);
-      discovered.set(tool.name, tool);
-    }
-    cursor = page.nextCursor;
-  } while (cursor);
+  await discover(key, discovered);
+  assert(!discovered.has("prepare_editor_playlist"));
+  await discover(delegated, discovered);
   assert.deepEqual([...discovered.keys()].sort(), [...names].sort(), "SDK discovery differs");
   for (const name of routeNames) {
     const route: Route = routes[name];
@@ -98,6 +111,5 @@ try {
   else assert.equal(await readFile(file, "utf8"), text, "Review changes and run pnpm generate:cable-contract");
   console.log(`${live.length} Hono/OpenAPI operations; ${names.length} SDK tools; ${report.length - 1 - names.length} native only`);
 } finally {
-  await client.close();
   store.close();
 }

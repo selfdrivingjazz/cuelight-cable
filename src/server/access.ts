@@ -1,6 +1,7 @@
 import { createHash, createPublicKey, randomUUID, timingSafeEqual, verify } from "node:crypto";
 import { z } from "zod";
 import type { Store } from "./store.ts";
+import type { ExtenderFiles } from "./editor-playlist.ts";
 import { controlClient, type ImportMedia, type ControlScreen } from "./control-import.ts";
 
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
@@ -14,8 +15,9 @@ const delegate = z.strictObject({ issuer: z.string().min(1), audience: z.string(
 }) });
 const grant = z.strictObject({
   sha256: digest, deployment: z.uuid(), scopes: z.array(z.enum([
-    "read", "channels", "lineup", "delete", "audit", "schedule", "appearance", "library", "publish", "screens", "deployments", "tune",
+    "read", "channels", "lineup", "delete", "audit", "schedule", "appearance", "library", "publish", "screens", "deployments", "tune", "editor_prepare",
   ])).min(1),
+  editorService: z.string().regex(/^service:[\w.-]+$/).optional(),
   principal: z.union([identity, delegate]), maxRole: role.default("member"),
 });
 const localGrant = z.strictObject({ sha256: digest, deployment: z.uuid() });
@@ -26,7 +28,7 @@ const access = z.strictObject({
   const keys = [a.editor, a.scheduler?.sha256, ...a.grants.map(g => g.sha256)];
   return new Set(keys).size === keys.length;
 });
-export type Access = z.output<typeof access> & { importMedia?: ImportMedia; controlScreen?: ControlScreen };
+export type Access = z.output<typeof access> & { importMedia?: ImportMedia; controlScreen?: ControlScreen; extender?: ExtenderFiles };
 export type Grant = Access["grants"][number];
 export type ViewerGrant = z.output<typeof localGrant>;
 export interface Actor { id: string; name: string; organizer: boolean; kioskSubject?: string; via: string; correlation: string }
@@ -69,6 +71,7 @@ export function actorFor(store: Store, grant: Grant, assertion: string | undefin
       data.hash !== createHash("sha256").update(JSON.stringify(args)).digest("hex")) throw new Denied();
   if (data.role === "kiosk" ? data.sub !== principal.kioskSubject || !data.via.startsWith("service:")
     : data.sub.startsWith("kiosk:")) throw new Denied();
+  if (op === "prepare_editor_playlist" && (data.via !== grant.editorService || data.role === "kiosk" || !/^[1-9]\d{0,19}$/.test(data.sub))) throw new Denied();
   store.db.prepare("DELETE FROM mcp_nonces WHERE expires <= ?").run(now);
   if (!store.db.prepare("INSERT OR IGNORE INTO mcp_nonces VALUES (?, ?)").run(data.jti, data.exp).changes) throw new Denied();
   return { id: JSON.stringify([data.iss, data.sub]), name: data.name, via: data.via,

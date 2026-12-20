@@ -4,6 +4,7 @@ import type { Grant } from "./access.ts";
 import { overridesSchema, skinId } from "./shared/manifest.ts";
 import * as schema from "./schemas.ts";
 import { assetRequest } from "./assets.ts";
+import { playlistSlot } from "./domain.ts";
 
 const { id, version, items, page, deploymentBody, channelBody, blockBody, programBody,
   deploymentView, channelView, blockView, programView, mediaView, playlistView } = schema;
@@ -37,7 +38,7 @@ const lineupPath = "/api/channels/:id/lineup";
 const lineupSource = z.strictObject({ mediaId: z.uuid(), title: id.max(100).optional() });
 const lineupOrder = z.strictObject({ order: z.array(z.uuid()).min(1).max(100) });
 const lineupView = z.looseObject({ channelId: id, version, name: id, number: z.int(), rotationStartsAt: z.string().nullable().optional(),
-  lineup: z.array(z.object({ id, mediaId: id, title: z.string(), minutes: z.number() })).optional() });
+  lineup: z.array(z.object({ id, mediaId: id.optional(), playlistId: id.optional(), slot: playlistSlot.optional(), title: z.string(), minutes: z.number() })).optional() });
 export type Route = {
   method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
   path: string; auth?: "editor" | "app" | "mcp" | "viewer"; native?: string;
@@ -48,7 +49,9 @@ export type Route = {
 // Hono registers exactly these paths and methods. Native entries require a
 // reason. A route may expose several smaller, policy-specific MCP actions.
 export const routes = {
-  mcp: { method: "POST", path: "/mcp", auth: "mcp", native: "Streamable HTTP transport", body: passthrough, result: passthrough },
+  mcp: { method: "POST", path: "/mcp", auth: "mcp", body: passthrough, result: passthrough },
+  extender: { ...editor, method: "GET", path: "/api/channels/:id/extender", native: "Local schedule automation",
+    result: z.object({ version, recurring: z.boolean(), template: passthrough.optional(), ownedVersions: z.record(z.string(), version) }) },
   openapi: { method: "GET", path: "/api/openapi.json", native: "API discovery", result: passthrough },
   health: { method: "GET", path: "/api/health", native: "Process liveness", result: z.object({ ok: z.boolean() }) },
   config: { method: "GET", path: "/api/config", native: "Editor connection configuration", result: z.object({ publicUrl: id, cuelightApi: id }) },
@@ -124,6 +127,7 @@ function operation<T extends z.ZodObject>(route: RouteName, scope: Scope, effect
   return { route, scope, effect, description, input, role };
 }
 export const operations = {
+  prepare_editor_playlist: operation("mcp", "editor_prepare", "update", "Find this channel’s playlists or convert its media schedule to a playlist.", z.strictObject({ channelId })),
   tune: operation("tune", "tune", "tune", "Tune one screen. Give either channel (number or exact name) or direction (up, down, guide). Replaces non-Cable content. Only confirmed=true verifies the change.", tuneRequest),
   now_playing: operation("now_playing", "tune", "read", "Read the screen’s current Cable channel and program or guide state.", screenQuery),
   channels: operation("channels", "read", "read", "List numbers, now and next. Pass nextOffset as offset for more. Pass channelId to see the ordered lineup and item IDs.", z.strictObject({ channelId: channelId.optional(), ...list })),

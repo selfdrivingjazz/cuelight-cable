@@ -27,6 +27,7 @@ import { buildPresentation, listingSlices, playableMedia, presentationJSON } fro
 import type { Store } from "./store.ts";
 import { authenticates, Denied, type Access, type ViewerGrant } from "./access.ts";
 import { effectiveBlocks } from "./rotation.ts";
+import { checkRoll, extenderSource } from "./editor-playlist.ts";
 import { screenCatalog, selectAssets } from "./assets.ts";
 import { executeChannel, mcpRequest } from "./mcp.ts";
 import { executeAction, type ChannelCall } from "./mcp-actions.ts";
@@ -169,7 +170,7 @@ export function createApp({ store, cuelight, catalog, publicUrl, distDir, access
 
   if (access) {
     route("mcp", (c) => c.req.header("Origin") ? c.body(null, 403) :
-      mcpRequest(c.req.raw, access, { ...services, importMedia: access.importMedia, signal: c.req.raw.signal }));
+      mcpRequest(c.req.raw, access, { ...services, importMedia: access.importMedia, scheduler: access.scheduler, extender: access.extender, signal: c.req.raw.signal }));
   }
   // Never trust the reverse proxy's loopback address as an editor login.
   function authorizeEditor(c: Context, key: RouteName, access: Access) {
@@ -181,12 +182,12 @@ export function createApp({ store, cuelight, catalog, publicUrl, distDir, access
     if (scheduler && !origin && !c.req.header("X-Forwarded-For") && !c.req.header("Forwarded") &&
         (c.env as HttpBindings | undefined)?.incoming?.socket?.remoteAddress === "127.0.0.1" && authenticates(token, scheduler.sha256)) {
       const id = c.req.param("id");
-      if (key === "block_create" && id) {
+      if ((key === "block_create" || key === "extender") && id) {
         const channel = store.channel(id);
-        if (channel.deploymentId === scheduler.deployment && !channel.recurring && channel.enabled && !channel.standby) return;
+        if (channel.deploymentId === scheduler.deployment && (key === "extender" || !channel.recurring) && channel.enabled && !channel.standby) return;
       }
       if (key === "block_delete" && id && store.db.prepare(`SELECT 1 FROM blocks b JOIN channels c ON c.id = b.channel_id
-          WHERE b.id = ? AND c.deployment_id = ? AND b.scheduled_by = 'roller' AND b.version = 1
+          WHERE b.id = ? AND c.deployment_id = ? AND b.scheduled_by = 'roller' AND b.version = b.roller_version
           AND unixepoch(b.ends_at) < unixepoch()-172800`).get(id, scheduler.deployment)) return;
       return c.body(null, 403);
     }
@@ -403,6 +404,16 @@ export function createApp({ store, cuelight, catalog, publicUrl, distDir, access
   route("lineup_remove", c => lineup(c, { op: "lineup_remove", input: { channelId: c.req.param("id"), version: ifMatch(c), itemId: c.req.param("itemId") } }));
 
   // Blocks
+  route("extender", c => c.json(extenderSource(store, c.req.param("id")), 200, { "Cache-Control": "no-store" }));
+  function schedulerWrite(c: Context, channelId: string) {
+    if (!access?.scheduler || !authenticates(c.req.header("Authorization"), access.scheduler.sha256)) return false;
+    const channel = store.channel(channelId);
+    const version = c.req.header("X-Cable-Channel-Version");
+    if (!channel.enabled || channel.standby || version !== String(channel.version)) {
+      throw new ConflictError("Refresh the schedule template");
+    }
+    return true;
+  }
   route("blocks", (c) => {
     const channel = store.channel(c.req.param("id"));
     const now = Date.now();
@@ -411,9 +422,14 @@ export function createApp({ store, cuelight, catalog, publicUrl, distDir, access
   });
   route("block_create", async (c, input) => {
     await validateBlock(input);
-    const rolling = access?.scheduler && authenticates(c.req.header("Authorization"), access.scheduler.sha256);
-    if (rolling && store.channel(c.req.param("id")).recurring) throw new ConflictError("Channel has a repeating lineup");
-    const created = store.createBlock(c.req.param("id"), input, rolling ? "roller" : undefined);
+    const created = store.transaction(() => {
+      const id = c.req.param("id");
+      const rolling = schedulerWrite(c, id);
+      if (rolling && store.channel(id).recurring) throw new ConflictError("Channel has a repeating lineup");
+      const block = store.createBlock(id, input, rolling ? "roller" : undefined);
+      if (rolling) checkRoll(store, block);
+      return block;
+    });
     return c.json(created, 201, { ETag: etag(created.version) });
   });
   route("block_get", (c) => {
@@ -427,7 +443,14 @@ export function createApp({ store, cuelight, catalog, publicUrl, distDir, access
     return c.json(updated, 200, { ETag: etag(updated.version) });
   });
   route("block_delete", (c) => {
-    store.deleteBlock(c.req.param("id"), ifMatch(c));
+    store.transaction(() => {
+      const id = c.req.param("id");
+      const { channelId } = store.block(id);
+      if (schedulerWrite(c, channelId)) {
+        store.db.prepare(`INSERT INTO editor_pruned SELECT id,? FROM editor_conversions WHERE channel_id=? AND state='applied'`).run(id, channelId);
+      }
+      store.deleteBlock(id, ifMatch(c));
+    });
     return c.body(null, 204);
   });
 

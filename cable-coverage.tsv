@@ -1,5 +1,6 @@
 METHOD	PATH	OPERATION	TOOL	SCOPE	ROLE	EFFECT	READ_ONLY	DESTRUCTIVE	IDEMPOTENT	CONTRACT_SHA256
-POST	/mcp	mcp	Streamable HTTP transport	-	-	native	-	-	-	aeb52335648f774f70fcfd3461e241a0bb155e0172f34faac1795e25acc37179
+POST	/mcp	mcp	prepare_editor_playlist	editor_prepare	member	update	false	false	true	f3000664a0dc9dd9a592be4fb53a57ead2a07730cd92593528469bc2d9da563f
+GET	/api/channels/{id}/extender	extender	Local schedule automation	-	-	native	-	-	-	e429931ef959cdf47ae6de4b0ecb63ef61ec23ea8dc7ed95d42c80c2d377d584
 GET	/api/openapi.json	openapi	API discovery	-	-	native	-	-	-	20826212cbfbdbd45e6c79b4750515cfacb3a48ec2d3e2b6fa912f244b386bc2
 GET	/api/health	health	Process liveness	-	-	native	-	-	-	0904d8274ce4cb52acd5fe4940c2d85397ef7cc8217cf551506bc0964baf3640
 GET	/api/config	config	Editor connection configuration	-	-	native	-	-	-	ae52b0b1c6f0b5c32931252645d73666810bddb992374bba11173b6a94bb4ab0
@@ -41,15 +42,15 @@ PATCH	/api/channels/{id}	channel_update	channel_update	channels	member	update	fa
 PATCH	/api/channels/{id}	channel_update	channel_standby	delete	member	delete	false	true	true	f5957878a4ffcde2499d20f2ce3318e362dbd35e82667c703f1798108ce7f58b
 PATCH	/api/channels/{id}	channel_update	channel_retire	delete	member	delete	false	true	true	f5957878a4ffcde2499d20f2ce3318e362dbd35e82667c703f1798108ce7f58b
 DELETE	/api/channels/{id}	channel_delete	channel_delete	delete	member	delete	false	true	true	ac87962cfb635fd0b87b3b3eff784305c0a48af67cc02ad4cc783eaebae88202
-GET	/api/channels/{id}/lineup	lineup_get	lineup_get	read	member	read	true	false	true	cd8d4c755ef447e9d00179d0d044494d0ad696eda05b8ac8bb48820880566a33
-POST	/api/channels/{id}/lineup	lineup_add	lineup_add	lineup	member	create	false	false	false	daa6676d24fce4f6ed8c3cad2063c69a7b5a272a97bb7571e1dcb9d5c25f0cc7
-PUT	/api/channels/{id}/lineup	lineup_reorder	lineup_reorder	lineup	member	update	false	false	true	9c6ad64cc9ccb18705a59e71f9fe515025535d225a619699608d0c1d9aba6e4e
-DELETE	/api/channels/{id}/lineup/{itemId}	lineup_remove	lineup_remove	delete	member	delete	false	true	true	2a5c8539c8455527a566888ea18ef3e2230cca057457709da6708722b8e5b4f2
-GET	/api/channels/{id}/blocks	blocks	blocks	read	member	read	true	false	true	295750debc9cc918c14ce527444b4dc8b514dde5100b7a0e49f9f4c02eb84d06
-POST	/api/channels/{id}/blocks	block_create	block_create	schedule	member	create	false	false	false	06b3ffb4acbb19953b02c0efa9189341f93620ec2e38bebf824445d6259d5e9d
-GET	/api/blocks/{id}	block_get	block_get	read	member	read	true	false	true	cdb84820026f97d6343d8e7dca8c6f7b24292ec102afa37695c91fcf2ab19b42
-PATCH	/api/blocks/{id}	block_update	block_update	schedule	member	update	false	false	true	1546bef93bc26615ad351d2d183943a18b6207b363e8ee68e6e337c985f0ff58
-DELETE	/api/blocks/{id}	block_delete	block_delete	delete	member	delete	false	true	true	8a4916d16dc14bec8e576b3a5423a67077560d3ea33e6ad89da7efa734390130
+GET	/api/channels/{id}/lineup	lineup_get	lineup_get	read	member	read	true	false	true	d5f0d88771cae9e09aa45706f5ccbf4b1b7e652a03cbb3e5ccbcdc8cdaeeee57
+POST	/api/channels/{id}/lineup	lineup_add	lineup_add	lineup	member	create	false	false	false	2036f007b4b773551707c6c1a7bac8b0e130d1c8650edaea562482fa3dac6e38
+PUT	/api/channels/{id}/lineup	lineup_reorder	lineup_reorder	lineup	member	update	false	false	true	94c8567d1aefe0d4a037f59dc95db7f7f54287d94ef5b69e3d98de1ac77f5786
+DELETE	/api/channels/{id}/lineup/{itemId}	lineup_remove	lineup_remove	delete	member	delete	false	true	true	475afb88ebd3ecd11f32bf0eecb95fb74f4b7269e3c6043e4e8f80be05069598
+GET	/api/channels/{id}/blocks	blocks	blocks	read	member	read	true	false	true	f4ee1cd5500923421d1f382cfe45492234b8ca0e1fbbeda1ea5a5fecd5b910fc
+POST	/api/channels/{id}/blocks	block_create	block_create	schedule	member	create	false	false	false	1ea1f4e6a6c9d69fceda281592b222ffe4a533d93b8f3c9995c938e65a2ca238
+GET	/api/blocks/{id}	block_get	block_get	read	member	read	true	false	true	deae6174c063a4b4e94fd5efae8413fb950d7c2b80eb7d0357a0d013de772655
+PATCH	/api/blocks/{id}	block_update	block_update	schedule	member	update	false	false	true	f6856f1990f11b96631aab9bd0ea548535c3872cf67545af754575014f7c22e1
+DELETE	/api/blocks/{id}	block_delete	block_delete	delete	member	delete	false	true	true	c15a3f0b09e225bb3ee5e8c9de09ff55dc1c779854a1c6d05912674f660a20a9
 GET	/api/channels/{id}/programs	programs	programs	read	member	read	true	false	true	b6508af582b3b0e6d668929ade02787549707ce1f5afd975a52b02d45bc23e6a
 POST	/api/channels/{id}/programs	program_create	program_create	schedule	member	create	false	false	false	a68fd028bdd8735f2bd534c6870be9981345afa0243945d175b5fb7ce979fdf3
 GET	/api/programs/{id}	program_get	program_get	read	member	read	true	false	true	ae6f4450c9f9f6322246275dafbf511fdc44662338924fc31495053af1fdadca

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { overridesSchema, skinId } from "./shared/manifest.ts";
 import { fitSchema } from "./shared/fit.ts";
-import { parseBlockInput, parseChannelInput, parseDeploymentInput, parseProgramInput } from "./domain.ts";
+import { parseBlockInput, parseChannelInput, parseDeploymentInput, parseProgramInput, playlistSlot } from "./domain.ts";
 
 // The wire formats include the editor's nullable defaults, legacy single-source
 // bookings and imported (not necessarily UUID) identifiers. Domain parsers
@@ -30,7 +30,7 @@ export const deployment = z.object({ ...guide, name: id, timezone: id, bumperPoo
 export const channel = z.object({ name: id, number: z.int().positive(), callsign: text.nullish(), description: text.nullish(),
   accent: text.nullish(), artworkMediaId: text.nullish(), enabled: z.boolean().nullish(), standby: z.boolean().nullish(),
   fit: fitSchema.nullish(), audioBed: bed.nullish() });
-const segment = z.union([timed.extend({ repeat }).strict(), z.strictObject({ playlistId: id, repeat })]);
+const segment = z.union([timed.extend({ repeat }).strict(), z.strictObject({ playlistId: id, slot: playlistSlot.optional(), repeat })]);
 const block = z.object({ ...window, segments: z.array(segment).min(1).max(100).optional(),
   mediaId: text.nullish(), playlistId: text.nullish(), durationSeconds: timed.shape.durationSeconds, repeat,
   padding: z.object({ intervalMinutes: z.int().min(1).max(1440), poolId: text.nullish(), breakSeconds: z.number().min(0).max(3600).nullish() }).nullish(),
