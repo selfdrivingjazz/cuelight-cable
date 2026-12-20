@@ -65,7 +65,7 @@ export interface BumperPool {
 export interface Padding { intervalMinutes: number; poolId?: string; breakSeconds?: number }
 export const playlistSlot = z.strictObject({
   index: z.int().nonnegative(), count: z.int().positive(), hold: z.boolean().optional(),
-  cycle: z.strictObject({ anchor: z.int(), period: z.int().positive(), stride: z.int().positive() }).optional(),
+  cycle: z.strictObject({ anchor: z.int(), period: z.int().positive(), stride: z.int().positive(), ordinal: z.int().nonnegative().optional() }).optional(),
 })
   .refine(({ index, count }) => index < count, "Playlist slot is outside the cycle");
 export type PlaylistSlot = z.output<typeof playlistSlot>;

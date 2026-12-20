@@ -296,7 +296,8 @@ channel, unplayable or protected item, or fractional duration prevents conversio
 Converted slots retain their time windows, repeats and padding. Each follows
 its position in the playlist, so reordering items changes playback. If the list
 grows, Cable divides it among fixed slots in order. Repeating schedules
-continue through the new order across cycles. If the list shrinks, it wraps.
+continue through the new order across cycles. Appending, removing or
+reordering lineup entries changes the cycle clock. If the list shrinks, it wraps.
 
 With a scheduler, set `CABLE_EXTENDER_PLAN` and `CABLE_EXTENDER_OWNED` to the
 absolute paths of the JSON roster (`deploymentId`, `channels` keyed by ID with
@@ -306,6 +307,11 @@ its `template` over the roster, skip additions when `recurring` is true, and
 send its `version` as `X-Cable-Channel-Version` on each POST and DELETE.
 Prune owned blocks only at `ownedVersions[id]` (default 1) using `If-Match`.
 Refresh after a conflict.
+
+Adding a repeating lineup suspends the extender, not its saved playlist.
+The lineup can have its own conversion. Removing the last lineup item
+resumes the extender with its previous playlist. `editor-list` shows the
+extender as `active` or `suspended`.
 
 Use `pnpm cable editor-list` with the service’s database settings to find a
 conversion. Retry an interrupted request with the same channel. To undo an

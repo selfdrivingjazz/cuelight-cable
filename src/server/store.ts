@@ -195,6 +195,12 @@ const migrations = [
      conversion_id TEXT NOT NULL REFERENCES editor_conversions(id), block_id TEXT NOT NULL,
      PRIMARY KEY(conversion_id,block_id)
    );`,
+  // An applied extender remains the fallback when a lineup takes over.
+  // Serialize new conversions without locking out that lineup.
+  `DROP INDEX editor_current;
+   CREATE UNIQUE INDEX editor_pending ON editor_conversions(channel_id) WHERE state='pending';
+   CREATE UNIQUE INDEX editor_extender ON editor_conversions(channel_id) WHERE state='applied' AND template IS NOT NULL;
+   CREATE INDEX editor_applied ON editor_conversions(channel_id,playlist_id) WHERE state='applied';`,
 ];
 
 export interface ScreenSettings {
@@ -548,9 +554,8 @@ export class Store {
     });
   }
 
-  /** Release the unique active conversion only after its last source is gone.
-   * An extender overlay is itself a source, even between rolls. Keep the
-   * original snapshot and playlist ID for recovery and audit. */
+  /** Retire an unreferenced schedule but never its suspended extender.
+   * Keep the original snapshot and playlist ID for recovery and audit. */
   reconcileConversion(channelId: string) {
     this.db.prepare(`UPDATE editor_conversions AS e SET state='stale'
       WHERE e.channel_id=? AND e.state='applied' AND e.template IS NULL

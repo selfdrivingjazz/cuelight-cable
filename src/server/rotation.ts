@@ -1,4 +1,4 @@
-import type { Block, Channel, SegmentSource } from "./domain.ts";
+import type { Block, Channel, PlaylistSlot, SegmentSource } from "./domain.ts";
 import type { Store } from "./store.ts";
 
 export type LineupItem = SegmentSource & {
@@ -16,11 +16,36 @@ export function rotationFor(store: Store, channel: Channel): Rotation | undefine
   return JSON.parse(String(row.rotation));
 }
 
+export function cyclePeriod(rotation: Rotation) {
+  return rotation.items.reduce((sum, item) => sum + item.slots * halfHour, 0);
+}
+
 // On append, keep the start of the *current cycle*, not the first cycle:
 // retaining the original anchor would change the phase once cycle length grows.
-export function cycleStart({ anchor, items }: Rotation, at: number) {
-  const cycle = items.reduce((sum, item) => sum + item.slots * halfHour, 0);
-  return anchor + Math.max(0, Math.floor((at - anchor) / cycle)) * cycle;
+export function cycleStart(rotation: Rotation, at: number, period = cyclePeriod(rotation)) {
+  const { anchor } = rotation;
+  return anchor + Math.max(0, Math.floor((at - anchor) / period)) * period;
+}
+
+// Only the projection gets a clock. The stored lineup owns order, lengths and
+// anchor, not a second copy of the cycle from the day the playlist was made.
+// Direct media add time but no playlist positions. After removals, close gaps
+// between surviving offsets for advancing through a resized playlist, while
+// retaining their original order under an explicit lineup reorder.
+function projectCycles({ anchor, items }: Rotation, period: number) {
+  let byPlaylist: Map<string, PlaylistSlot[]> | undefined;
+  for (const { playlistId, slot } of items) {
+    if (!playlistId || !slot) continue;
+    byPlaylist ??= new Map();
+    const slots = byPlaylist.get(playlistId);
+    if (slots) slots.push(slot);
+    else byPlaylist.set(playlistId, [slot]);
+  }
+  if (!byPlaylist) return;
+  for (const slots of byPlaylist.values()) {
+    slots.sort((a, b) => a.index - b.index);
+    for (const [ordinal, slot] of slots.entries()) slot.cycle = { anchor, period, stride: slots.length, ordinal };
+  }
 }
 
 // Skip occupied spans directly; a long legacy schedule must not cause us to
@@ -50,7 +75,9 @@ export function effectiveBlocks(store: Store, channel: Channel, from: number, un
   const rotation = rotationFor(store, channel);
   if (!rotation || !channel.enabled) return booked;
   const { items } = rotation;
-  let start = cycleStart(rotation, from);
+  const period = cyclePeriod(rotation);
+  projectCycles(rotation, period);
+  let start = cycleStart(rotation, from, period);
   const blocks: Block[] = [];
   let pos = 0;
   for (let i = 0; start < until; i++) {

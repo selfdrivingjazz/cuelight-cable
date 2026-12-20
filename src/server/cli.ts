@@ -19,7 +19,10 @@ const dbPath = dbPathFromEnv();
 const store = new Store(dbPath);
 try {
   if (command === "editor-list") {
-    console.log(JSON.stringify(store.db.prepare("SELECT id,channel_id,actor,created_at,playlist_id,state FROM editor_conversions ORDER BY created_at").all()));
+    console.log(JSON.stringify(store.db.prepare(`SELECT e.id,channel_id,actor,e.created_at,playlist_id,state,
+      CASE WHEN state='applied' AND template IS NOT NULL THEN
+        CASE WHEN c.rotation IS NULL THEN 'active' ELSE 'suspended' END END AS extender
+      FROM editor_conversions e LEFT JOIN channels c ON c.id=e.channel_id ORDER BY e.created_at`).all()));
   } else if (command === "editor-restore") {
     restoreEditorPlaylist(store, dir!, extenderFiles());
     console.log(`Restored schedule for conversion ${dir}`);

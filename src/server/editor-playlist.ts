@@ -6,7 +6,7 @@ import type { CuelightClient, CuelightMedia, CuelightPlaylist, PlaylistInput } f
 import { ConflictError, NotFoundError, ValidationError, type Block, type BlockSegment, type Channel, type PlaylistSlot } from "./domain.ts";
 import { audit, scopedChannel } from "./mcp-actions.ts";
 import { playableMedia } from "./presentation.ts";
-import { cycleStart, halfHour, rotationFor, type Rotation } from "./rotation.ts";
+import { cyclePeriod, cycleStart, halfHour, rotationFor, type Rotation } from "./rotation.ts";
 import { blockBody } from "./schemas.ts";
 import type { Store } from "./store.ts";
 
@@ -18,6 +18,7 @@ interface Snapshot {
   blocks: Block[];
   rotation?: Rotation;
   template?: Template;
+  overlay?: Template;
   owned: string[];
   rollers: string[];
 }
@@ -44,6 +45,14 @@ function readTemplate(files: ExtenderFiles, channel: Channel): Template | undefi
   return { anchor, minutes, block: booking };
 }
 
+// The converted template is durable even while a lineup suspends rolling.
+// It owns the fallback independently of any later rotation conversion.
+function extenderOverlay(store: Store, channelId: string): Template | undefined {
+  const row = store.db.prepare(`SELECT template FROM editor_conversions
+    WHERE channel_id=? AND state='applied' AND template IS NOT NULL`).get(channelId);
+  return row && JSON.parse(String(row.template));
+}
+
 function snapshot(store: Store, deployment: string, id: string, files?: ExtenderFiles): Snapshot {
   const channel = scopedChannel(store, deployment, id);
   const blocks = store.listBlocks(id);
@@ -52,7 +61,8 @@ function snapshot(store: Store, deployment: string, id: string, files?: Extender
   const owned = files ? new Set(z.array(z.string()).parse(JSON.parse(readFileSync(files.owned, "utf8")))) : undefined;
   const rollers = store.db.prepare(`SELECT id FROM blocks WHERE channel_id=? AND scheduled_by='roller' AND version=roller_version ORDER BY id`)
     .all(id).map(row => String(row.id));
-  return { channel, blocks, rotation, template, owned: blocks.filter(b => owned?.has(b.id)).map(b => b.id), rollers };
+  return { channel, blocks, rotation, template, overlay: extenderOverlay(store, id),
+    owned: blocks.filter(b => owned?.has(b.id)).map(b => b.id), rollers };
 }
 
 // The scheduler reads this overlay, not a second writable copy of the roster.
@@ -60,18 +70,25 @@ function snapshot(store: Store, deployment: string, id: string, files?: Extender
 export function extenderSource(store: Store, id: string) {
   return store.transaction(() => {
     const channel = store.channel(id);
-    const row = store.db.prepare("SELECT template FROM editor_conversions WHERE channel_id=? AND state='applied'").get(id);
     const owned = store.db.prepare(`SELECT id,version FROM blocks WHERE channel_id=? AND scheduled_by='roller'
       AND version=roller_version AND version>1`).all(id);
     return { version: channel.version, recurring: !!channel.recurring,
-      template: row?.template ? JSON.parse(String(row.template)) as Template : undefined,
+      template: channel.recurring ? undefined : extenderOverlay(store, id),
       ownedVersions: Object.fromEntries(owned.map(b => [b.id, b.version])) };
   });
 }
 
 export function checkRoll(store: Store, block: Block) {
-  const row = store.db.prepare("SELECT template FROM editor_conversions WHERE channel_id=? AND state='applied'").get(block.channelId);
-  if (row && (!row.template || !matches(block, JSON.parse(String(row.template))))) throw changed();
+  const template = extenderOverlay(store, block.channelId);
+  if (template) {
+    if (!matches(block, template)) throw changed();
+    return;
+  }
+  // After removing a lineup, a converted one-off booking can still be
+  // active. Resume only the roster that existed when it was converted.
+  const row = store.db.prepare(`SELECT json_extract(snapshot,'$.template') AS roster
+    FROM editor_conversions WHERE channel_id=? AND state='applied'`).get(block.channelId);
+  if (row && (!row.roster || !matches(block, JSON.parse(String(row.roster))))) throw changed();
 }
 
 function matches(block: Block, template: Template) {
@@ -85,7 +102,7 @@ function matches(block: Block, template: Template) {
 // Rank by first effective airing, not by storage kind. A booking suppresses
 // the whole overlapping slot; jump straight past long bookings rather than
 // expanding every half-hour up to the end of the schedule.
-function playlists({ blocks, rotation, template }: Snapshot, now: number) {
+function playlists({ blocks, rotation, template, overlay = template }: Snapshot, now: number) {
   const first = new Map<string, number>();
   function add(id: string | undefined, at: number) {
     if (!id) return;
@@ -97,8 +114,8 @@ function playlists({ blocks, rotation, template }: Snapshot, now: number) {
     for (const segment of block.segments) add(segment.playlistId, at);
   }
   if (rotation) {
-    const period = rotation.items.reduce((sum, item) => sum + item.slots * halfHour, 0);
-    let start = cycleStart(rotation, now);
+    const period = cyclePeriod(rotation);
+    let start = cycleStart(rotation, now, period);
     for (const item of rotation.items) {
       const duration = item.slots * halfHour;
       if (item.playlistId) {
@@ -112,16 +129,18 @@ function playlists({ blocks, rotation, template }: Snapshot, now: number) {
       }
       start += duration;
     }
-  } else if (template) {
-    const next = Math.max(now, Date.parse(template.anchor), blocks.length ? Date.parse(blocks.at(-1)!.endsAt) : 0);
-    for (const segment of template.block.segments) add(segment.playlistId, next);
+  } else if (overlay) {
+    const next = Math.max(now, Date.parse(overlay.anchor), blocks.length ? Date.parse(blocks.at(-1)!.endsAt) : 0);
+    for (const segment of overlay.block.segments) add(segment.playlistId, next);
   }
   // Keep historical-only references in booking order, behind live programming.
   return [...first.keys()].sort((a, b) => first.get(a)! - first.get(b)!);
 }
 
 async function planConversion(source: Snapshot, client: CuelightClient, signal: AbortSignal, id: string) {
-  const { channel, blocks, rotation, template, owned, rollers } = source;
+  const { channel, blocks, rotation, owned, rollers } = source;
+  // Do not claim a converted extender's roster again for a new lineup.
+  const template = source.overlay ? undefined : source.template;
   if (!channel.enabled || (!rotation && !blocks.length && !template)) throw invalid("Choose a channel with scheduled media");
   const plan: Plan = { input: { name: `${channel.number} · ${channel.name} · ${id.slice(0, 8)}`, items: [] }, rotation: [], blocks: {} };
   const media = new Map<string, CuelightMedia | undefined>();
@@ -148,10 +167,8 @@ async function planConversion(source: Snapshot, client: CuelightClient, signal: 
     return result;
   }
   if (rotation) {
-    const cycle = { anchor: rotation.anchor, period: rotation.items.reduce((total, item) => total + item.slots * halfHour, 0),
-      stride: rotation.items.length };
     for (const item of rotation.items) {
-      const [slot] = await append({ title: item.title, segments: [item] }, item.slots * halfHour / 1000, cycle);
+      const [slot] = await append({ title: item.title, segments: [item] }, item.slots * halfHour / 1000);
       plan.rotation.push(slot!);
     }
   }
@@ -194,26 +211,22 @@ export async function prepareEditorPlaylist(store: Store, client: CuelightClient
   actor: Actor, signal: AbortSignal, files?: ExtenderFiles) {
   const { db } = store;
   const read = () => snapshot(store, deployment, channelId, files);
-  const current = db.prepare(`SELECT id,state,CASE WHEN state='pending' THEN snapshot END AS snapshot,
-    CASE WHEN state='pending' THEN request END AS request,playlist_id,template FROM editor_conversions
-    WHERE channel_id=? AND state IN ('pending','applied')`);
+  const pending = db.prepare("SELECT id,snapshot,request FROM editor_conversions WHERE channel_id=? AND state='pending'");
   const initial = store.transaction(() => {
     const source = read();
     // Also reconcile records left by earlier writers that removed the last
     // playlist reference without retiring the associated conversion.
     store.reconcileConversion(channelId);
-    const row = current.get(channelId);
-    const effective = row?.template ? { ...source, template: JSON.parse(String(row.template)) as Template } : source;
-    const ids = playlists(effective, Date.now());
-    if (ids.length) {
-      audit(store, actor, deployment, op, "ok", { after: source.channel, playlistId: ids[0],
-        conversionId: row && row.playlist_id === ids[0] ? String(row.id) : undefined });
-      return { ids };
-    }
-    if (row?.state === "applied") throw changed();
+    const row = pending.get(channelId);
+    const ids = playlists(source, Date.now());
     if (row && row.snapshot !== JSON.stringify(source)) {
       db.prepare("UPDATE editor_conversions SET state='stale' WHERE id=?").run(row.id!);
-      return { stale: true };
+      if (!ids.length) return { stale: true };
+    }
+    if (ids.length) {
+      const owner = db.prepare("SELECT id FROM editor_conversions WHERE channel_id=? AND playlist_id=? AND state='applied'").get(channelId, ids[0]!);
+      audit(store, actor, deployment, op, "ok", { after: source.channel, playlistId: ids[0], conversionId: owner && String(owner.id) });
+      return { ids };
     }
     return { source, row };
   });
@@ -228,7 +241,7 @@ export async function prepareEditorPlaylist(store: Store, client: CuelightClient
     // async work inside SQLite transactions; check the entire membership as
     // well as versions, since creating a block does not bump its channel.
     store.transaction(() => {
-      const concurrent = current.get(channelId);
+      const concurrent = pending.get(channelId);
       if (concurrent?.snapshot === saved) {
         id = String(concurrent.id);
         plan = JSON.parse(String(concurrent.request));
@@ -258,8 +271,8 @@ export async function prepareEditorPlaylist(store: Store, client: CuelightClient
   }
   signal.throwIfAborted();
   const applied = store.transaction(() => {
-    const active = current.get(channelId);
-    if (active?.id !== id || active.playlist_id !== playlistId) throw changed();
+    const active = db.prepare("SELECT state,playlist_id FROM editor_conversions WHERE id=? AND state IN ('pending','applied')").get(id);
+    if (active?.playlist_id !== playlistId) throw changed();
     if (active.state === "applied") return true;
     if (JSON.stringify(read()) !== saved) {
       db.prepare("UPDATE editor_conversions SET state='stale' WHERE id=?").run(id);

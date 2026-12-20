@@ -85,10 +85,16 @@ async function lab() {
       cuts: occurrences.map(({ itemId, itemPosition, occurrence, ...cut }) => cut) };
   }
   return { get store() { return store; }, deployment, channel, files, fake, prepare, playback, scheduler,
-    async lineup(input: { mediaId: string } | { itemId: string }) {
+    async rotationTitles(count: number) {
+      const { anchor } = rotationFor(store, store.channel(channelId))!;
+      const offset = (anchor - start) / halfHour;
+      const { cuts } = await playback(offset, offset + count);
+      return cuts.filter(c => c.kind === "program" && (Date.parse(c.startsAt) - anchor) % halfHour === 0).map(c => c.title);
+    },
+    async lineup(input: { mediaId: string; title?: string } | { itemId: string } | { order: string[] }) {
       const remove = "itemId" in input;
       const response = await app.request(`/api/channels/${channelId}/lineup${remove ? `/${input.itemId}` : ""}`, {
-        method: remove ? "DELETE" : "POST", body: remove ? undefined : JSON.stringify(input),
+        method: remove ? "DELETE" : "order" in input ? "PUT" : "POST", body: remove ? undefined : JSON.stringify(input),
         headers: { Authorization: "Bearer editor", "Content-Type": "application/json",
           "If-Match": `"v${store.channel(channelId).version}"` },
       });
@@ -139,6 +145,36 @@ it("visits every new playlist position across turns despite independent bookings
   for (const position of [3, 4]) playlist.items.push({ ...playlist.items[0]!, id: randomUUID(), position, title: `New ${position}` });
   const cuts = (await l.playback(0, 8)).cuts.filter(c => c.kind === "program" && (Date.parse(c.startsAt) - start) % halfHour === 0);
   expect(cuts.map(c => c.title)).toEqual(["Loop", "Special", "New 3", "New 4", "Loop", "Special", "New 3", "New 4"]);
+});
+
+it("advances a resized playlist once per effective turn after append, reorder and removal of a media slot", async () => {
+  const l = await lab();
+  const first = await l.lineup({ mediaId: a });
+  const { playlistIds } = await l.prepare();
+  const updated = await l.lineup({ mediaId: b });
+  const second = updated.lineup[1].id;
+  const playlist = l.fake.playlists.get(playlistIds[0]!)!;
+  playlist.items.push({ ...playlist.items[0]!, id: randomUUID(), position: 2, title: "Added" });
+  expect(await l.rotationTitles(8)).toEqual(["A", "B", "Added", "B", "A", "B", "Added", "B"]);
+  await l.lineup({ order: [second, first.lineup[0].id] });
+  l.restart();
+  expect(await l.rotationTitles(4)).toEqual(["B", "A", "B", "Added"]);
+  await l.lineup({ itemId: second });
+  expect(await l.rotationTitles(4)).toEqual(["A", "Added", "A", "Added"]);
+});
+
+it("closes holes in playlist advancement when a converted slot is removed without losing reordered positions", async () => {
+  const l = await lab();
+  await l.lineup({ mediaId: a });
+  await l.lineup({ mediaId: b });
+  const { lineup } = await l.lineup({ mediaId: a, title: "Third" });
+  const { playlistIds } = await l.prepare();
+  await l.lineup({ itemId: lineup[1].id });
+  await l.lineup({ order: [lineup[2].id, lineup[0].id] });
+  expect(await l.rotationTitles(4)).toEqual(["Third", "A", "Third", "A"]);
+  const playlist = l.fake.playlists.get(playlistIds[0]!)!;
+  playlist.items.push({ ...playlist.items[0]!, id: randomUUID(), position: 4, title: "Added" });
+  expect(await l.rotationTitles(4)).toEqual(["B", "A", "Added", "Third"]);
 });
 
 it("retires a replaced lineup transactionally and preserves the previous conversion snapshot", async () => {
@@ -197,6 +233,71 @@ it("discovers the converted extender template on retry before its first booking"
   expect(l.conversion().state).toBe("applied");
   restoreEditorPlaylist(l.store, String(l.conversion().id), l.files);
   expect(await (await l.scheduler(`channels/${l.channel.id}/extender`)).json()).not.toHaveProperty("template");
+});
+
+it("resumes only the original roster when a lineup leaves converted one-off bookings behind", async () => {
+  const l = await lab();
+  const channelId = l.channel.id;
+  const path = `channels/${channelId}/blocks`;
+  const template = { anchor: at(0), minutes: 30, block: { title: "Regular", segments: [{ mediaId: a, repeat: "fill" }] } };
+  writeFileSync(l.files.plan, JSON.stringify({ deploymentId: l.deployment.id, channels: { [channelId]: template } }));
+  const { lineup } = await l.lineup({ mediaId: a });
+  const booking = l.book(0, { mediaId: b });
+  const result = await l.prepare();
+  const { version } = await l.lineup({ itemId: lineup[0].id });
+  const body = { ...template.block, startsAt: at(1), endsAt: at(2) };
+  expect((await l.scheduler(path, "POST", version, { ...body, segments: [{ mediaId: b }] })).status).toBe(409);
+  expect((await l.scheduler(path, "POST", version, body)).status).toBe(201);
+  expect(l.store.block(booking.id).segments[0]!.playlistId).toBe(result.playlistIds[0]);
+  await expect(l.prepare()).resolves.toEqual(result);
+});
+
+it.each([false, true])("suspends a converted extender, converts a new lineup and resumes the original overlay (prune=%s)", async prune => {
+  const l = await lab();
+  const channelId = l.channel.id;
+  const path = `channels/${channelId}`;
+  const template = { anchor: at(0), minutes: 30, block: { title: "Regular", segments: [{ mediaId: a, repeat: "fill" }] } };
+  writeFileSync(l.files.plan, JSON.stringify({ deploymentId: l.deployment.id, channels: { [channelId]: template } }));
+  const first = await l.prepare();
+  const original = l.conversion();
+  const overlay = await (await l.scheduler(`${path}/extender`)).json() as { version: number; template: { block: object } };
+  const body = { ...overlay.template.block, startsAt: at(1), endsAt: at(2) };
+  let old: { id: string; version: number } | undefined;
+  if (prune) {
+    const added = await l.scheduler(`${path}/blocks`, "POST", overlay.version, body);
+    expect(added.status).toBe(201);
+    old = await added.json() as { id: string; version: number };
+    writeFileSync(l.files.owned, JSON.stringify([old.id]));
+  }
+  const { lineup, version } = await l.lineup({ mediaId: b });
+  expect(await (await l.scheduler(`${path}/extender`)).json()).toEqual({ version, recurring: true, ownedVersions: {} });
+  expect((await l.scheduler(`${path}/blocks`, "POST", overlay.version, body)).status).toBe(403);
+  if (old) {
+    expect((await l.scheduler(`blocks/${old.id}`, "DELETE", version, undefined, old.version)).status).toBe(204);
+    writeFileSync(l.files.owned, "[]");
+  }
+  const active = await l.prepare();
+  expect(active.playlistIds).not.toEqual(first.playlistIds);
+  l.restart();
+  await expect(l.prepare()).resolves.toEqual(active);
+  expect(await l.rotationTitles(2)).toEqual(["B", "B"]);
+  const converted = l.store.db.prepare("SELECT id FROM editor_conversions WHERE playlist_id=?").get(active.playlistIds[0]!)!;
+  expect(() => restoreEditorPlaylist(l.store, String(original.id), l.files)).toThrow("changed");
+  restoreEditorPlaylist(l.store, String(converted.id), l.files);
+  expect(await l.rotationTitles(2)).toEqual(["B", "B"]);
+  await l.prepare();
+  const retired = l.store.channel(channelId);
+  const disabled = l.store.updateChannel(channelId, retired.version, { ...retired, enabled: false });
+  expect((await l.scheduler(`${path}/extender`)).status).toBe(403);
+  l.store.updateChannel(channelId, disabled.version, { ...disabled, enabled: true });
+  const resumed = await l.lineup({ itemId: lineup[0].id });
+  expect(l.store.db.prepare("SELECT state,snapshot FROM editor_conversions WHERE id=?").get(original.id!))
+    .toEqual({ state: "applied", snapshot: original.snapshot });
+  await expect(l.prepare()).resolves.toEqual(first);
+  expect(await (await l.scheduler(`${path}/extender`)).json()).toMatchObject({ version: resumed.version, recurring: false, template: overlay.template });
+  expect((await l.scheduler(`${path}/blocks`, "POST", overlay.version, body)).status).toBe(409);
+  expect((await l.scheduler(`${path}/blocks`, "POST", resumed.version, body)).status).toBe(201);
+  expect(l.store.listBlocks(channelId)[0]!.segments[0]!.playlistId).toBe(first.playlistIds[0]);
 });
 
 it("returns ordered distinct playlists from mixed schedules only for the signed service and subject", async () => {

@@ -447,7 +447,9 @@ export function createApp({ store, cuelight, catalog, publicUrl, distDir, access
       const id = c.req.param("id");
       const { channelId } = store.block(id);
       if (schedulerWrite(c, channelId)) {
-        store.db.prepare(`INSERT INTO editor_pruned SELECT id,? FROM editor_conversions WHERE channel_id=? AND state='applied'`).run(id, channelId);
+        store.db.prepare(`INSERT INTO editor_pruned SELECT id,? FROM editor_conversions
+          WHERE channel_id=? AND state='applied' AND playlist_id IN
+          (SELECT playlist_id FROM block_segments WHERE block_id=?)`).run(id, channelId, id);
       }
       store.deleteBlock(id, ifMatch(c));
     });
