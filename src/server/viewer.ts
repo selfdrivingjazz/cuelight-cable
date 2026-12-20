@@ -175,7 +175,7 @@ export function createViewer(options: ViewerOptions) {
   const clients = new Map<string, { since: number; requests: number; streams: number }>();
   async function route(req: IncomingMessage, res: ServerResponse) {
     const target = req.url!;
-    const path = /^\/\?ch=[^&]{0,256}$/.test(target) ? "/" : target;
+    const path = /^\/\?ch=([0-9]{1,4}|[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})$/.test(target) ? "/" : target;
     const method = req.method;
     res.setHeader("Cache-Control", "private, no-store");
     res.setHeader("X-Content-Type-Options", "nosniff");

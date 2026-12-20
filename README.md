@@ -177,8 +177,8 @@ the network; never expose it to the Internet.
 On a dedicated host, restrict source networks to the LAN and overwrite
 `X-Real-IP` from the socket peer. Forward only query-free GET/HEAD for `/`,
 `/assets/*`, `/skins/*`, `/viewer/presentation` and `/viewer/media/<id>/content`
-to 4191, except that `/` also accepts a single `ch` parameter (up to 256
-characters). Preserve cookies and byte ranges. Deny everything else, omit request
+to 4191, except that `/` also accepts a single `ch` parameter (one to four
+digits or a channel UUID). Preserve cookies and byte ranges. Deny everything else, omit request
 URLs and headers from logs, and never fall back to the editor or control.
 Use a dedicated hostname: cookies are not scoped to ports.
 

@@ -114,12 +114,16 @@ it("reads the compressed guide on Cable's Fetch-blocked default port without fol
 
 it("serves only exact paths and methods; no private fallthrough", async () => {
   const { get, state } = await station();
-  expect(await (await get("/")).text()).toBe("guide");
   const root = await get("/");
-  for (const path of ["/?ch=66", "/?ch=channel-1", "/?ch=", "/?ch=not%20valid"]) {
+  expect(await root.text()).toBe("guide");
+  const id = "d0fe4f53-b401-49aa-9d96-46b5625470fe";
+  for (const path of ["/?ch=1", "/?ch=66", "/?ch=9999", `/?ch=${id}`]) {
     const page = await get(path);
     expect(await page.text()).toBe("guide");
     expect(page.headers.get("content-security-policy")).toBe(root.headers.get("content-security-policy"));
+  }
+  for (const value of ["", "10000", "<", "%00", "/", "%20", "channel-1", id.slice(1), id + "0", "a".repeat(36)]) {
+    expect((await get(`/?ch=${value}`)).status, value).toBe(404);
   }
   for (const path of ["/?ch=66&deployment=other", "/?ch=1&ch=2", `${presentation}?ch=66`, `${video}?ch=66`]) {
     expect((await get(path)).status, path).toBe(404);

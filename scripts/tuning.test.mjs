@@ -193,10 +193,14 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
       const origin = server.resolvedUrls.local[0];
       await page.route(`${origin}?ch=*`, async route => route.fulfill({ response: await route.fetch({ url: `${origin}guide/` }) }));
       await page.route("https://forecast.test/", route => route.fulfill({ contentType: "text/html", body: "Forecast" }));
-      const schedule = { ...lineup, channels: [channels[0], { ...channels[1], number: 66 }] };
+      const id = "d0fe4f53-b401-49aa-9d96-46b5625470fe";
+      const schedule = {
+        ...lineup, channels: [channels[0], { ...channels[1], number: 66, id }],
+        occurrences: lineup.occurrences.map(item => item.channelId === "Forecast" ? { ...item, channelId: id } : item),
+      };
       await page.route("**/viewer/presentation", route => route.fulfill({ json: schedule }));
       const viewer = state => page.locator(`[data-mode="viewer"][data-runtime-state="${state}"]`);
-      for (const ch of ["66", "Forecast"]) {
+      for (const ch of ["66", id]) {
         await page.goto(`${origin}?ch=${ch}`);
         await viewer("player-ready").locator(".player-viewport iframe").waitFor();
         await page.keyboard.press("PageUp");
@@ -206,9 +210,9 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
         await page.keyboard.press("g");
         await viewer("ready").waitFor();
       }
-      await page.goto(`${origin}?ch=unknown`);
+      await page.goto(`${origin}?ch=9999`);
       await viewer("ready").waitFor();
-      schedule.occurrences = lineup.occurrences.filter(item => item.channelId !== "Forecast");
+      schedule.occurrences = schedule.occurrences.filter(item => item.channelId !== id);
       await page.goto(`${origin}?ch=66`);
       await viewer("ready").waitFor();
       schedule.occurrences = [];
