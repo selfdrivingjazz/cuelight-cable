@@ -379,7 +379,8 @@ async function resolveRuns(resolve: Resolve, playlist: CuelightCatalog["playlist
           // Advance through the new order across successive turns. Packing two
           // full-length items into a padded slot would replace both by filler.
           const turn = Math.floor((Date.parse(block.startsAt) - cycle.anchor) / cycle.period);
-          const position = (index + (turn % n) * count) % n;
+          // One-off bookings have playlist positions but consume no recurring slots.
+          const position = (index + (turn % n) * cycle.stride) % n;
           selected = [selected[(position + n) % n]!];
         } else if (n <= count) selected = [selected[index % n]!];
         else selected = selected.slice(Math.floor(index * n / count), Math.floor((index + 1) * n / count));

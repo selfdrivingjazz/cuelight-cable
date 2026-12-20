@@ -6,7 +6,7 @@ import type { CuelightClient, CuelightMedia, CuelightPlaylist, PlaylistInput } f
 import { ConflictError, NotFoundError, ValidationError, type Block, type BlockSegment, type Channel, type PlaylistSlot } from "./domain.ts";
 import { audit, scopedChannel } from "./mcp-actions.ts";
 import { playableMedia } from "./presentation.ts";
-import { halfHour, rotationFor, type Rotation } from "./rotation.ts";
+import { cycleStart, halfHour, rotationFor, type Rotation } from "./rotation.ts";
 import { blockBody } from "./schemas.ts";
 import type { Store } from "./store.ts";
 
@@ -82,13 +82,42 @@ function matches(block: Block, template: Template) {
     seekPolicy === source.seekPolicy && same(segments, source.segments) && same(padding, source.padding) && same(audioBed, source.audioBed);
 }
 
-function playlists({ blocks, rotation, template }: Snapshot) {
-  const ids = new Set<string>();
-  const add = (source: BlockSegment) => { if (source.playlistId) ids.add(source.playlistId); };
-  for (const block of blocks) block.segments.forEach(add);
-  rotation?.items.forEach(add);
-  if (!rotation) template?.block.segments.forEach(add);
-  return [...ids];
+// Rank by first effective airing, not by storage kind. A booking suppresses
+// the whole overlapping slot; jump straight past long bookings rather than
+// expanding every half-hour up to the end of the schedule.
+function playlists({ blocks, rotation, template }: Snapshot, now: number) {
+  const first = new Map<string, number>();
+  function add(id: string | undefined, at: number) {
+    if (!id) return;
+    const previous = first.get(id);
+    if (previous === undefined || previous > at) first.set(id, at);
+  }
+  for (const block of blocks) {
+    const at = Date.parse(block.endsAt) <= now ? Number.MAX_SAFE_INTEGER : Date.parse(block.startsAt);
+    for (const segment of block.segments) add(segment.playlistId, at);
+  }
+  if (rotation) {
+    const period = rotation.items.reduce((sum, item) => sum + item.slots * halfHour, 0);
+    let start = cycleStart(rotation, now);
+    for (const item of rotation.items) {
+      const duration = item.slots * halfHour;
+      if (item.playlistId) {
+        let at = start + (start + duration <= now ? period : 0);
+        for (const block of blocks) {
+          if (Date.parse(block.startsAt) >= at + duration) break;
+          const end = Date.parse(block.endsAt);
+          if (end > at) at += Math.ceil((end - at) / period) * period;
+        }
+        add(item.playlistId, at);
+      }
+      start += duration;
+    }
+  } else if (template) {
+    const next = Math.max(now, Date.parse(template.anchor), blocks.length ? Date.parse(blocks.at(-1)!.endsAt) : 0);
+    for (const segment of template.block.segments) add(segment.playlistId, next);
+  }
+  // Keep historical-only references in booking order, behind live programming.
+  return [...first.keys()].sort((a, b) => first.get(a)! - first.get(b)!);
 }
 
 async function planConversion(source: Snapshot, client: CuelightClient, signal: AbortSignal, id: string) {
@@ -119,14 +148,15 @@ async function planConversion(source: Snapshot, client: CuelightClient, signal: 
     return result;
   }
   if (rotation) {
-    const cycle = { anchor: rotation.anchor, period: rotation.items.reduce((total, item) => total + item.slots * halfHour, 0) };
+    const cycle = { anchor: rotation.anchor, period: rotation.items.reduce((total, item) => total + item.slots * halfHour, 0),
+      stride: rotation.items.length };
     for (const item of rotation.items) {
       const [slot] = await append({ title: item.title, segments: [item] }, item.slots * halfHour / 1000, cycle);
       plan.rotation.push(slot!);
     }
   }
   const scheduled = new Set([...owned, ...rollers]);
-  const cadence = template && { anchor: Date.parse(template.anchor), period: template.minutes * 60_000 };
+  const cadence = template && { anchor: Date.parse(template.anchor), period: template.minutes * 60_000, stride: template.block.segments.length };
   for (const block of blocks) {
     // Only copies of a known extender cycle share offsets. Equal authored
     // items (including adjacent duplicates) are independent playlist entries.
@@ -165,14 +195,19 @@ export async function prepareEditorPlaylist(store: Store, client: CuelightClient
   const { db } = store;
   const read = () => snapshot(store, deployment, channelId, files);
   const current = db.prepare(`SELECT id,state,CASE WHEN state='pending' THEN snapshot END AS snapshot,
-    CASE WHEN state='pending' THEN request END AS request,playlist_id FROM editor_conversions
+    CASE WHEN state='pending' THEN request END AS request,playlist_id,template FROM editor_conversions
     WHERE channel_id=? AND state IN ('pending','applied')`);
   const initial = store.transaction(() => {
     const source = read();
-    const ids = playlists(source);
+    // Also reconcile records left by earlier writers that removed the last
+    // playlist reference without retiring the associated conversion.
+    store.reconcileConversion(channelId);
     const row = current.get(channelId);
+    const effective = row?.template ? { ...source, template: JSON.parse(String(row.template)) as Template } : source;
+    const ids = playlists(effective, Date.now());
     if (ids.length) {
-      audit(store, actor, deployment, op, "ok", { after: source.channel, playlistId: ids[0], conversionId: row && String(row.id) });
+      audit(store, actor, deployment, op, "ok", { after: source.channel, playlistId: ids[0],
+        conversionId: row && row.playlist_id === ids[0] ? String(row.id) : undefined });
       return { ids };
     }
     if (row?.state === "applied") throw changed();

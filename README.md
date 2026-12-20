@@ -289,7 +289,8 @@ schedule automation to append blocks and prune its own unedited, expired ones.
 For `editor_prepare`, set `editorService` on the grant to the exact signed
 `via`, e.g. `service:editor`. Only delegated members and organizers with
 numeric subjects can call it. Pass `{channelId}`. The result is `{playlistIds}`
-in schedule order. A mixed schedule keeps its existing playlists. An empty
+in airing order, starting with the current slot and listing past bookings
+last. A mixed schedule keeps its existing playlists. An empty
 channel, unplayable or protected item, or fractional duration prevents conversion.
 
 Converted slots retain their time windows, repeats and padding. Each follows
@@ -311,7 +312,8 @@ conversion. Retry an interrupted request with the same channel. To undo an
 applied conversion, run `pnpm cable editor-restore <conversion-id>` with the
 same roster settings. Restore includes subsequent rolls and skips expired
 blocks pruned by the scheduler. It refuses intervening channel, booking or
-template edits. The playlist remains in the library.
+template edits. Removing the last reference to a converted playlist marks
+its conversion `stale`. The snapshot and playlist remain available.
 
 ## Authoring
 

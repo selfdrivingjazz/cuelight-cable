@@ -523,6 +523,7 @@ export class Store {
         WHERE id = ? AND version = ?`).run(input.title, input.startsAt, input.endsAt, toJson(input.padding), input.seekPolicy ?? null, toJson(input.audioBed), this.stamp(), id, expectedVersion));
       this.db.prepare("DELETE FROM block_segments WHERE block_id = ?").run(id);
       this.writeSegments(id, input);
+      if (current.segments.some(s => s.playlistId)) this.reconcileConversion(current.channelId);
       return this.block(id);
     });
   }
@@ -540,7 +541,23 @@ export class Store {
   }
 
   deleteBlock(id: string, expectedVersion: number) {
-    this.versioned("blocks", id, expectedVersion, () => this.db.prepare("DELETE FROM blocks WHERE id = ? AND version = ?").run(id, expectedVersion));
+    this.transaction(() => {
+      const block = this.block(id);
+      this.versioned("blocks", id, expectedVersion, () => this.db.prepare("DELETE FROM blocks WHERE id = ? AND version = ?").run(id, expectedVersion));
+      if (block.segments.some(s => s.playlistId)) this.reconcileConversion(block.channelId);
+    });
+  }
+
+  /** Release the unique active conversion only after its last source is gone.
+   * An extender overlay is itself a source, even between rolls. Keep the
+   * original snapshot and playlist ID for recovery and audit. */
+  reconcileConversion(channelId: string) {
+    this.db.prepare(`UPDATE editor_conversions AS e SET state='stale'
+      WHERE e.channel_id=? AND e.state='applied' AND e.template IS NULL
+        AND NOT EXISTS (SELECT 1 FROM channels c, json_each(c.rotation,'$.items') item
+          WHERE c.id=e.channel_id AND json_extract(item.value,'$.playlistId')=e.playlist_id)
+        AND NOT EXISTS (SELECT 1 FROM blocks b JOIN block_segments s ON s.block_id=b.id
+          WHERE b.channel_id=e.channel_id AND s.playlist_id=e.playlist_id)`).run(channelId);
   }
 
   // Program entries

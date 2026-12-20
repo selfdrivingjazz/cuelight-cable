@@ -189,6 +189,7 @@ export async function executeChannel(ctx: Context, deployment: string, actor: Ac
       const now = Date.now();
       const anchor = added && rotation ? cycleStart(rotation, now) : Math.floor(now / halfHour) * halfHour;
       db.prepare("UPDATE channels SET rotation = ? WHERE id = ?").run(ordered.length ? JSON.stringify({ anchor, items: ordered }) : null, id);
+      if (op === "lineup_remove") store.reconcileConversion(id);
     }
     snapshot();
     const after = store.updateChannel(id, version, updated);

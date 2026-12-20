@@ -85,6 +85,16 @@ async function lab() {
       cuts: occurrences.map(({ itemId, itemPosition, occurrence, ...cut }) => cut) };
   }
   return { get store() { return store; }, deployment, channel, files, fake, prepare, playback, scheduler,
+    async lineup(input: { mediaId: string } | { itemId: string }) {
+      const remove = "itemId" in input;
+      const response = await app.request(`/api/channels/${channelId}/lineup${remove ? `/${input.itemId}` : ""}`, {
+        method: remove ? "DELETE" : "POST", body: remove ? undefined : JSON.stringify(input),
+        headers: { Authorization: "Bearer editor", "Content-Type": "application/json",
+          "If-Match": `"v${store.channel(channelId).version}"` },
+      });
+      expect(response.status).toBe(200);
+      return JSON.parse(await response.text());
+    },
     restart() { store.close(); store = new Store(path); app = connect(); },
     duringCreate(hook: () => Response | undefined) { onCreate = hook; },
     conversion() { return store.db.prepare("SELECT * FROM editor_conversions").get()!; },
@@ -117,6 +127,76 @@ it("preserves a full nonuniform rotation through rollover, bookings, breaks and 
   expect(rotationFor(store, store.channel(channel.id))).toEqual(rotation);
   expect(await l.playback(0, 12)).toEqual(before);
   expect(store.channel(channel.id).version).toBe(3);
+});
+
+it("visits every new playlist position across turns despite independent bookings", async () => {
+  const l = await lab();
+  const rotation = { anchor: start, items: [{ mediaId: a, id: randomUUID(), title: "Loop", slots: 1, author: "owner" }] };
+  l.store.db.prepare("UPDATE channels SET rotation=? WHERE id=?").run(JSON.stringify(rotation), l.channel.id);
+  l.book(8, { mediaId: b, title: "Special" });
+  const { playlistIds } = await l.prepare();
+  const playlist = l.fake.playlists.get(playlistIds[0]!)!;
+  for (const position of [3, 4]) playlist.items.push({ ...playlist.items[0]!, id: randomUUID(), position, title: `New ${position}` });
+  const cuts = (await l.playback(0, 8)).cuts.filter(c => c.kind === "program" && (Date.parse(c.startsAt) - start) % halfHour === 0);
+  expect(cuts.map(c => c.title)).toEqual(["Loop", "Special", "New 3", "New 4", "Loop", "Special", "New 3", "New 4"]);
+});
+
+it("retires a replaced lineup transactionally and preserves the previous conversion snapshot", async () => {
+  const l = await lab();
+  const first = await l.lineup({ mediaId: a });
+  const original = await l.prepare();
+  const record = l.conversion();
+  await l.lineup({ itemId: first.lineup[0].id });
+  expect(l.conversion()).toMatchObject({ id: record.id, state: "stale", snapshot: record.snapshot, playlist_id: original.playlistIds[0] });
+  await l.lineup({ mediaId: b });
+  const replacement = await l.prepare();
+  expect(replacement.playlistIds).not.toEqual(original.playlistIds);
+  expect(l.fake.playlists.get(replacement.playlistIds[0]!)!.items.map(item => item.mediaId)).toEqual([b]);
+  await expect(l.prepare()).resolves.toEqual(replacement);
+  expect(() => restoreEditorPlaylist(l.store, String(record.id), l.files)).toThrow("not applied");
+});
+
+it("keeps the conversion until its last booking disappears, then allows a new conversion", async () => {
+  const l = await lab();
+  const first = l.book(0, { mediaId: a });
+  const last = l.book(1, { mediaId: b });
+  const original = await l.prepare();
+  l.store.updateBlock(first.id, 2, { ...first, segments: [{ mediaId: b }] });
+  expect(l.conversion().state).toBe("applied");
+  await expect(l.prepare()).resolves.toEqual(original);
+  l.store.deleteBlock(last.id, 2);
+  expect(l.conversion().state).toBe("stale");
+  expect((await l.prepare()).playlistIds).not.toEqual(original.playlistIds);
+});
+
+it("prefers the on-air rotation over past and future bookings and respects an overlapping override", async () => {
+  const l = await lab();
+  const [past, next, current, later] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()] as const;
+  const now = Date.now();
+  const rotation = { anchor: now - 1.5 * halfHour, items: [next, current].map(playlistId =>
+    ({ playlistId, title: "Regular", slots: 1, id: randomUUID(), author: "owner" })) };
+  l.store.db.prepare("UPDATE channels SET rotation=? WHERE id=?").run(JSON.stringify(rotation), l.channel.id);
+  l.book(0, { playlistId: past });
+  const booking = (offset: number) => l.store.createBlock(l.channel.id, parseBlockInput({ playlistId: later,
+    startsAt: new Date(now + offset * halfHour).toISOString(), endsAt: new Date(now + (offset + 1) * halfHour).toISOString() }));
+  booking(3);
+  await expect(l.prepare()).resolves.toEqual({ playlistIds: [current, next, later, past] });
+  booking(-0.5);
+  await expect(l.prepare()).resolves.toEqual({ playlistIds: [later, next, current, past] });
+});
+
+it("discovers the converted extender template on retry before its first booking", async () => {
+  const l = await lab();
+  const template = { anchor: at(0), minutes: 30, block: { title: "Next roll", segments: [{ mediaId: a, repeat: "fill" }] } };
+  writeFileSync(l.files.plan, JSON.stringify({ deploymentId: l.deployment.id, channels: { [l.channel.id]: template } }));
+  const result = await l.prepare();
+  l.restart();
+  await expect(l.prepare()).resolves.toEqual(result);
+  expect(l.fake.requests.filter(r => r.startsWith("POST"))).toHaveLength(1);
+  expect(l.store.listBlocks(l.channel.id)).toEqual([]);
+  expect(l.conversion().state).toBe("applied");
+  restoreEditorPlaylist(l.store, String(l.conversion().id), l.files);
+  expect(await (await l.scheduler(`channels/${l.channel.id}/extender`)).json()).not.toHaveProperty("template");
 });
 
 it("returns ordered distinct playlists from mixed schedules only for the signed service and subject", async () => {
