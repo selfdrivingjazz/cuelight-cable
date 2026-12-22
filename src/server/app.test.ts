@@ -160,11 +160,16 @@ describe("Cable server", () => {
       expect((await start(2)).status).toBe(200);
       pending.resolve();
       expect((await older).status).toBe(409);
-      const signalId = randomUUID();
+      const ledger = [
+        { id: randomUUID(), result: "ignored", channelId: null, causal: false, at: Date.now() },
+        { id: randomUUID(), result: "accepted", channelId: channel.id, causal: true, at: Date.now() },
+      ];
       const save = (seq: number, channelId: string | null) => call("PUT", path,
-        { boot: 2, seq, channelId, signalId, causal: true }, headers);
+        { boot: 2, seq, channelId, ledger }, headers);
       expect((await save(2, channel.id)).status).toBe(204);
-      expect((await start(2)).body).toEqual({ channelId: channel.id, signalId, causal: true });
+      expect((await start(2)).body).toEqual({ channelId: channel.id, ledger });
+      expect((await call("PUT", path, { boot: 2, seq: 3, channelId: null,
+        ledger: Array.from({ length: 33 }, () => ({ ...ledger[0], id: randomUUID() })) }, headers)).status).toBe(400);
       expect((await save(1, null)).status).toBe(409);
       expect((await save(2, channel.id)).status).toBe(204);
       expect((await save(3, null)).status).toBe(204);
@@ -173,7 +178,7 @@ describe("Cable server", () => {
       expect(store.startScreen(id, "other", 1).channelId).toBeNull();
       expect((await start(3)).body.channelId).toBe(channel.id);
       expect((await save(5, null)).status).toBe(409);
-      expect((await start(4)).body.channelId).toBe(channel.id);
+      expect((await start(4)).body).toEqual({ channelId: channel.id, ledger });
       expect(store.screen(id, "node-1").version).toBe(0);
       store.deleteChannel(channel.id, channel.version);
       expect((await start(5)).body.channelId).toBeNull();

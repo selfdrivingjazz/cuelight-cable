@@ -36,11 +36,7 @@ interface PendingTune {
 export function useTuning(app: CuelightApp | undefined, state: RuntimeState, apply: (action: GlobalRemoteAction) => void,
   onAuthError: () => void, revalidate: (signal: AbortSignal) => Promise<Presentation | undefined>) {
   const [receipt, acknowledge] = useState<Receipt>();
-  // Rejecting a later command changes the outgoing ack, not what the
-  // screen actually tuned while registration was recovering.
-  const [applied, setApplied] = useState<string>();
-  const { startup, waiting, registration, interrupted, interrupt } = useScreenResume(app, state, apply,
-    applied, receipt?.ack.result !== "accepted" || Boolean(receipt.superseded));
+  const { ledger, record, waiting, registration, interrupted, interrupt } = useScreenResume(app, state, apply);
   const deferred = useRef<DeferredTune | null>(null);
   // A new playback report replaces the exchange, not the command. Retain
   // even a settled read until its signal is acknowledged or superseded.
@@ -54,13 +50,21 @@ export function useTuning(app: CuelightApp | undefined, state: RuntimeState, app
     acknowledge(r => r && !r.superseded ? { ...r, superseded: true } : r);
   }, []);
   const localInput = useCallback(() => {
-    interrupt(true);
-    if (deferred.current) deferred.current.superseded = true;
-    pending.current?.controller.abort();
+    interrupt();
+    // Cancellation is a resolution, even when the exchange that would
+    // acknowledge it gets aborted by this same change of picture.
+    if (deferred.current) {
+      deferred.current.superseded = true;
+      record({ id: deferred.current.command.id, result: "ignored" });
+    }
+    if (pending.current) {
+      record({ id: pending.current.id, result: "ignored" });
+      pending.current.controller.abort();
+    }
     supersedeReceipt();
-  }, [interrupt, supersedeReceipt]);
-  const latest = useRef({ state, apply, startup, interrupted, applied });
-  latest.current = { state, apply, startup, interrupted, applied };
+  }, [interrupt, record, supersedeReceipt]);
+  const latest = useRef({ state, apply, ledger, interrupted });
+  latest.current = { state, apply, ledger, interrupted };
   const report = app && view(state);
   const target = receipt?.ack.status?.channelId;
   if (report && receipt?.ack.result === "accepted" && !receipt.superseded &&
@@ -86,17 +90,21 @@ export function useTuning(app: CuelightApp | undefined, state: RuntimeState, app
         const cmd = held && (registration !== "pending" || held.superseded || Date.parse(held.command.expiresAt) <= Date.now())
           ? held.command : await withCancellation(signal, 20_000, request => app.exchange(exchange, legacy, request));
         if (signal.aborted) return;
-        if (!cmd || ack?.id === cmd.id) return void poll();
+        if (!cmd || (ack?.id === cmd.id && !receipt?.superseded)) return void poll();
         const { id } = cmd;
-        if (deferred.current?.command.id !== id) deferred.current = null;
+        if (held && held.command.id !== id) {
+          record({ id: held.command.id, result: "ignored" });
+          deferred.current = null;
+        }
         if (pending.current && pending.current.id !== id) {
+          record({ id: pending.current.id, result: "ignored" });
           pending.current.controller.abort();
           pending.current = null;
         }
         const reply = (ack: SignalAck) => {
           pending.current = null;
           deferred.current = null;
-          if (ack.result === "accepted") setApplied(ack.id);
+          record(ack);
           acknowledge({ ack, legacy: cmd.legacy });
         };
         if (cmd.stale) return reply({ id, result: "ignored" });
@@ -108,7 +116,16 @@ export function useTuning(app: CuelightApp | undefined, state: RuntimeState, app
         if (!(remaining > 0) || pending.current?.controller.signal.aborted || deferred.current?.superseded) {
           return reply({ id, result: "ignored" });
         }
-        const { startup, interrupted } = latest.current;
+        // A repeated delivery can only repeat an outcome, never an action.
+        // Never re-attribute playback after a local or subsequent tune.
+        const { ledger, interrupted } = latest.current;
+        const resolved = ledger.find(entry => entry.id === id);
+        if (resolved) {
+          if (resolved.result !== "accepted") return reply({ id, result: resolved.result });
+          const channel = "occurrence" in state ? state.occurrence.channelId : null;
+          return reply(resolved.causal && resolved.channelId === channel && "presentation" in state
+            ? accepted(id, channel ?? undefined) : { id, result: "ignored" });
+        }
         const step = payload.key === "ChannelUp" || payload.key === "ChannelDown";
         // Even Guide or a named tune can be a replay superseded by phone
         // input on either page. Only a replacement in the single-command
@@ -121,13 +138,6 @@ export function useTuning(app: CuelightApp | undefined, state: RuntimeState, app
           return;
         }
         if (!("presentation" in state)) return reply({ id, result: "failed" });
-        if (startup?.signalId === id) {
-          const channel = "occurrence" in state ? state.occurrence.channelId : null;
-          if (interrupted || latest.current.applied || !startup.causal || startup.channelId !== channel || (payload.key === "Guide") !== !channel) {
-            return reply({ id, result: "ignored" });
-          }
-          return reply(accepted(id, channel ?? undefined));
-        }
         let action = globalRemoteAction(state.presentation, state, payload.key);
         if ("channelId" in payload && (pending.current || action?.type !== "tune" || action.occurrence.channelId !== payload.channelId)) {
           // A create → add → tune can outrun the minute poll. The original
@@ -160,6 +170,6 @@ export function useTuning(app: CuelightApp | undefined, state: RuntimeState, app
     };
     void poll();
     return () => { controller.abort(); window.clearTimeout(timer); };
-  }, [app, payload, receipt, target, onAuthError, revalidate, registration]);
+  }, [app, payload, receipt, target, onAuthError, revalidate, registration, record]);
   return localInput;
 }

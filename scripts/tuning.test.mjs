@@ -18,12 +18,12 @@ const lastLegacySeq = start + 60_000;
 async function sequenceServer(page) {
   let seq = lastLegacySeq;
   await page.route("**/signals:sequence", route => route.fulfill({ json: { seq: ++seq } }));
-  let choice = { channelId: null, signalId: null, causal: false };
+  let choice = { channelId: null, ledger: [] };
   await page.route("**/screen/resume", route => {
     const request = route.request();
     if (request.method() === "POST") return route.fulfill({ json: choice });
-    const { channelId, signalId, causal } = request.postDataJSON();
-    choice = { channelId, signalId, causal };
+    const { channelId, ledger } = request.postDataJSON();
+    choice = { channelId, ledger };
     return route.fulfill({ status: 204 });
   });
 }
@@ -492,7 +492,7 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     const { page, next, reports } = await screen();
     t.after(() => page.close());
     await page.addInitScript(() => { delete AbortSignal.any; });
-    await page.route("**/screen/resume", route => route.fulfill({ json: { channelId: "Ad Break", signalId: null, causal: false } }));
+    await page.route("**/screen/resume", route => route.fulfill({ json: { channelId: "Ad Break", ledger: [] } }));
     await page.route("**/presentation", route => route.fulfill({ status: 503 }), { times: 1 });
     const error = next(r => r.state.state === "error");
     await page.goto(`${server.resolvedUrls.local[0]}guide/?deployment=screen#cuelight-token=test&cuelight-api=https://cue.test`);
@@ -508,7 +508,7 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     schedule.occurrences[1].startsAt = at(12);
     const { page, startScreen, reports } = await screen(schedule, start + 9000);
     t.after(() => page.close());
-    await page.route("**/screen/resume", route => route.fulfill({ json: { channelId: "Ad Break", signalId: null, causal: false } }), { times: 1 });
+    await page.route("**/screen/resume", route => route.fulfill({ json: { channelId: "Ad Break", ledger: [] } }), { times: 1 });
     const cleared = page.waitForRequest(r => r.url().endsWith("/screen/resume") && r.method() === "PUT");
     await startScreen();
     assert.equal((await cleared).postDataJSON().channelId, null);
@@ -524,7 +524,7 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
       if (request.method() === "PUT") return route.fulfill({ status: 204 });
       boots.push(request.postDataJSON().boot);
       if (boots.length === 1) return route.fulfill({ status: 503 });
-      return route.fulfill({ json: { channelId: "Forecast", signalId: null, causal: false } });
+      return route.fulfill({ json: { channelId: "Forecast", ledger: [] } });
     });
     await startScreen();
     const playing = next(r => r.state.state === "playing");
@@ -557,7 +557,8 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
         attempts++;
         if (earlyPhone) await registration.promise;
         else if (attempts === 1) return route.fulfill({ status: 503 });
-        return route.fulfill({ json: { channelId: payload.key === "Guide" ? null : "Ad Break", signalId: id, causal: true } });
+        const channelId = payload.key === "Guide" ? null : "Ad Break";
+        return route.fulfill({ json: { channelId, ledger: [{ id, result: "accepted", channelId, causal: true, at: start }] } });
       });
       if (earlyPhone) {
         const playing = next(r => r.state.state === "playing");
@@ -584,7 +585,7 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
   await t.test("a failed and expired receipt cannot undo a successful absolute tune during startup recovery", async t => {
     const { page, startScreen, send, reports, next, reply } = await screen(lineup, start, true);
     t.after(() => page.close());
-    await page.route("**/screen/resume", route => route.fulfill({ json: { channelId: "Forecast", signalId: null, causal: false } }), { times: 1 });
+    await page.route("**/screen/resume", route => route.fulfill({ json: { channelId: "Forecast", ledger: [] } }), { times: 1 });
     await page.route("**/screen/resume", route => route.fulfill({ status: 503 }), { times: 1 });
     await startScreen();
     const pending = next(() => true);
@@ -599,8 +600,73 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     await page.clock.fastForward(5100);
     const choice = (await saved).postDataJSON();
     assert.equal(choice.channelId, "Ad Break");
-    assert.equal(choice.signalId, accepted.ack.id);
+    assert.equal(choice.ledger.find(entry => entry.causal)?.id, accepted.ack.id);
     assert.ok(!reports.some(r => r.state.channel?.id === "Forecast"));
+  });
+
+  await t.test("a phone cancellation during registration survives a lost ack and another reboot", async t => {
+    const schedule = structuredClone(lineup);
+    schedule.occurrences.at(-1).media = { kind: "slate" };
+    const { page, startScreen, phone, next, reply, send } = await screen(schedule, start, true);
+    t.after(() => page.close());
+    await page.route("**/screen/resume", route => route.fulfill({ status: 503 }), { times: 1 });
+    await startScreen();
+    const id = crypto.randomUUID();
+    const payload = { key: "ChannelNumber:2", channelId: "Forecast" };
+    const pending = next(() => true);
+    await reply({ id, generation: 8, type: "cable.tune.v1", payload, expiresAt: at(45) });
+    await page.clock.runFor(700);
+    assert.equal((await pending).ack, undefined);
+    const cancelled = next(r => r.ack?.id === id && r.state.state === "playing");
+    phone.resolve("ChannelNumber:1");
+    assert.equal((await cancelled).ack.result, "ignored");
+    const saved = page.waitForResponse(r => r.url().endsWith("/screen/resume") && r.request().method() === "PUT");
+    await page.clock.fastForward(4400);
+    const choice = (await saved).request().postDataJSON();
+    assert.equal(choice.channelId, "Ad Break");
+    assert.deepEqual(choice.ledger.map(({ id, result, causal }) => ({ id, result, causal })), [{ id, result: "ignored", causal: false }]);
+    // Leave the acknowledgement unanswered and launch another app document.
+    await page.goto("about:blank");
+    await page.unroute("**/remote/events?*");
+    await page.route("**/remote/events?*", () => {});
+    const resumed = next(r => r.state.state === "playing");
+    await page.goto(`${server.resolvedUrls.local[0]}guide/?deployment=screen#cuelight-token=test&cuelight-api=https://cue.test`);
+    assert.equal((await resumed).state.channel.id, "Ad Break");
+    const replay = await send(payload, () => true, { id });
+    assert.equal(replay.ack.result, "ignored");
+    assert.equal(replay.causedBy, undefined);
+    assert.equal(replay.state.channel.id, "Ad Break");
+  });
+
+  await t.test("the ledger preserves every outcome across later receipts and a cancelled listings read", async t => {
+    const { page, startScreen, send, phone } = await screen();
+    t.after(() => page.close());
+    await startScreen();
+    const accepted = await send({ key: "ChannelNumber:1", channelId: "Ad Break" }, r => r.state.state === "playing");
+    const stale = await send({ key: "Guide" }, () => true, { generation: 7 });
+    const expired = await send({ key: "ChannelDown" }, () => true, { expiresAt: at(0) });
+    const failed = await send({ key: "ChannelNumber:2" }, () => true);
+    const unsupported = await send({ key: "ChannelUp" }, () => true, { type: "other.v1" });
+    await page.route("**/presentation", () => {});
+    const blocked = page.waitForRequest("**/presentation");
+    const id = crypto.randomUUID();
+    const cancelled = send({ key: "ChannelNumber:15", channelId: "new" }, () => true, { id });
+    await blocked;
+    const saved = page.waitForRequest(r => r.url().endsWith("/screen/resume") && r.method() === "PUT" &&
+      r.postDataJSON().channelId === null && r.postDataJSON().ledger.some(entry => entry.id === id));
+    phone.resolve("Guide");
+    assert.equal((await cancelled).ack.result, "ignored");
+    const { ledger } = (await saved).postDataJSON();
+    assert.deepEqual(ledger.map(entry => [entry.id, entry.result, entry.causal]), [
+      [accepted.ack.id, "accepted", false], [stale.ack.id, "ignored", false], [expired.ack.id, "ignored", false],
+      [failed.ack.id, "failed", false], [unsupported.ack.id, "unsupported", false], [id, "ignored", false],
+    ]);
+    assert.ok(ledger.every(entry => entry.at === start));
+    const replay = await send({ key: "ChannelNumber:1", channelId: "Ad Break" }, () => true, { id: accepted.ack.id });
+    assert.equal(replay.ack.result, "ignored");
+    assert.equal(replay.state.state, "guide");
+    const again = await send({ key: "ChannelNumber:15", channelId: "new" }, () => true, { id });
+    assert.equal(again.ack.result, "ignored");
   });
 
   await t.test("a rejected save is surfaced without blocking tuning", async t => {

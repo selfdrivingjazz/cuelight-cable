@@ -1,23 +1,48 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ledgerLimit, type ScreenChoice, type SignalAck } from "../server/shared/tuning";
 import { withCancellation } from "./cancel";
 import type { CuelightApp } from "./cuelightApp";
 import { liveOccurrence } from "./playout";
 import type { GlobalRemoteAction } from "./remoteActions";
 import type { RuntimeState } from "./state";
 
-interface Choice { channelId: string | null; signalId: string | null; causal: boolean }
+type Ledger = ScreenChoice["ledger"];
 
-export function useScreenResume(app: CuelightApp | undefined, state: RuntimeState, apply: (action: GlobalRemoteAction) => void,
-  signalId: string | undefined, superseded: boolean) {
+function supersede(ledger: Ledger) {
+  const index = ledger.findIndex(entry => entry.causal);
+  if (index < 0) return ledger;
+  const next = ledger.slice();
+  next[index] = { ...ledger[index]!, causal: false };
+  return next;
+}
+
+export function useScreenResume(app: CuelightApp | undefined, state: RuntimeState, apply: (action: GlobalRemoteAction) => void) {
   const [path] = useState(() => `/api/deployments/${encodeURIComponent(new URLSearchParams(location.search).get("deployment") ?? "")}/screen/resume`);
-  const [startup, setStartup] = useState<Choice>();
+  const [startup, setStartup] = useState<ScreenChoice>();
+  const [ledger, setLedger] = useState<Ledger>([]);
+  const [applied, setApplied] = useState(false);
   const [waiting, setWaiting] = useState(Boolean(app));
   const [registration, setRegistration] = useState<"pending" | "active" | "unsupported" | "rejected">("pending");
   const active = registration === "active";
-  const [interrupted, interrupt] = useState(false);
+  const [interrupted, setInterrupted] = useState(false);
+  const interrupt = useCallback(() => {
+    setInterrupted(true);
+    setLedger(supersede);
+  }, []);
+  const record = useCallback((ack: SignalAck) => {
+    const { id, result } = ack;
+    const causal = result === "accepted";
+    if (causal) setApplied(true);
+    const entry = { id, result, causal, at: Date.now(), channelId: (ack.status?.channelId as string | undefined) ?? null };
+    setLedger(current => {
+      if (current.some(item => item.id === id)) return current;
+      const prior = causal ? supersede(current) : current;
+      return [...(prior.length === ledgerLimit ? prior.slice(1) : prior), entry];
+    });
+  }, []);
   const boot = useRef<number | undefined>(undefined);
   const sequence = useRef(0);
-  const previous = useRef<Choice | undefined>(undefined);
+  const previous = useRef<ScreenChoice | undefined>(undefined);
   useEffect(() => {
     if (!app) return;
     const controller = new AbortController();
@@ -35,7 +60,7 @@ export function useScreenResume(app: CuelightApp | undefined, state: RuntimeStat
           }
           const response = await fetch(path, { method: "POST", headers: { ...app.headers(), "Content-Type": "application/json" },
             body: JSON.stringify({ boot: boot.current }), credentials: "omit", redirect: "error", signal: request });
-          return response.ok ? await response.json() as Choice : response.status;
+          return response.ok ? await response.json() as ScreenChoice : response.status;
         });
         if (signal.aborted) return;
         if (typeof saved === "number") {
@@ -61,31 +86,37 @@ export function useScreenResume(app: CuelightApp | undefined, state: RuntimeStat
   useLayoutEffect(() => {
     if (!startup || !presentation || active) return;
     previous.current = startup;
-    if (startup.channelId && !interrupted && !signalId) {
-      const occurrence = liveOccurrence(presentation, startup.channelId, Date.now());
-      if (occurrence) apply({ type: "tune", occurrence });
-    }
+    const resume = !interrupted && !applied;
+    const occurrence = resume && startup.channelId ? liveOccurrence(presentation, startup.channelId, Date.now()) : undefined;
+    if (occurrence) apply({ type: "tune", occurrence });
+    // Resolutions collected during a failed registration must survive the
+    // read. In particular a local cancellation wins over a lost prior ack.
+    setLedger(current => {
+      const saved = resume && (occurrence || !startup.channelId) ? startup.ledger : supersede(startup.ledger);
+      if (!current.length) return saved;
+      const ids = new Set(current.map(entry => entry.id));
+      return [...saved.filter(entry => !ids.has(entry.id)), ...current].slice(-ledgerLimit);
+    });
     setRegistration("active");
     setWaiting(false);
-  }, [startup, presentation, active, apply, interrupted, signalId]);
+  }, [startup, presentation, active, apply, interrupted, applied]);
 
   // Only a settled picture or the guide replaces the last choice. Keep the
   // signal ID even when local input supersedes the same channel's cause.
   const [write, setWrite] = useState<string>();
   useEffect(() => {
     const prior = previous.current;
-    if (!active || !prior || !presentation) return;
-    // A phone can supersede the saved signal before the new transport
-    // opens. Invalidate its cause immediately without claiming playback.
-    const opening = "occurrence" in state && state.kind !== "player-ready";
-    if (opening && !(signalId ? superseded : interrupted)) return;
-    const channelId = opening ? prior.channelId : state.kind === "player-ready" ? state.occurrence.channelId : null;
-    const causal = signalId ? !superseded : prior.causal && !interrupted && prior.channelId === channelId;
-    const choice = { channelId, signalId: signalId ?? prior.signalId, causal };
-    if (prior.channelId === channelId && prior.signalId === choice.signalId && prior.causal === causal) return;
-    previous.current = choice;
-    setWrite(JSON.stringify({ boot: boot.current, seq: ++sequence.current, ...choice }));
-  }, [active, presentation, state, signalId, superseded, interrupted]);
+    if (!active || !prior) return;
+    const channelId = state.kind === "player-ready" ? state.occurrence.channelId
+      : presentation && !("occurrence" in state) ? null : prior.channelId;
+    if (prior.channelId === channelId && prior.ledger === ledger) return;
+    if (prior.channelId !== channelId && ledger.some(entry => entry.causal && entry.channelId !== channelId)) {
+      setLedger(supersede);
+      return;
+    }
+    previous.current = { channelId, ledger };
+    setWrite(JSON.stringify({ boot: boot.current, seq: ++sequence.current, channelId, ledger }));
+  }, [active, presentation, state, ledger]);
   useEffect(() => {
     if (!app || !write) return;
     let cancelled = false;
@@ -102,5 +133,5 @@ export function useScreenResume(app: CuelightApp | undefined, state: RuntimeStat
     void save();
     return () => { cancelled = true; window.clearTimeout(timer); };
   }, [app, path, write]);
-  return { startup, waiting, registration, interrupted, interrupt };
+  return { ledger, record, waiting, registration, interrupted, interrupt };
 }

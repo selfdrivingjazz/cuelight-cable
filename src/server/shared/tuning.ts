@@ -17,6 +17,16 @@ export type SignalAck = components["schemas"]["SignalAck"];
 export type SignalExchange = components["schemas"]["SignalExchange"];
 export type SignalPage = components["schemas"]["SignalPage"];
 
+// Oldest first. A bounded snapshot travels with every choice so even an
+// out-of-order save retains the preceding resolutions.
+export const ledgerLimit = 32;
+const resolution = z.strictObject({
+  id: z.string().min(1).max(64), result: z.enum(["accepted", "ignored", "unsupported", "failed"]),
+  channelId: z.uuid().nullable(), causal: z.boolean(), at: z.int().nonnegative(),
+});
+export const screenChoice = z.strictObject({ channelId: z.uuid().nullable(), ledger: z.array(resolution).max(ledgerLimit) });
+export type ScreenChoice = z.infer<typeof screenChoice>;
+
 // Both protocols count UTF-8 bytes. Keep JSON escapes within the state
 // budget too, even for a title made entirely of control characters.
 export function boundedTitle(value: string, bytes: number) {

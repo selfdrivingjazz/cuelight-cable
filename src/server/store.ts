@@ -3,6 +3,7 @@ import { defaultScroll, scrollSchema, type ScrollSettings } from "./shared/scrol
 import { defaultBanner, type BannerSettings } from "./shared/banner.ts";
 import { defaultFit, type Fit } from "./shared/fit.ts";
 import type { ScreenOverrides } from "./shared/manifest.ts";
+import type { ScreenChoice } from "./shared/tuning.ts";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
@@ -205,8 +206,7 @@ const migrations = [
      deployment_id TEXT NOT NULL REFERENCES deployments(id) ON DELETE CASCADE,
      node_id TEXT NOT NULL,
      channel_id TEXT REFERENCES channels(id) ON DELETE SET NULL,
-     signal_id TEXT,
-     causal INTEGER NOT NULL DEFAULT 0,
+     ledger TEXT NOT NULL DEFAULT '[]',
      boot INTEGER NOT NULL,
      seq INTEGER NOT NULL DEFAULT 0,
      PRIMARY KEY (deployment_id, node_id)
@@ -390,22 +390,20 @@ export class Store {
       ON CONFLICT (deployment_id, node_id) DO UPDATE SET boot = excluded.boot,
         seq = CASE WHEN excluded.boot > boot THEN 0 ELSE seq END
       WHERE excluded.boot >= boot
-      RETURNING channel_id AS channelId, signal_id AS signalId, causal`).get(deploymentId, nodeId, boot) as
-      { channelId: string | null; signalId: string | null; causal: number } | undefined;
+      RETURNING channel_id AS channelId, ledger`).get(deploymentId, nodeId, boot) as
+      { channelId: string | null; ledger: string } | undefined;
     if (!row) throw new ConflictError("A newer guide has started");
-    return { ...row, causal: Boolean(row.causal) };
+    return { channelId: row.channelId, ledger: JSON.parse(row.ledger) as ScreenChoice["ledger"] };
   }
 
-  rememberScreen(deploymentId: string, nodeId: string, choice: {
-    boot: number; seq: number; channelId: string | null; signalId: string | null; causal: boolean;
-  }) {
-    const { boot, seq, channelId, signalId, causal } = choice;
-    const result = this.db.prepare(`UPDATE screen_resume SET seq = ?, channel_id = ?, signal_id = ?, causal = ?
+  rememberScreen(deploymentId: string, nodeId: string, choice: ScreenChoice & { boot: number; seq: number }) {
+    const { boot, seq, channelId } = choice;
+    const ledger = JSON.stringify(choice.ledger);
+    const result = this.db.prepare(`UPDATE screen_resume SET seq = ?, channel_id = ?, ledger = ?
       WHERE deployment_id = ? AND node_id = ? AND boot = ?
-        AND (seq < ? OR (seq = ? AND channel_id IS ? AND signal_id IS ? AND causal = ?))
+        AND (seq < ? OR (seq = ? AND channel_id IS ? AND ledger = ?))
         AND (? IS NULL OR EXISTS (SELECT 1 FROM channels WHERE deployment_id = ? AND id = ? AND enabled = 1))`)
-      .run(seq, channelId, signalId, Number(causal), deploymentId, nodeId, boot,
-        seq, seq, channelId, signalId, Number(causal), channelId, deploymentId, channelId);
+      .run(seq, channelId, ledger, deploymentId, nodeId, boot, seq, seq, channelId, ledger, channelId, deploymentId, channelId);
     if (!result.changes) throw new ConflictError("Screen choice is no longer current");
   }
 

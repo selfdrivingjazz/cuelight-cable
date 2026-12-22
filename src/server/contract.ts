@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import type { Grant } from "./access.ts";
 import { overridesSchema, skinId } from "./shared/manifest.ts";
+import { screenChoice } from "./shared/tuning.ts";
 import * as schema from "./schemas.ts";
 import { assetRequest } from "./assets.ts";
 import { playlistSlot } from "./domain.ts";
@@ -26,7 +27,6 @@ const screenView = z.object({ nodeId: z.uuid(), version: z.int().nonnegative(), 
 const screenPath = "/api/deployments/:id/screens/:nodeId";
 const screenApp = "/api/deployments/:id/screen";
 const launch = z.strictObject({ boot: z.int().positive() });
-const choice = z.strictObject({ channelId: z.uuid().nullable(), signalId: z.string().min(1).max(64).nullable(), causal: z.boolean() });
 const screenQuery = z.strictObject({ node: z.string().trim().min(1).max(200).describe("Exact screen name or node ID") });
 const tuneRequest = screenQuery.extend({
   channel: z.union([z.int().min(1).max(9999), z.string().trim().min(1).max(100)]).optional(),
@@ -67,9 +67,9 @@ export const routes = {
   appSequence: { ...app, method: "GET", path: "/api/v1/app/signals:sequence", result: z.object({ seq: z.int().positive() }) },
   appRenew: { ...app, method: "POST", path: "/api/v1/app/token:renew", native: protocol, result: passthrough },
   appAssets: { ...app, method: "POST", path: "/api/deployments/:id/assets", body: assetRequest, status: 204 },
-  appStart: { ...app, method: "POST", path: `${screenApp}/resume`, body: launch, result: choice },
+  appStart: { ...app, method: "POST", path: `${screenApp}/resume`, body: launch, result: screenChoice },
   appRemember: { ...app, method: "PUT", path: `${screenApp}/resume`, status: 204,
-    body: launch.extend({ ...choice.shape, seq: z.int().positive() }) },
+    body: launch.extend({ ...screenChoice.shape, seq: z.int().positive() }) },
   appScreen: { ...app, ...read, method: "GET", path: screenApp, result: overridesSchema },
   appScreenSet: { ...app, ...read, method: "PUT", path: screenApp, match: false, body: overridesSchema, status: 204 },
   skins: { method: "GET", path: "/api/skins", result: items(z.object({ id: skinId, name: id })) },

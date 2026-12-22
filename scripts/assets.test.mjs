@@ -64,7 +64,7 @@ test("a reboot rejoins the live video at its scheduled position from a warm cach
   }, { bytes, digest });
   const nominations = [], downloads = [];
   let seq = 0;
-  let choice = { channelId: null, signalId: null, causal: false };
+  let choice = { channelId: null, ledger: [] };
   await page.route("**/api/**", route => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
@@ -153,6 +153,7 @@ test("posters hold through a cold join, rapid flips skip sites and a repeat keep
     const url = new URL(req.url());
     const path = url.pathname;
     if (path.endsWith("/presentation")) return route.fulfill({ json: lineup });
+    if (path.endsWith("/resume")) return route.fulfill({ json: { channelId: null, ledger: [] } });
     if (path.endsWith("/thumbnail")) {
       requested.push([path, url.searchParams.get("v")]);
       return route.fulfill({ contentType: "image/png", body: Buffer.from(poster, "base64") });
@@ -237,6 +238,7 @@ test("a stalled native join withdraws its digest and plays the stream on older W
     const request = route.request();
     const path = new URL(request.url()).pathname;
     if (path.endsWith("/presentation")) return route.fulfill({ json: lineup });
+    if (path.endsWith("/resume")) return route.fulfill({ json: { channelId: null, ledger: [] } });
     if (path.endsWith("/assets")) {
       const body = request.postDataJSON();
       if (body.channelId) nominations.push(body);
@@ -317,6 +319,7 @@ test("picture and bed fallback serialize grants and release their exclusions ind
     const request = route.request();
     const path = new URL(request.url()).pathname;
     if (path.endsWith("/presentation")) return route.fulfill({ json: lineup });
+    if (path.endsWith("/resume")) return route.fulfill({ json: { channelId: null, ledger: [] } });
     if (path.endsWith("/assets")) {
       const { channelId, streaming = [] } = request.postDataJSON();
       if (channelId) {
@@ -421,6 +424,7 @@ test("native guide plays cached cuts across an outage, slates misses and rejoins
       return route.fulfill({ status: 204 });
     }
     if (path.endsWith("/presentation")) return route.fulfill(scheduleFailure ?? { json: lineup });
+    if (path.endsWith("/resume")) return route.fulfill({ json: { channelId: null, ledger: [] } });
     if (path.endsWith("/signals:sequence")) return route.fulfill({ json: { seq: 10 } });
     if (path.endsWith("/signals:exchange")) return;
     if (path.endsWith("/events")) return;
@@ -581,6 +585,7 @@ for (const seekPolicy of ["restart", "live"]) test(`stream recovery preserves au
       });
     }
     if (path.endsWith("/presentation")) return route.fulfill({ json: lineup });
+    if (path.endsWith("/resume")) return route.fulfill({ json: { channelId: null, ledger: [] } });
     if (path.endsWith("/signals:exchange") || path.endsWith("/events")) return;
     return route.fulfill({ json: { seq: 1, items: [] } });
   });
@@ -683,6 +688,7 @@ for (const seekPolicy of ["restart", "live"]) test(`expired offline handles reco
     const path = new URL(route.request().url()).pathname;
     if (path.endsWith("/content")) network.push(path);
     if (path.endsWith("/presentation")) return route.fulfill({ json: lineup });
+    if (path.endsWith("/resume")) return route.fulfill({ json: { channelId: null, ledger: [] } });
     if (path.endsWith("/signals:exchange") || path.endsWith("/events")) return;
     return route.fulfill({ json: { seq: 1, items: [] } });
   });
