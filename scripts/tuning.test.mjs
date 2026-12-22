@@ -204,6 +204,10 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     await page.close();
   });
 
+  // A save acknowledgement can replace the playing poll with a newer label.
+  // Wait for that poll before delivering another one-shot mailbox response.
+  const playingSaved = r => r.state.state === "playing" && r.state.resumeLabel !== undefined;
+
   async function screen(schedule = lineup, now = start, manual = false) {
     const page = await browser.newPage();
     page.setDefaultTimeout(4000);
@@ -266,7 +270,7 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
       generation += 2; // Override, then restored base.
       await page.clock.setFixedTime(new Date(when));
       if (signal) queued = { ...signal, generation, expiresAt: new Date(when + 45_000).toISOString() };
-      const playing = next(r => r.state.state === "playing" && r.ack?.id === signal?.id);
+      const playing = next(r => playingSaved(r) && r.ack?.id === signal?.id);
       await page.goto(`${server.resolvedUrls.local[0]}guide/?deployment=screen#cuelight-token=test&cuelight-api=https://cue.test`);
       return playing;
     };
@@ -675,7 +679,7 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
       const { page, startScreen, send, next, reply } = await screen(schedule, start, true);
       t.after(() => page.close());
       await startScreen();
-      await send({ key: "ChannelNumber:1", channelId: "Ad Break" }, r => r.state.state === "playing");
+      await send({ key: "ChannelNumber:1", channelId: "Ad Break" }, playingSaved);
       const pending = [];
       await page.route("**/presentation", route => { pending.push(route); });
       const cmd = { id: crypto.randomUUID(), generation: 8, expiresAt: at(45), type: "cable.tune.v1",
@@ -725,7 +729,7 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     const { page, startScreen, send, next, reply } = await screen(schedule, start, true);
     t.after(() => page.close());
     await startScreen();
-    await send({ key: "ChannelNumber:1", channelId: "Ad Break" }, r => r.state.state === "playing");
+    await send({ key: "ChannelNumber:1", channelId: "Ad Break" }, playingSaved);
     const advance = async (ms, title) => {
       const playing = next(r => r.state.state === "playing" && r.state.program === title);
       await page.clock.fastForward(ms);
@@ -783,7 +787,7 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     // Only replace Cuelight's mailbox. Exercise Cable's MCP operations,
     // actual slice encoding, browser playback and confirmation checks.
     access.controlScreen = (_actor, input) => controlGuide(async (_op, { requestId, payload }) => {
-      const report = await send(payload, r => r.state.state === "playing" || r.ack.result !== "accepted", { id: requestId });
+      const report = await send(payload, r => playingSaved(r) || r.ack.result !== "accepted", { id: requestId });
       return { ...report, signalId: requestId, generation: 8, delivery: report.ack.result, nodeId, node: input.node, mediaId: input.mediaId };
     }, input, crypto.randomUUID());
     const bytes = await page.evaluate(() => document.createElement("canvas").toDataURL().split(",")[1]);
@@ -879,7 +883,7 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     const reboot = async channelId => {
       await page.goto("about:blank");
       const before = reports.length;
-      const ready = next(r => r.state.state === (channelId ? "playing" : "guide"));
+      const ready = next(r => channelId ? playingSaved(r) : r.state.state === "guide" && r.state.resumeLabel === "Guide");
       await page.goto(`${server.resolvedUrls.local[0]}guide/?deployment=screen#cuelight-token=test&cuelight-api=https://cue.test`);
       assert.equal((await ready).state.channel?.id, channelId);
       assert.equal(reports[before].state.channel?.id, channelId, "no temporary guide report");
@@ -950,7 +954,7 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     await page.route("https://forecast.test/", route => route.fulfill({ contentType: "text/html", body: "Forecast" }));
     await startScreen();
     const saved = savedChoice(page, "Ad Break");
-    const first = await send({ key: "ChannelNumber:1", channelId: "Ad Break" }, r => r.state.state === "playing");
+    const first = await send({ key: "ChannelNumber:1", channelId: "Ad Break" }, playingSaved);
     await saved;
     assert.equal(first.state.resumeLabel, "1 Ad Break");
     assert.equal(first.state.programId, "a");
@@ -1146,7 +1150,7 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     const { page, startScreen, send, phone } = await screen();
     t.after(() => page.close());
     await startScreen();
-    const accepted = await send({ key: "ChannelNumber:1", channelId: "Ad Break" }, r => r.state.state === "playing");
+    const accepted = await send({ key: "ChannelNumber:1", channelId: "Ad Break" }, playingSaved);
     const stale = await send({ key: "Guide" }, () => true, { generation: 7 });
     const expired = await send({ key: "ChannelDown" }, () => true, { expiresAt: at(0) });
     const failed = await send({ key: "ChannelNumber:2" }, () => true);
@@ -1154,7 +1158,7 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     await page.route("**/presentation", () => {});
     const blocked = page.waitForRequest("**/presentation");
     const id = crypto.randomUUID();
-    const cancelled = send({ key: "ChannelNumber:15", channelId: "new" }, () => true, { id });
+    const cancelled = send({ key: "ChannelNumber:15", channelId: "new" }, r => r.state.resumeLabel === "Guide", { id });
     await blocked;
     const saved = page.waitForRequest(r => r.url().endsWith("/screen/resume") && r.method() === "PUT" &&
       r.postDataJSON().channelId === null && r.postDataJSON().ledger.some(entry => entry.id === id));
@@ -1171,6 +1175,26 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     assert.equal(replay.state.state, "guide");
     const again = await send({ key: "ChannelNumber:15", channelId: "new" }, () => true, { id });
     assert.equal(again.ack.result, "ignored");
+  });
+
+  await t.test("a pending choice cannot become an override's return label before SQLite acknowledges it", async t => {
+    const { page, send, next, reports } = await interruptedScreen(t);
+    const pending = Promise.withResolvers();
+    await page.route("**/screen/resume", async route => {
+      if (route.request().postDataJSON().channelId === "Forecast") await pending.promise;
+      await route.fallback();
+    });
+    const saving = page.waitForRequest(r => r.url().endsWith("/screen/resume") && r.postDataJSON().channelId === "Forecast");
+    const playing = await send({ key: "ChannelNumber:2", channelId: "Forecast" }, r => r.state.state === "playing");
+    await saving;
+    assert.equal(playing.state.channel.id, "Forecast");
+    assert.equal(playing.causedBy, playing.ack.id);
+    assert.ok(!reports.some(r => r.state.resumeLabel === "2 Forecast"));
+    const saved = next(r => r.state.resumeLabel === "2 Forecast");
+    pending.resolve();
+    const current = await saved;
+    assert.equal(current.causedBy, playing.causedBy);
+    assert.ok(current.seq > playing.seq);
   });
 
   await t.test("a rejected save is surfaced without blocking tuning", async t => {
@@ -1206,7 +1230,7 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
   await t.test("a stalled listings refresh fails only the new tune, not the playing channel", async () => {
     const { page, startScreen, send } = await screen();
     await startScreen();
-    await send({ key: "ChannelNumber:1", channelId: "Ad Break" }, r => r.state.state === "playing");
+    await send({ key: "ChannelNumber:1", channelId: "Ad Break" }, playingSaved);
     let reads = 0;
     await page.route("**/presentation", () => { reads++; });
     const result = await send({ key: "ChannelNumber:15", channelId: "new" }, () => true);
@@ -1271,10 +1295,9 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     const { page, startScreen, send, next, reports, reply } = await screen();
     await page.route("https://forecast.test/", route => route.fulfill({ contentType: "text/html", body: "Forecast" }));
     await startScreen();
-    const playing = r => r.state.state === "playing";
-    const first = await send({ key: "ChannelNumber:2", channelId: "Forecast" }, playing);
+    const first = await send({ key: "ChannelNumber:2", channelId: "Forecast" }, playingSaved);
     assert.equal(first.state.program, "Local weather");
-    const up = await send({ key: "ChannelUp" }, playing);
+    const up = await send({ key: "ChannelUp" }, playingSaved);
     assert.equal(up.state.channel.number, 1);
     assert.equal(up.ack.status.channelId, "Ad Break");
     assert.equal(up.causedBy, up.ack.id);
@@ -1282,11 +1305,11 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     await reply({ id: up.ack.id, generation: 8, expiresAt: at(45), type: "cable.tune.v1", payload: { key: "ChannelUp" } });
     await heartbeat;
     assert.deepEqual(reports.at(-1), up);
-    const down = await send({ key: "ChannelDown" }, playing);
+    const down = await send({ key: "ChannelDown" }, playingSaved);
     assert.equal(down.state.channel.number, 2);
     assert.equal(down.ack.status.channelId, "Forecast");
     assert.ok(down.seq > up.seq);
-    const guide = await send({ key: "Guide" }, r => r.state.state === "guide");
+    const guide = await send({ key: "Guide" }, r => r.state.state === "guide" && r.state.resumeLabel === "Guide");
     assert.equal(guide.causedBy, guide.ack.id);
     assert.deepEqual(guide.ack.status, { guide: true });
     const local = next(r => !r.causedBy && r.seq > guide.seq);

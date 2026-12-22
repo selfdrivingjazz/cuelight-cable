@@ -19,7 +19,7 @@ function supersede(ledger: Ledger) {
 export function useScreenResume(app: CuelightApp | undefined, state: RuntimeState, apply: (action: GlobalRemoteAction) => void) {
   const [path] = useState(() => `/api/deployments/${encodeURIComponent(new URLSearchParams(location.search).get("deployment") ?? "")}/screen/resume`);
   const [startup, setStartup] = useState<ScreenChoice>();
-  const [saveFailed, setSaveFailed] = useState(false);
+  const [acknowledged, setAcknowledged] = useState<string | null>();
   const [ledger, setLedger] = useState<Ledger>([]);
   const [applied, setApplied] = useState(false);
   const [waiting, setWaiting] = useState(Boolean(app));
@@ -93,6 +93,7 @@ export function useScreenResume(app: CuelightApp | undefined, state: RuntimeStat
     // next window before deciding that a saved channel has gone off air.
     if (resume && startup.channelId && !occurrence && presentation.coverageEnd !== undefined && now >= presentation.coverageEnd) return;
     previous.current = startup;
+    setAcknowledged(startup.channelId);
     if (occurrence) apply({ type: "tune", occurrence });
     // Resolutions collected during a failed registration must survive the
     // read. In particular a local cancellation wins over a lost prior ack.
@@ -132,20 +133,18 @@ export function useScreenResume(app: CuelightApp | undefined, state: RuntimeStat
         const response = await fetch(path, { method: "PUT", headers: { ...app.headers(), "Content-Type": "application/json" },
           body: write.body, credentials: "omit", redirect: "error", keepalive: true, signal: AbortSignal.timeout(5000) });
         if (cancelled) return;
-        setSaveFailed(!response.ok);
-        if (response.ok) return;
+        if (response.ok) return setAcknowledged(write.channelId);
         if (response.status < 500) return console.warn("Screen choice rejected", response.status);
       } catch {
         if (cancelled) return;
-        setSaveFailed(true);
       }
       timer = window.setTimeout(save, 5000);
     };
     void save();
     return () => { cancelled = true; window.clearTimeout(timer); };
   }, [app, path, write]);
-  // Publish the same choice we send to SQLite. A successful save must not
-  // cancel a mailbox read or issue a second receipt for the same picture.
-  const savedChannelId = active && !saveFailed ? channelId : undefined;
+  // Control can snapshot the return label between playback and the PUT.
+  // Omit it until the current choice is known to be durable.
+  const savedChannelId = channelId === acknowledged ? acknowledged : undefined;
   return { ledger, record, waiting, registration, interrupted, interrupt, savedChannelId };
 }
