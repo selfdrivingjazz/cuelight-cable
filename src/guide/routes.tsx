@@ -6,6 +6,7 @@ import { CableServerSource, GuideLinkError, ViewerSource, type CuelightApp, type
 import { PhoneGuide, ViewerControls } from "./components/Viewer";
 import { globalRemoteAction, type GlobalRemoteAction } from "./remoteActions";
 import { useTuning } from "./tuning";
+import { useScreenResume } from "./resume";
 import { withCancellation } from "./cancel";
 import { useFrameHealth, useNominations, type AssetAccess } from "./assets";
 import { FileSurface, StationStill, useAudioBed, useBoundary } from "./playback";
@@ -253,7 +254,16 @@ function Shell() {
     const occurrence = viewerTune(presentation, new URLSearchParams(location.search).get("ch"), Date.now());
     if (occurrence) apply({ type: "tune", occurrence });
   }, [viewer, presentation, apply]);
-  const localInput = useTuning(app, state, apply, appRejected, revalidate);
+  const { interrupted, waiting } = useScreenResume(app, state, apply);
+  const command = React.useCallback((action: GlobalRemoteAction) => {
+    interrupted.current = true;
+    apply(action);
+  }, [apply, interrupted]);
+  const supersede = useTuning(waiting ? undefined : app, state, command, appRejected, revalidate);
+  const localInput = React.useCallback(() => {
+    interrupted.current = true;
+    supersede();
+  }, [interrupted, supersede]);
   const relayRemoteEvent = React.useCallback((event: RemoteEvent) => {
     localInput();
     const action = event.type === "key" && presentation ? globalRemoteAction(presentation, state, event.key) : undefined;

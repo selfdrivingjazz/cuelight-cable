@@ -100,9 +100,10 @@ export function createApp({ store, cuelight, catalog, publicUrl, distDir, access
         if (!auth?.startsWith("Bearer ")) return c.body(null, 401);
         const context = await cuelight.screenContext(auth, c.req.raw.signal);
         if (!context?.nodeId) return c.body(null, 401);
-        if (key === "appAssets") {
+        if (key === "appAssets" || key === "appStart" || key === "appRemember") {
           const id = c.req.param("id")!;
-          if (!appAssets?.has(id) || !context.mediaId || store.deployment(id).cuelightMediaId !== context.mediaId) return c.body(null, 403);
+          if (key === "appAssets" && !appAssets?.has(id)) return c.body(null, 403);
+          if (!context.mediaId || store.deployment(id).cuelightMediaId !== context.mediaId) return c.body(null, 403);
         }
         c.set("node", context.nodeId);
       }
@@ -297,6 +298,11 @@ export function createApp({ store, cuelight, catalog, publicUrl, distDir, access
     if (request.revision && !pinned) return c.body(null, 409);
     const assets = await selectAssets(store, catalog, id, request, Date.now(), pinned);
     await cuelight.nominateAssets(appAssets!.get(id)!, c.req.header("Authorization")!.slice(7), id, assets, c.req.raw.signal);
+    return c.body(null, 204);
+  });
+  route("appStart", c => c.json(store.startScreen(c.req.param("id"), c.get("node")), 200, { "Cache-Control": "no-store" }));
+  route("appRemember", (c, { boot, seq, channelId }) => {
+    store.rememberScreen(c.req.param("id"), c.get("node"), boot, seq, channelId);
     return c.body(null, 204);
   });
   route("appScreen", c => {

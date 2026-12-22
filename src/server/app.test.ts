@@ -139,6 +139,33 @@ describe("Cable server", () => {
     }
   });
 
+  it("binds resume to the published screen and ignores late changes across flips and reboots", async () => {
+    const { call, store, fake } = await harness();
+    try {
+      const { id } = store.createDeployment(parseDeploymentInput({ name: "Guide", timezone: "UTC" }));
+      const channel = store.createChannel(id, { number: 1, name: "Fast", callsign: "", description: "", accent: "", enabled: true, standby: false });
+      const path = `/api/deployments/${id}/screen/resume`;
+      const headers = { Authorization: `Bearer ${fake.appToken}` };
+      const start = () => call("POST", path, undefined, headers);
+      expect((await call("POST", path)).status).toBe(401);
+      expect((await start()).status).toBe(403);
+      store.setDeploymentCuelightMedia(id, "guide-media");
+      const { boot } = (await start()).body;
+      const save = (seq: number, channelId: string | null) => call("PUT", path, { boot, seq, channelId }, headers);
+      expect((await save(2, channel.id)).status).toBe(204);
+      await save(1, null);
+      expect(store.startScreen(id, "other").channelId).toBeNull();
+      expect((await start()).body.channelId).toBe(channel.id);
+      await save(3, null);
+      expect((await start()).body.channelId).toBe(channel.id);
+      expect(store.screen(id, "node-1").version).toBe(0);
+      store.deleteChannel(channel.id, channel.version);
+      expect((await start()).body.channelId).toBeNull();
+    } finally {
+      store.close();
+    }
+  });
+
   it("keeps phone changes on the authenticated screen and preserves deployment crawl settings", async () => {
     const { call, store, fake } = await harness();
     try {

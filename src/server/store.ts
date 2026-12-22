@@ -201,6 +201,14 @@ const migrations = [
    CREATE UNIQUE INDEX editor_pending ON editor_conversions(channel_id) WHERE state='pending';
    CREATE UNIQUE INDEX editor_extender ON editor_conversions(channel_id) WHERE state='applied' AND template IS NOT NULL;
    CREATE INDEX editor_applied ON editor_conversions(channel_id,playlist_id) WHERE state='applied';`,
+  `CREATE TABLE screen_resume (
+     deployment_id TEXT NOT NULL REFERENCES deployments(id) ON DELETE CASCADE,
+     node_id TEXT NOT NULL,
+     channel_id TEXT REFERENCES channels(id) ON DELETE SET NULL,
+     boot INTEGER NOT NULL DEFAULT 1,
+     seq INTEGER NOT NULL DEFAULT 0,
+     PRIMARY KEY (deployment_id, node_id)
+   );`,
 ];
 
 export interface ScreenSettings {
@@ -371,6 +379,21 @@ export class Store {
     const row = this.db.prepare("SELECT * FROM deployments WHERE id = ?").get(id) as Row | undefined;
     if (!row) throw new NotFoundError("deployment");
     return deploymentRow(row);
+  }
+
+  // Fence delayed writes from a previous page, independently of settings
+  // versions and Cuelight's signal acknowledgement sequence.
+  startScreen(deploymentId: string, nodeId: string) {
+    return this.db.prepare(`INSERT INTO screen_resume (deployment_id, node_id) VALUES (?, ?)
+      ON CONFLICT (deployment_id, node_id) DO UPDATE SET boot = boot + 1, seq = 0
+      RETURNING boot, channel_id AS channelId`).get(deploymentId, nodeId) as { boot: number; channelId: string | null };
+  }
+
+  rememberScreen(deploymentId: string, nodeId: string, boot: number, seq: number, channelId: string | null) {
+    this.db.prepare(`UPDATE screen_resume SET seq = ?,
+      channel_id = (SELECT id FROM channels WHERE deployment_id = ? AND id = ? AND enabled = 1)
+      WHERE deployment_id = ? AND node_id = ? AND boot = ? AND seq < ?`)
+      .run(seq, deploymentId, channelId, deploymentId, nodeId, boot, seq);
   }
 
   screen(deploymentId: string, nodeId: string): ScreenSettings {

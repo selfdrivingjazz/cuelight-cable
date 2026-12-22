@@ -5,7 +5,12 @@ numbered **channels**, schedule **blocks** of Cuelight playlists or media on the
 retro channel **guide** on any Cuelight screen. Pick a channel with the screen's remote and the
 guide tunes to whatever is on air.
 
-Cable owns only its schedule (SQLite). Media and playlists live in Cuelight: blocks store
+After a restart, each published screen rejoins its last channel live. Returning to the
+guide keeps it there on the next restart. Cable remembers this per screen and deployment,
+even with a fresh browser profile. Deleted, retired or off-air channels open the guide.
+Preview and viewer links do not change what a screen remembers.
+
+Cable stores schedules and screen choices in SQLite. Media and playlists live in Cuelight: blocks store
 Cuelight playlist and media ids, the Cable server reads their metadata through the Cuelight
 operator API, and Cable streams media with the screen's app token or plays
 [verified local copies](#keep-upcoming-files-on-desktop-screens) on opted-in screens.

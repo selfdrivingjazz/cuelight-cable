@@ -18,6 +18,7 @@ const lastLegacySeq = start + 60_000;
 async function sequenceServer(page) {
   let seq = lastLegacySeq;
   await page.route("**/signals:sequence", route => route.fulfill({ json: { seq: ++seq } }));
+  await page.route("**/screen/resume", route => route.fulfill({ status: 404 }));
 }
 const channels = ["Ad Break", "Forecast"].map((name, n) => ({
   name, number: n + 1, id: name, callsign: name, enabled: true, accent: "#ffffff",
@@ -345,12 +346,12 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     assert.equal(reads.length, 2, "one on-demand read and one periodic read");
   });
 
-  await t.test("MCP create → add → tune reaches a running guide before its next minute poll", async t => {
+  await t.test("MCP create → add → tune beats the minute poll; reboots resume MCP, phone and keyboard choices", async t => {
     const store = new Store(":memory:");
     t.after(() => store.close());
     const { id } = store.createDeployment(parseDeploymentInput({ name: "Live", timezone: "UTC", guideHorizonSeconds: 3600 }));
     store.setDeploymentCuelightMedia(id, crypto.randomUUID());
-    const { page, startScreen, send } = await screen(lineup, Date.now() + 5000);
+    const { page, startScreen, send, next, phone, reports } = await screen(lineup, Date.now() + 5000);
     t.after(() => page.close());
     const hash = key => createHash("sha256").update(key).digest("hex");
     const access = parseAccess(JSON.stringify({ editor: hash("editor"), grants: [{
@@ -367,8 +368,17 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     const bytes = await page.evaluate(() => document.createElement("canvas").toDataURL().split(",")[1]);
     const catalog = { media: async mediaId => ({ id: mediaId, title: "Marbles", kind: "file", tags: [],
       artifact: { digest: hash(bytes), size: bytes.length, mediaType: "image/png", state: "ready" } }) };
-    const app = createApp({ store, catalog, access, publicUrl: "https://cable.test",
-      cuelight: new CuelightClient({ url: "http://localhost", token: "unused" }) });
+    const cuelight = new CuelightClient({ url: "http://localhost", token: "unused" });
+    cuelight.screenContext = async auth => auth === "Bearer test" ? { nodeId, mediaId: store.deployment(id).cuelightMediaId } : undefined;
+    const app = createApp({ store, catalog, access, publicUrl: "https://cable.test", cuelight });
+    await page.route("**/screen/resume", async route => {
+      const request = route.request();
+      const response = await app.request(`/api/deployments/${id}/screen/resume`, {
+        method: request.method(), headers: request.headers(), body: request.postData(),
+      });
+      assert.ok(response.ok, `resume returned ${response.status}`);
+      await route.fulfill({ status: response.status, body: await response.text(), contentType: "application/json" });
+    });
     const call = async (name, args) => {
       const response = await app.request("/mcp", { method: "POST", headers: { Authorization: "Bearer host",
         "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
@@ -413,8 +423,49 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
       assert.equal(prior, pulls.at(-2).tag);
       assert.ok(slices.some(s => s.data) && slices.some(s => !s.data), "sent changed slices and reused unchanged ones");
     }
+    const saved = channelId => page.waitForResponse(response => response.url().endsWith("/screen/resume") &&
+      response.request().method() === "PUT" && response.request().postDataJSON().channelId === channelId && response.ok());
+    const mcpSaved = saved(created.channelId);
     assert.equal((await call("tune", { node: "Screen", channel: 15 })).confirmed, true);
     assert.equal(pulls.length, 3, "known live cuts never wait for another poll");
+
+    // The player launches a new document with a fresh fragment on reboot.
+    // A bare reload after the guide strips its token would be a preview.
+    const reboot = async channelId => {
+      await page.goto("about:blank");
+      const before = reports.length;
+      const ready = next(r => r.state.state === (channelId ? "playing" : "guide"));
+      await page.goto(`${server.resolvedUrls.local[0]}guide/?deployment=screen#cuelight-token=test&cuelight-api=https://cue.test`);
+      assert.equal((await ready).state.channel?.id, channelId);
+      assert.equal(reports[before].state.channel?.id, channelId, "no temporary guide report");
+    };
+    await mcpSaved;
+    await reboot(created.channelId);
+    const phoneSaved = saved(empty.channelId);
+    phone.resolve("ChannelNumber:14");
+    await phoneSaved;
+    await page.unroute("**/remote/events?*");
+    await page.route("**/remote/events?*", () => {});
+    await reboot(empty.channelId);
+    const keySaved = saved(created.channelId);
+    await page.keyboard.press("PageUp");
+    await keySaved;
+    await reboot(created.channelId);
+    const guideSaved = saved(null);
+    await page.keyboard.press("g");
+    await guideSaved;
+    await reboot(undefined);
+    const tuned = saved(created.channelId);
+    await send({ key: "ChannelNumber:15", channelId: created.channelId }, r => r.state.state === "playing");
+    await tuned;
+    store.deleteChannel(created.channelId, store.channel(created.channelId).version);
+    await reboot(undefined);
+    const retired = saved(empty.channelId);
+    await send({ key: "ChannelNumber:14", channelId: empty.channelId }, r => r.state.state === "playing");
+    await retired;
+    const channel = store.channel(empty.channelId);
+    store.updateChannel(channel.id, channel.version, { ...channel, enabled: false });
+    await reboot(undefined);
   });
 
   await t.test("a phone command supersedes a named tune waiting for listings", async () => {
