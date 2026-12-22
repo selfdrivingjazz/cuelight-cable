@@ -201,7 +201,7 @@ const sliceMs = 30 * minuteMs;
 
 /** Every cut belongs to its start slice. Carry a spanning cut or block into
  * the first retained slice only, without clipping its original clock. */
-export async function listingSlices(store: Store, catalog: CuelightCatalog, deploymentId: string, appAssets: boolean, now = new Date()) {
+export async function listingSlices(store: Store, catalog: CuelightCatalog, deploymentId: string, appAssets: boolean, now = new Date(), live = false) {
   const { content, version, assetRevision, at } = await stationWindow(store, catalog, deploymentId, now, false, appAssets, sliceMs);
   const { blocks, occurrences, ...settings } = content;
   const first = at - guideLookbackMs;
@@ -213,8 +213,13 @@ export async function listingSlices(store: Store, catalog: CuelightCatalog, depl
     if (!entry) slices.set(start, entry = { blocks: [], occurrences: [] });
     return entry;
   };
-  for (const block of blocks) slice(block).blocks.push(block);
-  for (const cut of occurrences) slice(cut).occurrences.push(cut);
+  // Keep the same asset revision and rendition pins as the full guide. Only
+  // narrow the wire window, preserving original clocks across both reads.
+  const from = now.toISOString();
+  const until = new Date(now.getTime() + 2 * minuteMs).toISOString();
+  const overlaps = (item: { startsAt: string; endsAt: string }) => item.startsAt < until && item.endsAt > from;
+  for (const block of blocks) if (!live || overlaps(block)) slice(block).blocks.push(block);
+  for (const cut of occurrences) if (!live || overlaps(cut)) slice(cut).occurrences.push(cut);
   const hash = createHash("sha256").update(JSON.stringify({ deploymentId, version, assetRevision, settings }));
   const parts = [...slices].sort(([a], [b]) => a - b).map(([start, slice]) => {
     const digest = createHash("sha256");

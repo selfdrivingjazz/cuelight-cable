@@ -2,7 +2,7 @@ import * as React from "react";
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, Link, Outlet, useNavigate } from "@tanstack/react-router";
 import { loadPresentation, type Occurrence, type Presentation, type PresentationSource } from "./presentation";
 import { initialRuntimeState, runtimeReducer, type RuntimeAction, type RuntimeState } from "./state";
-import { CableServerSource, GuideLinkError, ViewerSource, type CuelightApp, type GuideSession, type RemoteDescriptor, type RemoteEvent } from "./cuelightApp";
+import { CableServerSource, GuideLinkError, ListingHttpError, ViewerSource, type CuelightApp, type GuideSession, type RemoteDescriptor, type RemoteEvent } from "./cuelightApp";
 import { PhoneGuide, ViewerControls } from "./components/Viewer";
 import { globalRemoteAction, type GlobalRemoteAction } from "./remoteActions";
 import { useTuning } from "./tuning";
@@ -133,6 +133,7 @@ export function RuntimeProvider({ children, session, linkError, source }: Runtim
     let loaded = false;
     let reading: AbortController | undefined;
     let retry: number | undefined;
+    let backoff = 1000;
     reducerDispatch({ type: "START_REVISION_LOAD" });
     const refresh = async (tune?: AbortSignal) => {
       // A periodic read may predate the edit that triggered a tune. Replace
@@ -143,21 +144,26 @@ export function RuntimeProvider({ children, session, linkError, source }: Runtim
       reading = request;
       try {
         window.clearTimeout(retry);
-        const value = await withCancellation(request.signal, tune ?? 20_000, signal => loadPresentation(activeSource, signal));
+        const value = tune
+          ? await withCancellation(request.signal, tune, signal => loadPresentation(activeSource, signal))
+          : await loadPresentation(activeSource, request.signal);
         if (request.signal.aborted || tune?.aborted) return;
         if (viewer) setSuspended(document.hidden);
         reducerDispatch(loaded
           ? { type: "REFRESH_REVISION", presentation: value, now: Date.now(), holdChannel: Boolean(window.cuelightAssets && session?.app && value.assetRevision) }
           : { type: "SYNC_REVISION", presentation: value });
         loaded = true;
+        backoff = 1000;
+        if (activeSource instanceof CableServerSource && activeSource.liveOnly) retry = window.setTimeout(refresh, 0);
         return value;
       } catch (error) {
         // A failed on-demand read must not interrupt a healthy programme.
         if (request.signal.aborted || tune) return;
-        if (!loaded || viewer || error instanceof GuideLinkError) fail(error);
-        if (session?.app && window.cuelightAssets && !(error instanceof GuideLinkError)) {
-          // A broken schedule says nothing about the current site's health.
-          retry = window.setTimeout(refresh, 15_000);
+        if (error instanceof GuideLinkError) fail(error);
+        else {
+          if (!loaded && error instanceof ListingHttpError) fail(error);
+          retry = window.setTimeout(refresh, retryDelay(backoff));
+          backoff = Math.min(backoff * 2, 15_000);
         }
       } finally {
         if (reading === request) reading = undefined;

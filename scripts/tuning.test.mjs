@@ -3,11 +3,12 @@ import { createHash } from "node:crypto";
 import { EventEmitter, once } from "node:events";
 import test from "node:test";
 import { chromium } from "playwright";
+import { serve } from "@hono/node-server";
 import { preview } from "vite";
 import { parseAccess } from "../src/server/access.ts";
 import { createApp } from "../src/server/app.ts";
 import { CuelightClient } from "../src/server/cuelight.ts";
-import { parseBlockInput, parseDeploymentInput } from "../src/server/domain.ts";
+import { parseBlockInput, parseChannelInput, parseDeploymentInput } from "../src/server/domain.ts";
 import { controlGuide } from "../src/server/screen-control.ts";
 import { Store } from "../src/server/store.ts";
 
@@ -40,6 +41,67 @@ const lineup = {
       media: { kind: "web", mediaId: "site", url: "https://forecast.test/" } },
   ].map(item => ({ placard: "never", media: { kind: "slate" }, artist: "Station", ...item })),
 };
+
+test("a 1 Mbit/s guide retries truncated listings and plays before the full grid arrives", async t => {
+  const store = new Store(":memory:");
+  t.after(() => store.close());
+  const { id } = store.createDeployment(parseDeploymentInput({ name: "Slow", timezone: "UTC", guideHorizonSeconds: 21600 }));
+  const now = Date.now();
+  for (let number = 1; number <= 42; number++) {
+    const channel = store.createChannel(id, parseChannelInput({ number, name: `Station ${number}` }));
+    store.createBlock(channel.id, parseBlockInput({ mediaId: crypto.randomUUID(), durationSeconds: number === 1 ? 600 : 45,
+      startsAt: new Date(now - 3600000).toISOString(), endsAt: new Date(now + 25200000).toISOString() }));
+  }
+  const publicUrl = "http://127.0.0.1";
+  const catalog = { media: async id => ({ id, kind: "web", title: "Forecast", url: "https://forecast.test/" }) };
+  const app = createApp({ store, catalog, publicUrl, distDir: "dist", cuelight: new CuelightClient({ url: publicUrl, token: "test" }) });
+  const reads = [];
+  const server = serve({ hostname: "127.0.0.1", port: 0, fetch: async request => {
+    if (request.url.endsWith("/presentation")) {
+      reads.push({ live: request.headers.get("X-Cable-Live"), prior: request.headers.get("If-None-Match"), time: performance.now() });
+      if (reads.length === 1) return new Response('{"slices":[', { headers: { ETag: '"truncated"' } });
+      if (reads.length === 2) return Response.json({ slices: [] }, { headers: { ETag: '"invalid"' } });
+    }
+    return app.fetch(request);
+  } });
+  t.after(() => server.close());
+  await once(server, "listening");
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Network.enable");
+  await cdp.send("Network.emulateNetworkConditions", { offline: false, latency: 300, downloadThroughput: 125000, uploadThroughput: 125000 });
+  await page.route("https://forecast.test/", route => route.fulfill({ contentType: "text/html", body: "Local forecast" }));
+  const failures = [];
+  await page.exposeFunction("recordFailure", state => failures.push(state));
+  await page.addInitScript(() => new MutationObserver(() => {
+    const failed = document.querySelector('[data-runtime-state="error"], [data-runtime-state="player-failure"]');
+    if (failed) window.recordFailure(failed.dataset.runtimeState);
+  }).observe(document, { subtree: true, childList: true, attributes: true }));
+  const began = performance.now();
+  await page.goto(`http://127.0.0.1:${server.address().port}/guide/?deployment=${id}&skin=mars-cable`);
+  await page.locator('[data-runtime-state="ready"]').waitFor({ timeout: 15000 });
+  const ready = performance.now() - began;
+  await page.keyboard.press("Enter");
+  await page.locator('[data-runtime-state="player-ready"]').waitFor({ timeout: 5000 });
+  await page.frameLocator("iframe").getByText("Local forecast").waitFor();
+  const playing = performance.now() - began;
+  const sizes = () => performance.getEntriesByType("resource").filter(r => r.name.endsWith("/presentation")).map(r => r.encodedBodySize);
+  assert.equal((await page.evaluate(sizes)).length, 3);
+  await page.waitForFunction(() => performance.getEntriesByType("resource").filter(r => r.name.endsWith("/presentation")).length === 4);
+  const bytes = await page.evaluate(sizes);
+  t.diagnostic(`ready ${Math.round(ready)}ms, playing ${Math.round(playing)}ms, wire bytes ${bytes}`);
+  assert.ok(bytes[2] > 0 && bytes[2] < bytes[3] / 5);
+  assert.deepEqual(reads.map(r => r.live), ["1", "1", "1", null]);
+  assert.ok(reads[1].time - reads[0].time >= 800);
+  assert.ok(reads[2].time - reads[1].time >= 1600);
+  assert.equal(reads[1].prior, null);
+  assert.equal(reads[2].prior, null);
+  assert.ok(reads[3].prior);
+  assert.deepEqual(failures, []);
+  await page.locator('[data-runtime-state="player-ready"]').waitFor();
+});
 
 test("a channel flip, not a new media element, starts the tuning sequence", async t => {
   const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });

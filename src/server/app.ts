@@ -336,13 +336,15 @@ export function createApp({ store, cuelight, catalog, publicUrl, distDir, access
     if (c.req.header("X-Cable-Slices") !== "1") return present(id, false);
     const profile = z.enum(["720p", "1080p"]).optional().parse(c.req.header("X-Cable-Profile"));
     const source = profile ? screenCatalog(catalog, profile) : catalog;
-    const snapshot = await listingSlices(store, source, id, Boolean(appAssets?.has(id)));
+    const live = c.req.header("X-Cable-Live") === "1";
+    const snapshot = await listingSlices(store, source, id, Boolean(appAssets?.has(id)), new Date(), live);
     if (snapshot.assetRevision) {
       selections.set(`${id}:${snapshot.assetRevision}`, snapshot.files);
       if (selections.size > 64) selections.delete(selections.keys().next().value!);
     }
     const prior = c.req.header("If-None-Match");
-    const headers = { "Cache-Control": "no-store", ETag: snapshot.tag, Vary: "X-Cable-Slices, X-Cable-Profile" };
+    const headers = { "Cache-Control": "no-store", ETag: snapshot.tag, Vary: "X-Cable-Slices, X-Cable-Profile, X-Cable-Live",
+      ...(live && { "X-Cable-Live": "1" }) };
     if (prior === snapshot.tag) return new Response(null, { status: 304, headers });
     const known = prior && history.get(prior);
     history.set(snapshot.tag, snapshot.ids);
@@ -497,6 +499,7 @@ export function createApp({ store, cuelight, catalog, publicUrl, distDir, access
       if (c.res.headers.get("Content-Type")?.startsWith("text/html")) c.header("Cache-Control", "no-cache");
       else if (/^\/assets\/[^/]+-[\w-]{8}\.\w+$/.test(c.req.path)) c.header("Cache-Control", "public, max-age=31536000, immutable");
     });
+    app.use("/assets/*", compress());
     app.use("/*", serveStatic({ root: distDir }));
   }
   return app;

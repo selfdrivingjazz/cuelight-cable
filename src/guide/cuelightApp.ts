@@ -2,6 +2,9 @@ import type { components } from "../cuelight-api.d.ts";
 import { tuneType, type LegacyCommand, type LegacyReport, type SignalExchange, type SignalPage } from "../server/shared/tuning";
 import { ListingSnapshot, PresentationError, type OccurrenceMedia, type PresentationSource } from "./presentation";
 
+/** A server refusal can be reported immediately, unlike a broken transfer. */
+export class ListingHttpError extends PresentationError {}
+
 export class GuideLinkError extends PresentationError {
   constructor(message: string) {
     super(message);
@@ -205,12 +208,46 @@ export interface RemoteEventPage {
 /** The node's active phone-remote session; the guide renders the QR for `url` when `showQr` is set. */
 export type RemoteDescriptor = components["schemas"]["AppRemote"];
 
+// Bound silence, not total transfer time. Fetch resolves at the headers;
+// a truncated or stalled body must never commit its validator.
+async function readListings<T>(owner: AbortSignal | undefined, run: (signal: AbortSignal, progress: () => void) => Promise<T>) {
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  let timer = setTimeout(abort, 20_000);
+  const progress = () => {
+    clearTimeout(timer);
+    timer = setTimeout(abort, 20_000);
+  };
+  try {
+    owner?.throwIfAborted();
+    owner?.addEventListener("abort", abort);
+    return await run(controller.signal, progress);
+  } finally {
+    clearTimeout(timer);
+    owner?.removeEventListener("abort", abort);
+  }
+}
+
+async function listingJSON(response: Response, progress: () => void): Promise<unknown> {
+  const reader = response.body!.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  for (;;) {
+    progress();
+    const { done, value } = await reader.read();
+    if (done) return JSON.parse(text + decoder.decode());
+    text += decoder.decode(value, { stream: true });
+  }
+}
+
 /** No screen API, credentials or deployment selection on the dedicated viewer origin. */
 export class ViewerSource implements PresentationSource {
   async read(signal?: AbortSignal): Promise<unknown> {
-    const response = await fetch("/viewer/presentation", { cache: "no-store", redirect: "error", signal });
-    if (!response.ok) throw new PresentationError("Off air");
-    return response.json();
+    return readListings(signal, async (signal, progress) => {
+      const response = await fetch("/viewer/presentation", { cache: "no-store", redirect: "error", signal });
+      if (!response.ok) throw new ListingHttpError("Off air");
+      return listingJSON(response, progress);
+    });
   }
 
   mediaUrl(id: string) {
@@ -252,31 +289,45 @@ export class CableServerSource implements PresentationSource {
     this.fetcher = fetcher;
   }
 
-  async read(signal = AbortSignal.timeout(20_000)): Promise<unknown> {
+  liveOnly = false;
+
+  read(signal?: AbortSignal): Promise<unknown> {
+    return readListings(signal, (request, progress) => this.fetchListings(request, progress));
+  }
+
+  private async fetchListings(signal: AbortSignal, progress: () => void): Promise<unknown> {
     let response: Response;
     try {
       const headers = new Headers({ Accept: "application/json", "X-Cable-Slices": "1" });
       if (this.profile) headers.set("X-Cable-Profile", this.profile);
+      if (!this.snapshot) headers.set("X-Cable-Live", "1");
       if (this.snapshot?.tag) headers.set("If-None-Match", this.snapshot.tag);
       response = await this.fetcher(`/api/deployments/${encodeURIComponent(this.deploymentId)}/presentation`, {
-        cache: "no-store", headers, signal,
+        cache: "no-store", headers, signal, priority: this.liveOnly ? "low" : "auto",
       });
     } catch {
       throw new PresentationError("The Cable guide could not be reached.");
     }
-    if (response.status === 304 && this.snapshot) return this.snapshot;
+    if (response.status === 304 && this.snapshot) {
+      this.liveOnly = false;
+      return this.snapshot;
+    }
     if (response.status === 404) throw new GuideLinkError("This guide's deployment no longer exists.");
-    if (!response.ok) throw new PresentationError(`The Cable guide returned HTTP ${response.status}.`);
+    if (!response.ok) throw new ListingHttpError(`The Cable guide returned HTTP ${response.status}.`);
     let payload: unknown;
     try {
-      payload = await response.json();
+      payload = await listingJSON(response, progress);
     } catch {
       throw new PresentationError("The Cable guide returned invalid JSON.");
     }
     // A tune can supersede a poll that started before the channel was added.
     signal.throwIfAborted();
-    if (!payload || typeof payload !== "object" || !("slices" in payload)) return payload;
+    if (!payload || typeof payload !== "object" || !("slices" in payload)) {
+      this.liveOnly = false;
+      return payload;
+    }
     this.snapshot = ListingSnapshot.parse(payload, response.headers.get("ETag"), this.snapshot);
+    this.liveOnly = response.headers.get("X-Cable-Live") === "1";
     return this.snapshot;
   }
 }

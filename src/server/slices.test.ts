@@ -43,12 +43,24 @@ it("revalidates slices, preserves the station clock and adopts edits atomically"
   const request = (tag?: string) => app.request(`/api/deployments/${id}/presentation`, { headers: {
     "X-Cable-Slices": "1", "X-Cable-Profile": "720p", ...(tag && { "If-None-Match": tag }),
   } });
+  const live = await app.request(`/api/deployments/${id}/presentation`, { headers: {
+    "X-Cable-Slices": "1", "X-Cable-Profile": "720p", "X-Cable-Live": "1", "Accept-Encoding": "gzip",
+  } });
+  expect(live.headers.get("Content-Encoding")).toBe("gzip");
+  expect(live.headers.get("X-Cable-Live")).toBe("1");
+  const boot = slicedView.parse(await new Response(live.body!.pipeThrough(new DecompressionStream("gzip"))).json());
+  const cuts = boot.slices.flatMap(s => s.data!.occurrences);
+  expect(cuts[0]!.startsAt).toBe(at(0));
+  expect(cuts.at(-1)!.endsAt).toBe(at(3.75));
+  expect(boot.slices.flatMap(s => s.data!.beds)[0]!.startsAt).toBe(at(-90));
   const initial = await request();
   const validator = initial.headers.get("ETag")!;
   const raw = await initial.text();
   expect(raw).not.toContain(full);
   expect(raw).not.toContain(original);
   const first = slicedView.parse(JSON.parse(raw));
+  expect(boot.assetRevision).toBe(first.assetRevision);
+  expect((await request(live.headers.get("ETag")!)).status).toBe(200);
   const slice = first.slices[0]!.data!;
   expect(slice.beds).toHaveLength(1);
   expect(slice.beds[0]!.startsAt).toBe(at(-90));

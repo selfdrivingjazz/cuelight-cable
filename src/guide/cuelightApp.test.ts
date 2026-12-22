@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { AppAuthError, CableServerSource, CuelightApp, GuideLinkError, mediaSources, readGuideSession } from "./cuelightApp";
 import { loadPresentation, presentationFixture } from "./presentation";
 import { globalRemoteAction } from "./remoteActions";
@@ -100,6 +100,28 @@ describe("media sources", () => {
 });
 
 describe("Cable server presentation source", () => {
+  it("keeps receiving after 20 seconds but aborts a silent body", async ({ onTestFinished }) => {
+    vi.useFakeTimers();
+    onTestFinished(() => { vi.useRealTimers(); });
+    let stream: ReadableStreamDefaultController<Uint8Array>;
+    const source = new CableServerSource("dep", async (_, init) => new Response(new ReadableStream({
+      start(controller) {
+        stream = controller;
+        init!.signal!.addEventListener("abort", () => controller.error(new Error("stalled")));
+      },
+    })));
+    const read = loadPresentation(source);
+    for (let i = 0; i < 3; i++) {
+      await vi.advanceTimersByTimeAsync(12_000);
+      stream!.enqueue(new TextEncoder().encode(" "));
+    }
+    stream!.enqueue(new TextEncoder().encode(JSON.stringify(presentationFixture)));
+    stream!.close();
+    expect((await read).revision).toEqual(presentationFixture.revision);
+    const stalled = expect(loadPresentation(source)).rejects.toThrow();
+    await vi.advanceTimersByTimeAsync(20_001);
+    await stalled;
+  });
   it("retains only complete windows, with shared beds and no stale cuts after a failed delta", async () => {
     const { occurrences, blocks, ...head } = presentationFixture;
     const bed = { policy: "mix", startsAt: occurrences[0]!.startsAt, tracks: [{ mediaId: "audio", durationSeconds: 300 }], level: 0.5 };
