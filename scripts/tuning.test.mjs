@@ -993,6 +993,67 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     assert.deepEqual(control.attempts, [6, 7, 8]);
   });
 
+  await t.test("the first digit fences the whole number and a stale same-channel phone key cannot remove the cause", async t => {
+    const { page, startScreen, send, next, reply } = await screen(lineup, start, true);
+    t.after(() => page.close());
+    const control = await choiceServer(page);
+    const deliver = Promise.withResolvers();
+    await page.route("**/remote/events?*", async route => {
+      const query = new URL(route.request().url()).searchParams;
+      if (query.get("waitSeconds") === "0") return route.fulfill({ json: { events: [], nextSequence: 0, choiceRevision: control.revision } });
+      if (query.get("after") !== "0") return;
+      await deliver.promise;
+      const event = { sequence: 1, type: "key", key: "ChannelNumber:1", choiceRevision: control.revision };
+      await route.fulfill({ json: { events: [event], nextSequence: 1, choiceRevision: ++control.revision } });
+    });
+    await startScreen();
+    const result = await send({ key: "ChannelNumber:1", channelId: "Ad Break" }, playingSaved);
+    await page.keyboard.press("0");
+    const consumed = page.waitForRequest("**/remote/events?after=1&*");
+    deliver.resolve();
+    await consumed;
+    await page.keyboard.press("1");
+    await page.clock.runFor(901);
+    const heartbeat = next(() => true);
+    await reply(null);
+    assert.equal((await heartbeat).causedBy, result.ack.id);
+    assert.deepEqual(control.attempts, []);
+  });
+
+  await t.test("keyboard Guide, Escape and immediate channel changes cancel an unfinished number", async t => {
+    const schedule = structuredClone(lineup);
+    schedule.occurrences.at(-1).media = { kind: "slate" };
+    const { page, startScreen, next, reply } = await screen(schedule, start, true);
+    t.after(() => page.close());
+    await startScreen();
+    await page.keyboard.press("1");
+    await page.keyboard.press("g");
+    await page.clock.runFor(901);
+    const guide = next(() => true);
+    await reply(null);
+    assert.equal((await guide).state.state, "guide");
+    const playing = next(playingSaved);
+    await page.keyboard.press("1");
+    await page.keyboard.press("PageUp");
+    assert.equal((await playing).state.channel.id, "Forecast");
+    await page.clock.runFor(901);
+    const forecast = next(() => true);
+    await reply(null);
+    assert.equal((await forecast).state.channel.id, "Forecast");
+    const back = next(r => r.state.resumeLabel === "Guide");
+    await page.keyboard.press("1");
+    await page.keyboard.press("Escape");
+    await back;
+    await page.clock.runFor(901);
+    const after = next(() => true);
+    await reply(null);
+    assert.equal((await after).state.state, "guide");
+    const typed = next(playingSaved);
+    await page.keyboard.press("1");
+    await page.clock.runFor(901);
+    assert.equal((await typed).state.channel.id, "Ad Break");
+  });
+
   await t.test("phone Enter and Escape claim choices, unlike already fenced channel keys and signals", async t => {
     const { page, startScreen, next, send } = await screen();
     t.after(() => page.close());

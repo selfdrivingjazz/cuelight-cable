@@ -45,6 +45,8 @@ export function useRemoteInput(app: CuelightApp | undefined, onEvent: (event: Re
             continue;
           }
           for (const event of page.events) {
+            if (controller.signal.aborted) return;
+            if (event.type === "key" && app.staleChoice(event.choiceRevision)) continue;
             handlers.current.onEvent(event);
             await delay(75);
           }
@@ -90,39 +92,48 @@ const keyboardKeys: Partial<Record<string, RemoteKey>> = {
  * PageUp/PageDown for channel up/down, G for the guide, M and +/- for audio,
  * and typed digits for a channel number (committed after a short pause).
  */
-export function useKeyboardRemote(onEvent: (event: RemoteEvent) => void) {
+export function useKeyboardRemote(app: CuelightApp | undefined, onEvent: (event: RemoteEvent) => void) {
   const handler = React.useRef(onEvent);
+  const entry = React.useRef<{ digits: string; revision?: number; timer: number } | undefined>(undefined);
+  const cancelDigits = React.useCallback(() => {
+    if (!entry.current) return;
+    window.clearTimeout(entry.current.timer);
+    entry.current = undefined;
+  }, []);
   React.useEffect(() => { handler.current = onEvent; }, [onEvent]);
   React.useEffect(() => {
-    let digits = "";
-    let timer: number | undefined;
     let sequence = 0;
-    const emit = (key: RemoteKey) => handler.current({ sequence: --sequence, type: "key", key });
+    const emit = (key: RemoteKey, choiceRevision?: number) => handler.current({ sequence: --sequence, type: "key", key, choiceRevision });
     const tuneNumber = () => {
-      emit(`ChannelNumber:${Number(digits)}`);
-      digits = "";
+      const pending = entry.current;
+      cancelDigits();
+      if (!pending || pending.revision !== app?.choiceRevision) return;
+      emit(`ChannelNumber:${Number(pending.digits)}`, pending.revision);
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.altKey || event.ctrlKey || event.metaKey) return;
       if (/^[0-9]$/.test(event.key)) {
         event.preventDefault();
-        digits = `${digits}${event.key}`.slice(-3);
-        window.clearTimeout(timer);
-        timer = window.setTimeout(tuneNumber, 900);
+        // A number is one choice, starting at its first digit, not when
+        // Enter or the debounce timer happens to commit it.
+        const pending = entry.current ?? { digits: "", revision: app?.choiceRevision };
+        cancelDigits();
+        entry.current = { digits: `${pending.digits}${event.key}`.slice(-3), revision: pending.revision,
+          timer: window.setTimeout(tuneNumber, 900) };
         return;
       }
       const key = keyboardKeys[event.key];
       if (!key) return;
       event.preventDefault();
-      window.clearTimeout(timer);
-      if (digits && key === "Enter") return tuneNumber();
-      digits = "";
+      if (entry.current && key === "Enter") return tuneNumber();
+      cancelDigits();
       emit(key);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => {
       window.removeEventListener("keydown", onKeyDown);
-      window.clearTimeout(timer);
+      cancelDigits();
     };
-  }, []);
+  }, [app, cancelDigits]);
+  return cancelDigits;
 }

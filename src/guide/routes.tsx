@@ -322,7 +322,9 @@ function Shell() {
     }, 75);
   }, []);
   remoteBus.current.drain = drainRemoteEvents;
+  const cancelDigits = useKeyboardRemote(app, event => relayRemoteEvent(event, true));
   const apply = React.useCallback((action: GlobalRemoteAction) => {
+    cancelDigits();
     input.pause();
     setShowSplash(false);
     if (action.type === "guide") {
@@ -334,7 +336,7 @@ function Shell() {
       dispatch({ type: "TUNE_LIVE", occurrence: action.occurrence });
       void navigate({ to: "/player" });
     }
-  }, [dispatch, input, navigate]);
+  }, [cancelDigits, dispatch, input, navigate]);
   const opened = React.useRef(false);
   React.useLayoutEffect(() => {
     if (!viewer || !presentation || opened.current) return;
@@ -348,9 +350,8 @@ function Shell() {
     if (event.type === "key" && presentation) {
       const action = globalRemoteAction(presentation, state, event.key);
       if (action) {
-        if (keyboard) return void choose(action);
+        if (keyboard) return void choose(action, event.choiceRevision);
         // Control already advanced the revision for these phone keys.
-        if (app?.staleChoice(event.choiceRevision)) return;
         localInput();
         return apply(action);
       }
@@ -368,7 +369,6 @@ function Shell() {
   }, [app, apply, choose, input, localInput, presentation, state]);
   // A positive-wait poll advertises that the screen can consume phone keys.
   useRemoteInput(presentation ? app : undefined, relayRemoteEvent, setRemote, appRejected);
-  useKeyboardRemote(event => relayRemoteEvent(event, true));
   React.useEffect(() => {
     const timer = window.setTimeout(() => setShowSplash(false), 4_700);
     return () => window.clearTimeout(timer);
