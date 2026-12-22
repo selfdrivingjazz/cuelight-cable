@@ -20,6 +20,10 @@ function view(state: RuntimeState): CableState | undefined {
 }
 
 interface Receipt { ack: SignalAck; legacy: boolean; superseded?: boolean }
+interface DeferredStep {
+  command: { id: string; expiresAt: string; type: string; payload: unknown; legacy: boolean; stale: boolean };
+  superseded: boolean;
+}
 interface PendingTune {
   id: string;
   controller: AbortController;
@@ -32,25 +36,31 @@ interface PendingTune {
 export function useTuning(app: CuelightApp | undefined, state: RuntimeState, apply: (action: GlobalRemoteAction) => void,
   onAuthError: () => void, revalidate: (signal: AbortSignal) => Promise<Presentation | undefined>) {
   const [receipt, acknowledge] = useState<Receipt>();
-  const { startup, waiting, interrupted, interrupt } = useScreenResume(app, state, apply,
-    receipt?.ack.result === "accepted" ? receipt.ack.id : undefined, Boolean(receipt?.superseded));
+  // Rejecting a later command changes the outgoing ack, not what the
+  // screen actually tuned while registration was recovering.
+  const [applied, setApplied] = useState<string>();
+  const { startup, waiting, registration, interrupted, interrupt } = useScreenResume(app, state, apply,
+    applied, receipt?.ack.result !== "accepted" || Boolean(receipt.superseded));
+  const deferred = useRef<DeferredStep | null>(null);
   // A new playback report replaces the exchange, not the command. Retain
   // even a settled read until its signal is acknowledged or superseded.
   const pending = useRef<PendingTune | null>(null);
   useEffect(() => () => {
     pending.current?.controller.abort();
     pending.current = null;
+    deferred.current = null;
   }, [app]);
   const supersedeReceipt = useCallback(() => {
     acknowledge(r => r && !r.superseded ? { ...r, superseded: true } : r);
   }, []);
   const localInput = useCallback(() => {
     interrupt(true);
+    if (deferred.current) deferred.current.superseded = true;
     pending.current?.controller.abort();
     supersedeReceipt();
   }, [interrupt, supersedeReceipt]);
-  const latest = useRef({ state, apply, startup, interrupted });
-  latest.current = { state, apply, startup, interrupted };
+  const latest = useRef({ state, apply, startup, interrupted, applied });
+  latest.current = { state, apply, startup, interrupted, applied };
   const report = app && view(state);
   const target = receipt?.ack.status?.channelId;
   if (report && receipt?.ack.result === "accepted" && !receipt.superseded &&
@@ -70,33 +80,51 @@ export function useTuning(app: CuelightApp | undefined, state: RuntimeState, app
     let timer: number;
     const poll = async () => {
       try {
-        const cmd = await withCancellation(signal, 20_000, request => app.exchange(exchange, legacy, request));
+        // Registration can finish while the mailbox is long-polling. Pick
+        // up the held command on that render, without requiring redelivery.
+        const held = deferred.current;
+        const cmd = held && (registration !== "pending" || held.superseded || Date.parse(held.command.expiresAt) <= Date.now())
+          ? held.command : await withCancellation(signal, 20_000, request => app.exchange(exchange, legacy, request));
         if (signal.aborted) return;
         if (!cmd || ack?.id === cmd.id) return void poll();
         const { id } = cmd;
+        if (deferred.current?.command.id !== id) deferred.current = null;
         if (pending.current && pending.current.id !== id) {
           pending.current.controller.abort();
           pending.current = null;
         }
         const reply = (ack: SignalAck) => {
           pending.current = null;
+          deferred.current = null;
+          if (ack.result === "accepted") setApplied(ack.id);
           acknowledge({ ack, legacy: cmd.legacy });
         };
         if (cmd.stale) return reply({ id, result: "ignored" });
         if (cmd.type !== tuneType) return reply({ id, result: "unsupported" });
         const { state, apply } = latest.current;
         const payload = tunePayload.safeParse(cmd.payload).data;
-        if (!payload || !("presentation" in state)) return reply({ id, result: "failed" });
+        if (!payload) return reply({ id, result: "failed" });
         const remaining = Date.parse(cmd.expiresAt) - Date.now();
-        if (!(remaining > 0) || pending.current?.controller.signal.aborted) {
+        if (!(remaining > 0) || pending.current?.controller.signal.aborted || deferred.current?.superseded) {
           return reply({ id, result: "ignored" });
         }
+        if (payload.key === "ChannelUp" || payload.key === "ChannelDown") {
+          if (registration === "rejected") return reply({ id, result: "ignored" });
+          if (registration === "pending") {
+            // Neither the provisional guide nor early phone playback is
+            // a safe base for a step. Keep polling for replacement commands.
+            deferred.current ??= { command: cmd, superseded: false };
+            timer = window.setTimeout(poll, Math.min(remaining, 500));
+            return;
+          }
+        }
+        if (!("presentation" in state)) return reply({ id, result: "failed" });
         // The previous page may have saved the step but lost its ack. Never
         // compute another step relative to the channel just restored.
         const { startup, interrupted } = latest.current;
         if (startup?.signalId === id) {
           const channel = "occurrence" in state ? state.occurrence.channelId : null;
-          if (interrupted || !startup.causal || startup.channelId !== channel || (payload.key === "Guide") !== !channel) {
+          if (interrupted || latest.current.applied || !startup.causal || startup.channelId !== channel || (payload.key === "Guide") !== !channel) {
             return reply({ id, result: "ignored" });
           }
           return reply(accepted(id, channel ?? undefined));
@@ -133,6 +161,6 @@ export function useTuning(app: CuelightApp | undefined, state: RuntimeState, app
     };
     void poll();
     return () => { controller.abort(); window.clearTimeout(timer); };
-  }, [app, payload, receipt, target, onAuthError, revalidate]);
+  }, [app, payload, receipt, target, onAuthError, revalidate, registration]);
   return localInput;
 }

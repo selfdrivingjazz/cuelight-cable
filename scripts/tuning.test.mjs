@@ -538,6 +538,66 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     assert.equal(choice.channelId, "Ad Break");
   });
 
+  for (const earlyPhone of [false, true]) {
+    await t.test(`a redelivered Down waits for ${earlyPhone ? "delayed registration after a phone tune" : "a failed startup retry"}`, async t => {
+      const schedule = structuredClone(lineup);
+      schedule.occurrences.at(-1).media = { kind: "slate" };
+      const { page, startScreen, phone, next, reply, reports } = await screen(schedule, start, true);
+      t.after(() => page.close());
+      const registration = Promise.withResolvers();
+      const id = crypto.randomUUID();
+      let attempts = 0;
+      await page.route("**/screen/resume", async route => {
+        if (route.request().method() === "PUT") return route.fulfill({ status: 204 });
+        attempts++;
+        if (earlyPhone) await registration.promise;
+        else if (attempts === 1) return route.fulfill({ status: 503 });
+        return route.fulfill({ json: { channelId: "Ad Break", signalId: id, causal: true } });
+      });
+      if (earlyPhone) {
+        const playing = next(r => r.state.state === "playing");
+        await page.goto(`${server.resolvedUrls.local[0]}guide/?deployment=screen#cuelight-token=test&cuelight-api=https://cue.test`);
+        await page.locator('[data-runtime-state="ready"]').waitFor();
+        phone.resolve("ChannelNumber:2");
+        assert.equal((await playing).state.channel.id, "Forecast");
+      } else await startScreen();
+      const pending = next(() => true);
+      await reply({ id, generation: 8, type: "cable.tune.v1", payload: { key: "ChannelDown" }, expiresAt: at(45) });
+      await page.clock.runFor(700);
+      assert.equal((await pending).ack, undefined, "no provisional step or acknowledgement");
+      const result = next(r => r.ack?.id === id && r.state.state === "playing");
+      if (earlyPhone) registration.resolve();
+      else await page.clock.fastForward(4400);
+      const actual = await result;
+      assert.equal(actual.ack.result, earlyPhone ? "ignored" : "accepted");
+      assert.equal(actual.causedBy, earlyPhone ? undefined : id);
+      assert.equal(actual.state.channel.id, earlyPhone ? "Forecast" : "Ad Break");
+      assert.ok(!reports.some(r => r.state.channel && r.state.channel.id !== actual.state.channel.id));
+    });
+  }
+
+  await t.test("a failed and expired receipt cannot undo a successful absolute tune during startup recovery", async t => {
+    const { page, startScreen, send, reports, next, reply } = await screen(lineup, start, true);
+    t.after(() => page.close());
+    await page.route("**/screen/resume", route => route.fulfill({ json: { channelId: "Forecast", signalId: null, causal: false } }), { times: 1 });
+    await page.route("**/screen/resume", route => route.fulfill({ status: 503 }), { times: 1 });
+    await startScreen();
+    const pending = next(() => true);
+    await reply({ id: crypto.randomUUID(), generation: 8, type: "cable.tune.v1", payload: { key: "ChannelUp" }, expiresAt: at(45) });
+    await page.clock.runFor(700);
+    assert.equal((await pending).ack, undefined);
+    const accepted = await send({ key: "ChannelNumber:1", channelId: "Ad Break" }, r => r.state.state === "playing");
+    assert.equal(accepted.ack.result, "accepted");
+    assert.equal((await send({ key: "ChannelNumber:2" }, () => true)).ack.result, "failed");
+    assert.equal((await send({ key: "Guide" }, () => true, { expiresAt: at(0) })).ack.result, "ignored");
+    const saved = page.waitForRequest(r => r.url().endsWith("/screen/resume") && r.method() === "PUT");
+    await page.clock.fastForward(5100);
+    const choice = (await saved).postDataJSON();
+    assert.equal(choice.channelId, "Ad Break");
+    assert.equal(choice.signalId, accepted.ack.id);
+    assert.ok(!reports.some(r => r.state.channel?.id === "Forecast"));
+  });
+
   await t.test("a rejected save is surfaced without blocking tuning", async t => {
     const { page, startScreen, send } = await screen();
     t.after(() => page.close());

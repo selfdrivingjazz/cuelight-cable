@@ -12,7 +12,8 @@ export function useScreenResume(app: CuelightApp | undefined, state: RuntimeStat
   const [path] = useState(() => `/api/deployments/${encodeURIComponent(new URLSearchParams(location.search).get("deployment") ?? "")}/screen/resume`);
   const [startup, setStartup] = useState<Choice>();
   const [waiting, setWaiting] = useState(Boolean(app));
-  const [active, setActive] = useState(false);
+  const [registration, setRegistration] = useState<"pending" | "active" | "unsupported" | "rejected">("pending");
+  const active = registration === "active";
   const [interrupted, interrupt] = useState(false);
   const boot = useRef<number | undefined>(undefined);
   const sequence = useRef(0);
@@ -38,8 +39,10 @@ export function useScreenResume(app: CuelightApp | undefined, state: RuntimeStat
         });
         if (signal.aborted) return;
         if (typeof saved === "number") {
-          if (saved >= 500) throw new Error(`Screen startup returned HTTP ${saved}`);
-          if (saved !== 404 && saved !== 405) console.warn("Screen startup rejected", saved);
+          if (saved >= 500 || saved === 408 || saved === 429) throw new Error(`Screen startup returned HTTP ${saved}`);
+          const unsupported = saved === 404 || saved === 405;
+          if (!unsupported) console.warn("Screen startup rejected", saved);
+          setRegistration(unsupported ? "unsupported" : "rejected");
           return setWaiting(false);
         }
         setStartup(saved);
@@ -62,7 +65,7 @@ export function useScreenResume(app: CuelightApp | undefined, state: RuntimeStat
       const occurrence = liveOccurrence(presentation, startup.channelId, Date.now());
       if (occurrence) apply({ type: "tune", occurrence });
     }
-    setActive(true);
+    setRegistration("active");
     setWaiting(false);
   }, [startup, presentation, active, apply, interrupted, signalId]);
 
@@ -99,5 +102,5 @@ export function useScreenResume(app: CuelightApp | undefined, state: RuntimeStat
     void save();
     return () => { cancelled = true; window.clearTimeout(timer); };
   }, [app, path, write]);
-  return { startup, waiting, interrupted, interrupt };
+  return { startup, waiting, registration, interrupted, interrupt };
 }
