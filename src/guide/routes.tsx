@@ -130,43 +130,107 @@ export function RuntimeProvider({ children, session, linkError, source }: Runtim
 
   React.useEffect(() => {
     if (!activeSource) return;
-    let loaded = false;
+    let source = activeSource;
+    let loaded: Presentation | undefined;
     let reading: AbortController | undefined;
-    let retry: number | undefined;
+    let timer: number | undefined;
     let backoff = 1000;
+    let hydration: AbortController | undefined;
+    let hydrationRetry: number | undefined;
+    let hydrationBackoff = 1000;
     reducerDispatch({ type: "START_REVISION_LOAD" });
+    const adopt = (value: Presentation) => {
+      if (viewer) setSuspended(document.hidden);
+      reducerDispatch(loaded
+        ? { type: "REFRESH_REVISION", presentation: value, now: Date.now(), holdChannel: Boolean(window.cuelightAssets && session?.app && value.assetRevision) }
+        : { type: "SYNC_REVISION", presentation: value });
+      loaded = value;
+      backoff = 1000;
+    };
+    const schedule = (delay: number) => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        timer = undefined;
+        void refresh();
+      }, delay);
+    };
+    // A full transfer can take longer than the live window itself. Give it
+    // an independent validator and retry clock while live polls keep playing.
+    const hydrate = async () => {
+      if (!(source instanceof CableServerSource && source.liveOnly) || hydration || hydrationRetry !== undefined) return;
+      const initial = loaded;
+      const full = source.fullGuide();
+      const request = new AbortController();
+      hydration = request;
+      try {
+        let value = await loadPresentation(full, request.signal);
+        if (request.signal.aborted) return;
+        // A newer live poll may have picked up station edits during the
+        // transfer. Revalidate the completed grid before replacing that poll.
+        if (initial !== loaded) {
+          value = await loadPresentation(full, request.signal);
+          if (request.signal.aborted) return;
+        }
+        reading?.abort();
+        source = full;
+        adopt(value);
+        schedule(refreshInterval);
+      } catch {
+        if (request.signal.aborted) return;
+        hydrationRetry = window.setTimeout(() => {
+          hydrationRetry = undefined;
+          void hydrate();
+        }, retryDelay(hydrationBackoff));
+        hydrationBackoff = Math.min(hydrationBackoff * 2, 15_000);
+      } finally {
+        if (hydration === request) hydration = undefined;
+      }
+    };
     const refresh = async (tune?: AbortSignal) => {
       // A periodic read may predate the edit that triggered a tune. Replace
       // it, rather than waiting for it or racing two snapshot writers.
       if ((!tune && reading) || (loaded && viewer && document.hidden)) return;
+      if (tune) {
+        // A pre-edit full response must not roll back the requested channel.
+        hydration?.abort();
+        hydration = undefined;
+        window.clearTimeout(hydrationRetry);
+        hydrationRetry = undefined;
+      }
       reading?.abort();
       const request = new AbortController();
       reading = request;
       try {
-        window.clearTimeout(retry);
         const value = tune
-          ? await withCancellation(request.signal, tune, signal => loadPresentation(activeSource, signal))
-          : await loadPresentation(activeSource, request.signal);
+          ? await withCancellation(request.signal, tune, signal => loadPresentation(source, signal))
+          : await loadPresentation(source, request.signal);
         if (request.signal.aborted || tune?.aborted) return;
-        if (viewer) setSuspended(document.hidden);
-        reducerDispatch(loaded
-          ? { type: "REFRESH_REVISION", presentation: value, now: Date.now(), holdChannel: Boolean(window.cuelightAssets && session?.app && value.assetRevision) }
-          : { type: "SYNC_REVISION", presentation: value });
-        loaded = true;
-        backoff = 1000;
-        if (activeSource instanceof CableServerSource && activeSource.liveOnly) retry = window.setTimeout(refresh, 0);
+        adopt(value);
+        if (!tune) schedule(refreshInterval);
         return value;
       } catch (error) {
         // A failed on-demand read must not interrupt a healthy programme.
         if (request.signal.aborted || tune) return;
-        if (error instanceof GuideLinkError) fail(error);
-        else {
-          if (!loaded && error instanceof ListingHttpError) fail(error);
-          retry = window.setTimeout(refresh, retryDelay(backoff));
-          backoff = Math.min(backoff * 2, 15_000);
+        if (error instanceof GuideLinkError) {
+          loaded = undefined;
+          hydration?.abort();
+          window.clearTimeout(hydrationRetry);
+          window.clearTimeout(timer);
+          fail(error);
+          return;
         }
+        if ((!loaded || viewer) && error instanceof ListingHttpError) {
+          loaded = undefined;
+          fail(error);
+        }
+        schedule(retryDelay(backoff));
+        backoff = Math.min(backoff * 2, 15_000);
       } finally {
-        if (reading === request) reading = undefined;
+        if (reading === request) {
+          reading = undefined;
+          if (tune && timer === undefined) schedule(refreshInterval);
+          if (loaded && !request.signal.aborted) void hydrate();
+        }
       }
     };
     reload.current = refresh;
@@ -182,7 +246,6 @@ export function RuntimeProvider({ children, session, linkError, source }: Runtim
       if (document.hidden) setSuspended(true);
       else refresh();
     };
-    const timer = window.setInterval(refresh, refreshInterval);
     if (viewer) document.addEventListener("visibilitychange", visibility);
     if (session?.app && window.cuelightAssets) {
       window.addEventListener("offline", disconnected);
@@ -191,8 +254,9 @@ export function RuntimeProvider({ children, session, linkError, source }: Runtim
     return () => {
       reload.current = null;
       reading?.abort();
-      window.clearTimeout(retry);
-      window.clearInterval(timer);
+      hydration?.abort();
+      window.clearTimeout(hydrationRetry);
+      window.clearTimeout(timer);
       window.removeEventListener("offline", disconnected);
       window.removeEventListener("online", connected);
       document.removeEventListener("visibilitychange", visibility);

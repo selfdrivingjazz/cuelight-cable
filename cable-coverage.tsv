@@ -33,7 +33,7 @@ POST	/api/deployments/{id}/tune	tune	tune	tune	member	tune	false	true	false	4601
 GET	/api/deployments/{id}/now-playing	now_playing	now_playing	tune	member	read	true	false	true	ebb14c800eccd6f570a60d84dd60f8fbaafe21fb59fd75af8b44ba011904d996
 GET	/api/deployments/{id}/screens/{nodeId}	screen_get	screen_get	screens	member	read	true	false	true	af6cbc81fe50deb640ddaa7e34e7df710d0fb8df6e13b2e2778b92fbccee76de
 PUT	/api/deployments/{id}/screens/{nodeId}	screen_update	screen_update	screens	member	update	false	false	true	0f21c84bb8015feb1b5b512b63499ff684ab12911c958e35b31a6fba2d17027e
-GET	/api/deployments/{id}/presentation	presentation	presentation	read	member	read	true	false	true	7438e77729ecd3073027a36d54f62b2b7defc6bdac695ba29e90b67af05e86a6
+GET	/api/deployments/{id}/presentation	presentation	presentation	read	member	read	true	false	true	19a443d3f2ba220456731cd4b654ed540af42189bb0c722ee24f54760302ad2f
 GET	/api/deployments/{id}/viewer-presentation	viewerPresentation	Deployment-scoped loopback viewer only	-	-	native	-	-	-	dee547d6b0a023a80afb8aff9d16c1d47393b9a3cafb49e46952d50e3ed962ba
 POST	/api/deployments/{id}/cuelight-media	guide_publish	guide_publish	publish	organizer	publish	false	false	false	21a9162028e47d094c9545a6ed65079b273b93e783b36b07133cb29fe34ac811
 GET	/api/deployments/{id}/channels	channels	channels	read	member	read	true	false	true	f43435662159d822e5292e85cc78427e068434a9a6d0db0b3cfad2f307a1a911

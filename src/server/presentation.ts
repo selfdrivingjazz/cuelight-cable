@@ -215,7 +215,8 @@ export async function listingSlices(store: Store, catalog: CuelightCatalog, depl
   };
   // Keep the same asset revision and rendition pins as the full guide. Only
   // narrow the wire window, preserving original clocks across both reads.
-  const from = now.toISOString();
+  // A screen clock slightly behind the station still needs the preceding cut.
+  const from = new Date(now.getTime() - 15_000).toISOString();
   const until = new Date(now.getTime() + 2 * minuteMs).toISOString();
   const overlaps = (item: { startsAt: string; endsAt: string }) => item.startsAt < until && item.endsAt > from;
   for (const block of blocks) if (!live || overlaps(block)) slice(block).blocks.push(block);

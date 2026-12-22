@@ -30,7 +30,7 @@ export function openapi() {
     });
     if (name === "presentation") parameters.push(
       { in: "header", name: "X-Cable-Slices", schema: { type: "string", enum: ["1"] }, description: "Request half-hour slices. Reuse omitted data by slice ID." },
-      { in: "header", name: "X-Cable-Live", schema: { type: "string", enum: ["1"] }, description: "Limit sliced listings to the next two minutes. Omit for the full guide." },
+      { in: "header", name: "X-Cable-Live", schema: { type: "string", enum: ["1"] }, description: "Request the previous 15 seconds and next two minutes of sliced listings. Omit for the full guide." },
       { in: "header", name: "X-Cable-Profile", schema: { type: "string", enum: ["720p", "1080p"] } },
       { in: "header", name: "If-None-Match", schema: { type: "string" }, description: "Previous sliced response ETag" },
     );

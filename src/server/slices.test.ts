@@ -50,7 +50,7 @@ it("revalidates slices, preserves the station clock and adopts edits atomically"
   expect(live.headers.get("X-Cable-Live")).toBe("1");
   const boot = slicedView.parse(await new Response(live.body!.pipeThrough(new DecompressionStream("gzip"))).json());
   const cuts = boot.slices.flatMap(s => s.data!.occurrences);
-  expect(cuts[0]!.startsAt).toBe(at(0));
+  expect(cuts.map(cut => cut.startsAt)).toEqual([at(-3.75), at(0)]);
   expect(cuts.at(-1)!.endsAt).toBe(at(3.75));
   expect(boot.slices.flatMap(s => s.data!.beds)[0]!.startsAt).toBe(at(-90));
   const initial = await request();

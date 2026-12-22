@@ -9,6 +9,7 @@ import { parseAccess } from "../src/server/access.ts";
 import { createApp } from "../src/server/app.ts";
 import { CuelightClient } from "../src/server/cuelight.ts";
 import { parseBlockInput, parseChannelInput, parseDeploymentInput } from "../src/server/domain.ts";
+import { listingSlices } from "../src/server/presentation.ts";
 import { controlGuide } from "../src/server/screen-control.ts";
 import { Store } from "../src/server/store.ts";
 
@@ -73,6 +74,11 @@ test("a 1 Mbit/s guide retries truncated listings and plays before the full grid
   await cdp.send("Network.enable");
   await cdp.send("Network.emulateNetworkConditions", { offline: false, latency: 300, downloadThroughput: 125000, uploadThroughput: 125000 });
   await page.route("https://forecast.test/", route => route.fulfill({ contentType: "text/html", body: "Local forecast" }));
+  await sequenceServer(page);
+  await page.route("**/remote/events?*", () => {});
+  await page.route("**/remote/controls", route => route.fulfill({ status: 204 }));
+  await page.route("**/signals:exchange", () => {});
+  await page.route("**/deployments/*/screen", route => route.fulfill({ json: {} }));
   const failures = [];
   await page.exposeFunction("recordFailure", state => failures.push(state));
   await page.addInitScript(() => new MutationObserver(() => {
@@ -80,8 +86,8 @@ test("a 1 Mbit/s guide retries truncated listings and plays before the full grid
     if (failed) window.recordFailure(failed.dataset.runtimeState);
   }).observe(document, { subtree: true, childList: true, attributes: true }));
   const began = performance.now();
-  await page.goto(`http://127.0.0.1:${server.address().port}/guide/?deployment=${id}&skin=mars-cable`);
-  await page.locator('[data-runtime-state="ready"]').waitFor({ timeout: 15000 });
+  await page.goto(`http://127.0.0.1:${server.address().port}/guide/?deployment=${id}&skin=mars-cable#cuelight-token=test&cuelight-api=https://cue.test`);
+  await page.locator('[data-mode="screen"][data-runtime-state="ready"]').waitFor({ timeout: 15000 });
   const ready = performance.now() - began;
   await page.keyboard.press("Enter");
   await page.locator('[data-runtime-state="player-ready"]').waitFor({ timeout: 5000 });
@@ -253,6 +259,114 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     return { page, reports, phone, startScreen, send, next, reply: signal => pending.fulfill({ json: { generation: 8, signal } }) };
   }
 
+  async function watchListings(page) {
+    await page.addInitScript(() => {
+      const fetch = window.fetch;
+      window.listingPriorities = [];
+      window.fetch = (url, init) => {
+        if (String(url).endsWith("/presentation")) window.listingPriorities.push(init.priority);
+        return fetch(url, init);
+      };
+    });
+  }
+
+  for (const cached of [false, true]) {
+    await t.test(`resumed ${cached ? "cached" : "streamed"} cuts outlast repeated full-guide failures`, async t => {
+      const store = new Store(":memory:");
+      t.after(() => store.close());
+      const { id } = store.createDeployment(parseDeploymentInput({ name: "Short cuts", timezone: "UTC" }));
+      store.setDeploymentCuelightMedia(id, crypto.randomUUID());
+      const channelId = store.createChannel(id, parseChannelInput({ name: "Still", number: 1 })).id;
+      const catalog = { media: async id => ({ id, kind: "file", title: "Still", tags: [],
+        artifact: { digest: "1".repeat(64), size: 1000, mediaType: "image/png", state: "ready" } }) };
+      store.createBlock(channelId, parseBlockInput({ mediaId: crypto.randomUUID(), durationSeconds: 30,
+        startsAt: at(-30), endsAt: at(300) }));
+      // The saved programme is still playing two seconds before the boundary
+      // on this screen, while the station has already entered the next cut.
+      const { page, next, reports } = await screen(lineup, start - 2000, true);
+      t.after(() => page.close());
+      const image = await page.evaluate(() => document.createElement("canvas").toDataURL());
+      if (cached) {
+        await page.addInitScript(image => {
+          window.cuelightAssets = { resolveAsset: async () => image };
+        }, image);
+        await page.route("**/deployments/screen/assets", route => route.fulfill({ status: 204 }));
+      }
+      let streamed = 0;
+      await page.route("**/media/*/content?*", route => {
+        streamed++;
+        return route.fulfill({ contentType: "image/png", body: Buffer.from(image.split(",")[1], "base64") });
+      });
+      const saved = [];
+      await page.route("**/screen/resume", route => {
+        if (route.request().method() === "POST") return route.fulfill({ json: { channelId, ledger: [] } });
+        saved.push(route.request().postDataJSON().channelId);
+        return route.fulfill({ status: 204 });
+      });
+      let live = 0, full = 0;
+      await page.route("**/presentation", async route => {
+        if (!route.request().headers()["x-cable-live"]) {
+          full++;
+          return route.fulfill({ status: 503 });
+        }
+        live++;
+        const station = await page.evaluate(() => Date.now() + 3000);
+        const snapshot = await listingSlices(store, catalog, id, cached, new Date(station), true);
+        return route.fulfill({ contentType: "application/json", headers: { ETag: snapshot.tag, "X-Cable-Live": "1" },
+          body: [...snapshot.encode()].join("") });
+      });
+      const playing = () => next(r => r.state.state === "playing" && r.state.channel.id === channelId);
+      const resumed = playing();
+      await page.goto(`${server.resolvedUrls.local[0]}guide/?deployment=screen#cuelight-token=test&cuelight-api=https://cue.test`);
+      await resumed;
+      for (let i = 0; i < 6; i++) {
+        const advanced = playing();
+        await page.clock.fastForward(30_000);
+        await advanced;
+      }
+      assert.ok(live >= 3 && full >= 3, `${live} live and ${full} full reads`);
+      assert.equal(streamed > 0, !cached);
+      assert.ok(!saved.includes(null));
+      assert.ok(reports.every(r => r.state.channel?.id === channelId && r.state.state !== "error"));
+    });
+  }
+
+  await t.test("the minute tick cannot bypass a pending startup backoff", { timeout: 8000 }, async t => {
+    const { page, next } = await screen(lineup, start, true);
+    t.after(() => page.close());
+    await watchListings(page);
+    const pending = Array.from({ length: 5 }, () => Promise.withResolvers());
+    let count = 0;
+    await page.route("**/presentation", route => pending[count++]?.resolve(route));
+    await page.goto(`${server.resolvedUrls.local[0]}guide/?deployment=screen#cuelight-token=test&cuelight-api=https://cue.test`);
+    const { blocks, ...head } = lineup;
+    const occurrences = [lineup.occurrences[2], lineup.occurrences[0]].map(cut => ({
+      ...cut, endsAt: at(180), media: { kind: "slate" },
+    }));
+    for (const [i, seconds] of [15, 30, 45, 59].entries()) {
+      const route = await pending[i].promise;
+      await page.clock.fastForward(start + seconds * 1000 - await page.evaluate(() => Date.now()));
+      const finished = page.waitForEvent("requestfinished", request => request === route.request());
+      await route.fulfill({ body: '{"slices":' });
+      await finished;
+      if (i === 3) {
+        await page.clock.fastForward(1000);
+        assert.equal(await page.evaluate(() => window.listingPriorities.length), 4);
+      }
+      await page.clock.fastForward(1000 * 2 ** i);
+    }
+    const retry = await pending[4].promise;
+    const guide = next(r => r.state.state === "guide");
+    await retry.fulfill({ headers: { "X-Cable-Live": "1" }, json: { ...head, slices: [
+      { id: "live", data: { occurrences, blocks, beds: [] } },
+    ] } });
+    await guide;
+    // The first slice belongs to channel 2, but the grid starts at channel 1.
+    const stepped = next(r => r.state.state === "playing");
+    await page.keyboard.press("PageUp");
+    assert.equal((await stepped).state.channel.id, "Forecast");
+  });
+
   for (const viewport of [{ width: 390, height: 844 }, { width: 1366, height: 768 }]) {
     await t.test(`viewer channel links at ${viewport.width}px`, async t => {
       const page = await browser.newPage({ viewport });
@@ -305,13 +419,16 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     let reads = 0;
     await page.route("**/viewer/presentation", route => {
       reads++;
+      if (reads === 2) return route.fulfill({ status: 503 });
       return route.fulfill({ json: reads === 1 ? lineup : { ...lineup, occurrences: [] } });
     });
     await page.goto(origin);
     await page.locator('[data-mode="viewer"][data-runtime-state="ready"]').waitFor();
     await page.clock.fastForward(60_000);
+    await page.locator('[data-mode="viewer"][data-runtime-state="error"]').getByText("Off air", { exact: true }).waitFor();
+    await page.clock.fastForward(1000);
     await page.locator('[data-mode="viewer"][data-runtime-state="empty-lineup"]').waitFor();
-    assert.equal(reads, 2);
+    assert.equal(reads, 3);
   });
 
   for (const expires of [false, true]) {
@@ -415,7 +532,7 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     assert.equal(reads.length, 2, "one on-demand read and one periodic read");
   });
 
-  await t.test("MCP create → add → tune beats the minute poll; reboots resume MCP, phone and keyboard choices", async t => {
+  await t.test("MCP create → add → tune beats the minute poll; reboots resume MCP, phone and keyboard choices", { timeout: 15000 }, async t => {
     const store = new Store(":memory:");
     t.after(() => store.close());
     const { id } = store.createDeployment(parseDeploymentInput({ name: "Live", timezone: "UTC", guideHorizonSeconds: 3600 }));
@@ -457,16 +574,28 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
       return result.structuredContent;
     };
     const pulls = [];
+    const firstFull = Promise.withResolvers();
+    const hydrated = Promise.withResolvers();
+    let fullReads = 0;
+    await watchListings(page);
     await page.route("**/presentation", async route => {
       const headers = route.request().headers();
       assert.equal(headers["x-cable-slices"], "1");
+      const live = headers["x-cable-live"] === "1";
+      if (!live && ++fullReads === 1) {
+        firstFull.resolve();
+        return; // Must not hold the fresh-channel tune behind this transfer.
+      }
       const response = await app.request(`/api/deployments/${id}/presentation`, { headers: {
         "X-Cable-Slices": "1", "X-Cable-Profile": headers["x-cable-profile"], "If-None-Match": headers["if-none-match"] ?? "",
+        ...(live && { "X-Cable-Live": "1" }),
       } });
-      const json = await response.json();
       const tag = response.headers.get("etag");
-      pulls.push({ prior: headers["if-none-match"], tag, slices: json.slices });
-      return route.fulfill({ json, headers: { ETag: tag } });
+      const json = response.status === 304 ? undefined : await response.json();
+      pulls.push({ live, prior: headers["if-none-match"], tag, slices: json?.slices });
+      await route.fulfill({ status: response.status, json, headers: { ETag: tag,
+        ...(response.headers.has("X-Cable-Live") && { "X-Cable-Live": "1" }) } });
+      if (!live) hydrated.resolve();
     });
     await page.route("**/media/*/content?*", route => route.fulfill({ contentType: "image/png", body: Buffer.from(bytes, "base64") }));
     const empty = await call("channel_create", { name: "Initially empty", number: 14 });
@@ -475,7 +604,8 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     store.createBlock(empty.channelId, parseBlockInput({ mediaId: crypto.randomUUID(),
       startsAt: new Date(boundary - 1_800_000).toISOString(), endsAt: new Date(boundary).toISOString() }));
     await startScreen();
-    assert.equal(pulls.length, 1);
+    await firstFull.promise;
+    assert.deepEqual(pulls.map(p => p.live), [true]);
     const began = performance.now();
     const created = await call("channel_create", { name: "Marble Run", number: 15 });
     for (const { channelId } of [created, empty]) {
@@ -487,6 +617,12 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
         const elapsed = performance.now() - began;
         t.diagnostic(`MCP create + add + confirmed playback: ${Math.round(elapsed)} ms`);
         assert.ok(elapsed < 2000);
+        await hydrated.promise;
+        assert.deepEqual(pulls.map(p => p.live), [true, true, false]);
+        assert.deepEqual(await page.evaluate(() => window.listingPriorities), ["auto", "low", "auto", "low"]);
+        assert.equal(pulls[1].prior, pulls[0].tag);
+        assert.equal(pulls[2].prior, pulls[1].tag);
+        continue;
       }
       const { prior, slices } = pulls.at(-1);
       assert.equal(prior, pulls.at(-2).tag);
@@ -496,7 +632,7 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
       response.request().method() === "PUT" && response.request().postDataJSON().channelId === channelId && response.ok());
     const mcpSaved = saved(created.channelId);
     assert.equal((await call("tune", { node: "Screen", channel: 15 })).confirmed, true);
-    assert.equal(pulls.length, 3, "known live cuts never wait for another poll");
+    assert.equal(pulls.length, 4, "known live cuts never wait for another poll");
 
     // The player launches a new document with a fresh fragment on reboot.
     // A bare reload after the guide strips its token would be a preview.

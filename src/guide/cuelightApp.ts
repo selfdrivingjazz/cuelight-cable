@@ -208,11 +208,11 @@ export interface RemoteEventPage {
 /** The node's active phone-remote session; the guide renders the QR for `url` when `showQr` is set. */
 export type RemoteDescriptor = components["schemas"]["AppRemote"];
 
-// Bound silence, not total transfer time. Fetch resolves at the headers;
-// a truncated or stalled body must never commit its validator.
+// Allow slow transfers but bound both silence and an endless trickle.
 async function readListings<T>(owner: AbortSignal | undefined, run: (signal: AbortSignal, progress: () => void) => Promise<T>) {
   const controller = new AbortController();
   const abort = () => controller.abort();
+  const deadline = setTimeout(abort, 180_000);
   let timer = setTimeout(abort, 20_000);
   const progress = () => {
     clearTimeout(timer);
@@ -223,6 +223,7 @@ async function readListings<T>(owner: AbortSignal | undefined, run: (signal: Abo
     owner?.addEventListener("abort", abort);
     return await run(controller.signal, progress);
   } finally {
+    clearTimeout(deadline);
     clearTimeout(timer);
     owner?.removeEventListener("abort", abort);
   }
@@ -290,6 +291,16 @@ export class CableServerSource implements PresentationSource {
   }
 
   liveOnly = false;
+  private background = false;
+
+  // Hydration can outlast several live polls. Pin the exact snapshot whose
+  // validator we send so concurrent live deltas cannot evict its slices.
+  fullGuide() {
+    const source = new CableServerSource(this.deploymentId, this.fetcher, this.profile);
+    source.snapshot = this.snapshot;
+    source.background = true;
+    return source;
+  }
 
   read(signal?: AbortSignal): Promise<unknown> {
     return readListings(signal, (request, progress) => this.fetchListings(request, progress));
@@ -300,18 +311,16 @@ export class CableServerSource implements PresentationSource {
     try {
       const headers = new Headers({ Accept: "application/json", "X-Cable-Slices": "1" });
       if (this.profile) headers.set("X-Cable-Profile", this.profile);
-      if (!this.snapshot) headers.set("X-Cable-Live", "1");
+      if (!this.snapshot || this.liveOnly) headers.set("X-Cable-Live", "1");
       if (this.snapshot?.tag) headers.set("If-None-Match", this.snapshot.tag);
       response = await this.fetcher(`/api/deployments/${encodeURIComponent(this.deploymentId)}/presentation`, {
-        cache: "no-store", headers, signal, priority: this.liveOnly ? "low" : "auto",
+        cache: "no-store", headers, signal, priority: this.background ? "low" : "auto",
       });
     } catch {
       throw new PresentationError("The Cable guide could not be reached.");
     }
-    if (response.status === 304 && this.snapshot) {
-      this.liveOnly = false;
-      return this.snapshot;
-    }
+    this.background = false;
+    if (response.status === 304 && this.snapshot) return this.snapshot;
     if (response.status === 404) throw new GuideLinkError("This guide's deployment no longer exists.");
     if (!response.ok) throw new ListingHttpError(`The Cable guide returned HTTP ${response.status}.`);
     let payload: unknown;

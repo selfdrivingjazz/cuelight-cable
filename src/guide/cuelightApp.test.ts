@@ -121,6 +121,13 @@ describe("Cable server presentation source", () => {
     const stalled = expect(loadPresentation(source)).rejects.toThrow();
     await vi.advanceTimersByTimeAsync(20_001);
     await stalled;
+    const trickle = expect(loadPresentation(source)).rejects.toThrow();
+    for (let i = 0; i < 9; i++) {
+      await vi.advanceTimersByTimeAsync(19_000);
+      stream!.enqueue(new Uint8Array([32]));
+    }
+    await vi.advanceTimersByTimeAsync(9000);
+    await trickle;
   });
   it("retains only complete windows, with shared beds and no stale cuts after a failed delta", async () => {
     const { occurrences, blocks, ...head } = presentationFixture;
@@ -241,6 +248,10 @@ describe("remote events", () => {
     expect(globalRemoteAction(live, ready, "Guide", now)).toEqual({ type: "guide" });
     expect(globalRemoteAction(live, ready, "ChannelNumber:2", now)).toMatchObject({ type: "tune", occurrence: { channelId: "channel-2" } });
     expect(globalRemoteAction(live, ready, "ChannelDown", now)).toMatchObject({ type: "tune", occurrence: { channelId: "channel-2" } });
+    const reversed = { ...live, occurrences: [...live.occurrences].reverse() };
+    for (const key of ["ChannelUp", "ChannelDown"]) {
+      expect(globalRemoteAction(reversed, ready, key, now)).toMatchObject({ type: "tune", occurrence: { channelId: "channel-2" } });
+    }
     const playing = runtimeReducer(ready, { type: "TUNE_LIVE", occurrence: live.occurrences[1]! });
     expect(globalRemoteAction(live, playing, "ChannelDown", now)).toMatchObject({ type: "tune", occurrence: { channelId: "channel-1" } });
     expect(globalRemoteAction(live, ready, "ChannelNumber:2", now + 120_000)).toEqual({ type: "off-air" });
