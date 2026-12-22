@@ -172,10 +172,9 @@ export class CuelightApp {
   // never retries against a newer choice; refresh only for the next input.
   async claimChoice(expected = this.choiceRevision) {
     const signal = AbortSignal.timeout(5000);
-    if (this.revision === undefined && expected === undefined) {
-      await this.sequence(signal);
-      expected = this.choiceRevision;
-    }
+    // Discover legacy support, but never adopt a revision learned after
+    // the gesture as permission to replace somebody else's choice.
+    if (this.revision === undefined && expected === undefined) await this.sequence(signal);
     if (expected === undefined) return this.revision === null;
     if (this.staleChoice(expected)) return false;
     const token = this.current;
@@ -192,7 +191,7 @@ export class CuelightApp {
     if (!response.ok) return false;
     const { choiceRevision } = await response.json() as { choiceRevision: number };
     this.observeChoice(choiceRevision);
-    return choiceRevision > expected && choiceRevision === this.revision;
+    return choiceRevision === expected + 1 && choiceRevision === this.revision;
   }
 
   async exchange(report: SignalExchange, legacy: LegacyReport, signal: AbortSignal) {
@@ -243,7 +242,7 @@ export class CuelightApp {
     this.observeChoice(page.choiceRevision);
     const events: RemoteEvent[] = page.events ?? [];
     for (const event of events) this.observeChoice(event.choiceRevision);
-    return { events, next: page.nextSequence ?? after, remote: page.remote };
+    return { events, next: page.nextSequence ?? after, remote: page.remote, choiceRevision: page.choiceRevision };
   }
 }
 
@@ -255,6 +254,7 @@ export type RemoteEvent = Omit<ApiRemoteEvent, "key"> & {
 
 export interface RemoteEventPage {
   events: RemoteEvent[];
+  choiceRevision?: number;
   next: number;
   remote?: RemoteDescriptor;
 }

@@ -348,15 +348,16 @@ function Shell() {
   const { localInput, choose } = tuning;
   const relayRemoteEvent = React.useCallback((event: RemoteEvent, keyboard = false) => {
     if (event.type === "key" && presentation) {
+      if (keyboard && (event.key === "ChannelUp" || event.key === "ChannelDown")) return void choose(event.key);
       const action = globalRemoteAction(presentation, state, event.key);
       if (action) {
-        if (keyboard) return void choose(action, event.choiceRevision);
+        if (keyboard) return void choose(action, event.choiceRevision, event.key?.startsWith("ChannelNumber:") ? "dial" : undefined);
         // Control already advanced the revision for these phone keys.
         localInput();
         return apply(action);
       }
-      if ("occurrence" in state && (event.key === "Escape" || event.key === "Backspace")) {
-        return void choose({ type: "guide" }, event.choiceRevision);
+      if (event.key === "Escape" || event.key === "Backspace") {
+        return void choose("Back", event.choiceRevision);
       }
       if (event.key?.startsWith("Arrow")) localInput();
       // A queued Enter must not claim a newer revision on delivery.

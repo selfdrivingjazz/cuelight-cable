@@ -957,20 +957,121 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     assert.equal((await playing).state.channel.id, "Ad Break");
   });
 
-  async function choiceServer(page) {
+  async function choiceServer(page, holdFirst = false) {
     let seq = lastLegacySeq;
-    const control = { revision: 6, attempts: [] };
+    const control = { revision: 6, attempts: [], accepted: Promise.withResolvers(), release: Promise.withResolvers() };
     await page.route("**/signals:sequence", route => route.fulfill({ json: { seq: ++seq, choiceRevision: control.revision } }));
-    await page.route("**/app/choice", route => {
+    await page.route("**/app/choice", async route => {
       const request = route.request();
       assert.equal(request.headers().authorization, "Bearer test");
       const { expectedChoiceRevision } = request.postDataJSON();
       control.attempts.push(expectedChoiceRevision);
       if (expectedChoiceRevision !== control.revision) return route.fulfill({ status: 412 });
-      return route.fulfill({ json: { choiceRevision: ++control.revision } });
+      const choiceRevision = ++control.revision;
+      if (holdFirst && control.attempts.length === 1) {
+        control.accepted.resolve();
+        await control.release.promise;
+      }
+      return route.fulfill({ json: { choiceRevision } });
     });
     return control;
   }
+
+  function fourChannels() {
+    const schedule = structuredClone(lineup);
+    schedule.occurrences.at(-1).media = { kind: "slate" };
+    for (const number of [3, 4]) {
+      const id = `station-${number}`;
+      schedule.channels.push({ ...channels[0], number, name: id, id });
+      schedule.occurrences.push({ ...lineup.occurrences[0], id, channelId: id });
+    }
+    return schedule;
+  }
+
+  for (const key of ["g", "Escape", "Backspace", "PageUp", "Enter"]) {
+    await t.test(`a delayed local PageUp serializes the next ${key} through its own claim`, async t => {
+      const { page, startScreen, next } = await screen(fourChannels());
+      t.after(() => page.close());
+      const control = await choiceServer(page, true);
+      await startScreen();
+      await page.keyboard.press("PageUp");
+      await control.accepted.promise;
+      await page.keyboard.press(key);
+      const label = key === "PageUp" ? "3 station-3" : key === "Enter" ? "1 Ad Break" : "Guide";
+      const final = next(r => control.revision === 8 && r.state.resumeLabel === label);
+      control.release.resolve();
+      await final;
+      assert.deepEqual(control.attempts, [6, 7]);
+    });
+  }
+
+  await t.test("a typed number cannot inherit a revision claimed while the number was being entered", async t => {
+    const { page, startScreen, next } = await screen(fourChannels());
+    t.after(() => page.close());
+    const control = await choiceServer(page, true);
+    await startScreen();
+    await page.keyboard.press("PageUp");
+    await control.accepted.promise;
+    await page.keyboard.press("4");
+    await page.keyboard.press("Enter");
+    const first = next(r => r.state.resumeLabel === "2 Forecast");
+    control.release.resolve();
+    await first;
+    await page.keyboard.press("PageUp");
+    await next(r => r.state.resumeLabel === "3 station-3");
+    assert.deepEqual(control.attempts, [6, 7]);
+  });
+
+  await t.test("an intervening signed tune fences both the delayed local response and its queued Guide", async t => {
+    const { page, startScreen, send, reports, next } = await screen(fourChannels());
+    t.after(() => page.close());
+    const control = await choiceServer(page, true);
+    await startScreen();
+    await page.keyboard.press("PageUp");
+    await control.accepted.promise;
+    await page.keyboard.press("g");
+    control.revision++;
+    const signed = await send({ key: "ChannelNumber:1", channelId: "Ad Break" }, playingSaved);
+    const delayed = page.waitForResponse("**/app/choice");
+    control.release.resolve();
+    await delayed;
+    // A fresh gesture still works, but neither old gesture can adopt r8.
+    const step = next(r => r.state.resumeLabel === "4 station-4");
+    await page.keyboard.press("PageDown");
+    await step;
+    assert.deepEqual(control.attempts, [6, 8]);
+    assert.ok(!reports.some(r => r.seq > signed.seq && (r.state.state === "guide" || r.state.channel?.number === 2)));
+  });
+
+  await t.test("a phone batch keeps arrows and contiguous steps, not earlier choices across a revision gap", async t => {
+    const { page, startScreen, reports, next } = await screen(fourChannels());
+    t.after(() => page.close());
+    const control = await choiceServer(page);
+    const deliver = Promise.withResolvers();
+    const inputs = [
+      ["Enter", 6], ["Enter"], ["ArrowDown", 6], ["ChannelDown", 7],
+      // r8 was an intervening choice outside the remote event queue.
+      ["ChannelUp", 9], ["VolumeDown", 9], ["ChannelUp", 10],
+      ["Escape", 9], ["Backspace"], ["Backspace", 9],
+    ];
+    await page.route("**/remote/events?*", async route => {
+      const query = new URL(route.request().url()).searchParams;
+      if (query.get("waitSeconds") === "0") return route.fulfill({ json: { events: [], nextSequence: 0, choiceRevision: control.revision } });
+      if (query.get("after") !== "0") return;
+      await deliver.promise;
+      control.revision = 10;
+      const events = inputs.map(([key, choiceRevision], index) => ({ sequence: index + 1, type: "key", key, choiceRevision }));
+      await route.fulfill({ json: { events, nextSequence: events.length, choiceRevision: control.revision } });
+    });
+    await startScreen();
+    const last = next(r => r.state.resumeLabel === "4 station-4");
+    const consumed = page.waitForRequest(`**/remote/events?after=${inputs.length}&*`);
+    deliver.resolve();
+    await Promise.all([last, consumed]);
+    assert.deepEqual([...new Set(reports.filter(playingSaved).map(r => r.state.channel.number))], [3, 4]);
+    assert.equal(reports.at(-1).state.channel.number, 4);
+    assert.deepEqual(control.attempts, []);
+  });
 
   await t.test("a stale keyboard choice cannot tune; the next click and keyboard Back claim fresh revisions", async t => {
     const { page, startScreen, reports, next } = await screen();
@@ -1054,11 +1155,11 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     assert.equal((await typed).state.channel.id, "Ad Break");
   });
 
-  await t.test("phone Enter and Escape claim choices, unlike already fenced channel keys and signals", async t => {
+  await t.test("phone Enter, Escape and Backspace claim choices, unlike already fenced channel keys and signals", async t => {
     const { page, startScreen, next, send } = await screen();
     t.after(() => page.close());
     const control = await choiceServer(page);
-    const keys = ["Enter", "Escape", "ChannelNumber:1", "Guide"];
+    const keys = ["Enter", "Escape", "Enter", "Backspace", "ChannelNumber:1", "Guide"];
     const presses = keys.map(() => Promise.withResolvers());
     await page.route("**/remote/events?*", async route => {
       const query = new URL(route.request().url()).searchParams;
@@ -1078,7 +1179,7 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     }
     const mcp = await send({ key: "ChannelNumber:1", channelId: "Ad Break" }, playingSaved);
     assert.equal(mcp.causedBy, mcp.ack.id);
-    assert.deepEqual(control.attempts, [6, 7]);
+    assert.deepEqual(control.attempts, [6, 7, 8, 9]);
   });
 
   await t.test("a lineup error reports through exchange; Try again resumes without AbortSignal.any", async t => {

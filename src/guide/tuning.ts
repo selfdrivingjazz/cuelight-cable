@@ -36,9 +36,11 @@ interface PendingTune {
   listings: Promise<Presentation | undefined>;
 }
 
+type LocalChoice = GlobalRemoteAction | "ChannelUp" | "ChannelDown" | "Back";
+
 export interface Tuning {
   localInput(): void;
-  choose(action: GlobalRemoteAction, revision?: number): Promise<void>;
+  choose(action: LocalChoice, revision?: number, source?: "dial"): Promise<void>;
 }
 
 // Collect only once the lineup has loaded. Send the acknowledgement with
@@ -75,26 +77,64 @@ export function useTuning(app: CuelightApp | undefined, state: RuntimeState, app
   }, [interrupt, record, supersedeReceipt]);
   const latest = useRef({ state, apply, ledger, interrupted });
   latest.current = { state, apply, ledger, interrupted };
-  const choose = useCallback(async (action: GlobalRemoteAction, revision?: number) => {
-    if (action.type === "off-air") return;
-    if (app) {
-      try {
-        if (!await app.claimChoice(revision)) return;
-      } catch (error) {
-        if (error instanceof AppAuthError) onAuthError();
-        else console.warn("Could not register the channel choice");
-        return;
+  const choices = useRef<{ action: LocalChoice; revision?: number; source?: "dial" }[]>([]);
+  useEffect(() => () => { choices.current = []; }, [app]);
+  const choose = useCallback(async (input: LocalChoice, captured = app?.choiceRevision, source?: "dial") => {
+    const queue = choices.current;
+    if (input === "Back" && !queue.length && !("occurrence" in latest.current.state)) return;
+    if (typeof input !== "string" && input.type === "off-air") return;
+    queue.push({ action: input, revision: captured, source });
+    if (queue.length > 1) return;
+
+    // The iterator includes gestures appended during a claim. Only our own
+    // uninterrupted sequence of successes can authorize a queued gesture.
+    // A dial remains pinned to the first digit even within that sequence.
+    let first: number | undefined;
+    let last: number | undefined;
+    let channel: string | undefined;
+    try {
+      for (const { action, revision, source } of queue) {
+        if (queue !== choices.current || !("presentation" in latest.current.state)) return;
+        if (app) {
+          if (last !== app.choiceRevision) {
+            first = last = undefined;
+            channel = undefined;
+          }
+          const chained = !source && first !== undefined && last !== undefined &&
+            revision !== undefined && revision >= first && revision <= last;
+          const expected = chained ? last : revision;
+          if (expected !== app.choiceRevision) continue;
+          try {
+            if (!await app.claimChoice(expected)) continue;
+          } catch (error) {
+            if (error instanceof AppAuthError) return onAuthError();
+            console.warn("Could not register the channel choice");
+            continue;
+          }
+          if (queue !== choices.current) return;
+          if (expected !== undefined && app.choiceRevision !== expected + 1) continue;
+          first ??= expected;
+          last = app.choiceRevision;
+        }
+        const { state, apply } = latest.current;
+        if (!("presentation" in state)) return;
+        let resolved: GlobalRemoteAction | undefined;
+        if (action === "Back") resolved = { type: "guide" };
+        else if (typeof action === "string") {
+          // Consecutive taps may have arrived before the previous render.
+          resolved = globalRemoteAction(state.presentation, state, action, Date.now(), channel);
+        } else if (app && action.type === "tune") {
+          const occurrence = liveOccurrence(state.presentation, action.occurrence.channelId, Date.now());
+          if (occurrence) resolved = { type: "tune", occurrence };
+        } else resolved = action;
+        if (!resolved || resolved.type === "off-air") continue;
+        if (resolved.type === "tune") channel = resolved.occurrence.channelId;
+        localInput();
+        apply(resolved);
       }
+    } finally {
+      queue.length = 0;
     }
-    const { state, apply } = latest.current;
-    if (!("presentation" in state)) return;
-    if (app && action.type === "tune") {
-      const occurrence = liveOccurrence(state.presentation, action.occurrence.channelId, Date.now());
-      if (!occurrence) return;
-      action = { type: "tune", occurrence };
-    }
-    localInput();
-    apply(action);
   }, [app, localInput, onAuthError]);
   const report = app && view(state, savedChannelId);
   const target = receipt?.ack.status?.channelId;

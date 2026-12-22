@@ -16,6 +16,11 @@ export function RemoteQRCode({ url }: { url: string }) {
   return source ? <aside className="qr-card"><img src={source} alt="Phone remote" /></aside> : null;
 }
 
+function phoneTune(event: RemoteEvent) {
+  return event.type === "key" && (event.key === "ChannelUp" || event.key === "ChannelDown" ||
+    event.key === "Guide" || event.key?.startsWith("ChannelNumber:"));
+}
+
 /**
  * Long-polls the screen's remote events through the Cuelight app API. The
  * first poll only learns the current sequence so stale presses are not
@@ -44,9 +49,30 @@ export function useRemoteInput(app: CuelightApp | undefined, onEvent: (event: Re
             initialized = true;
             continue;
           }
-          for (const event of page.events) {
+          // Each accepted phone tune owns one revision. Preserve *all* of
+          // the consecutive steps ending at this snapshot; a gap means
+          // another source superseded the earlier part of the batch.
+          const { events, choiceRevision } = page;
+          let first = events.length;
+          if (choiceRevision !== undefined) {
+            let revision = choiceRevision;
+            for (let i = events.length - 1; i >= 0; i--) {
+              const event = events[i]!;
+              if (!phoneTune(event)) continue;
+              if (event.choiceRevision !== revision) break;
+              first = i;
+              revision--;
+            }
+          }
+          for (const [i, event] of events.entries()) {
             if (controller.signal.aborted) return;
-            if (event.type === "key" && app.staleChoice(event.choiceRevision)) continue;
+            if (event.type === "key" && app.choiceRevision !== undefined) {
+              if (phoneTune(event)) {
+                if (i < first || app.choiceRevision !== choiceRevision) continue;
+              } else if (event.key === "Enter" || event.key === "Escape" || event.key === "Backspace") {
+                if (event.choiceRevision !== app.choiceRevision) continue;
+              }
+            }
             handlers.current.onEvent(event);
             await delay(75);
           }
