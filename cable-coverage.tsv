@@ -30,8 +30,8 @@ POST	/api/deployments	deployment_create	deployment_create	deployments	organizer	
 GET	/api/deployments/{id}	deployment_get	deployment_get	read	member	read	true	false	true	76bd38ae9610f8dffce27f937d1130a9f1208e052eebb59bd1d15d5f6b2069be
 PATCH	/api/deployments/{id}	deployment_update	deployment_update	appearance	member	update	false	false	true	cf05f75bfa02ec0f0be12e9484ddb2234d410caa49cc897d4cd3abfefc7439f3
 DELETE	/api/deployments/{id}	deployment_delete	deployment_delete	deployments	organizer	delete	false	true	true	5f32c6a1ee376acae1e58eda6cf17276a63e0564df78efcc34f16000795c435a
-POST	/api/deployments/{id}/tune	tune	tune	tune	member	tune	false	true	false	8193b7e9ab3273a221dd6ef63e952263105ec75b69f628f5cce10abf97692d22
-GET	/api/deployments/{id}/now-playing	now_playing	now_playing	tune	member	read	true	false	true	3633527eefa36f667e6f10dd5a4d1fc33daabbb6278b0fc6e09f1d7ef188440c
+POST	/api/deployments/{id}/tune	tune	tune	tune	member	tune	false	true	false	5f08dc9566cd960354680cdfde486802ca70f108184f40880a125db7d4b3ae35
+GET	/api/deployments/{id}/now-playing	now_playing	now_playing	tune	member	read	true	false	true	2ead4c8d6554b50b08ac964dbbcaea27d9a7d17868d0835dccbfdd0d5ac392e3
 GET	/api/deployments/{id}/screens/{nodeId}	screen_get	screen_get	screens	member	read	true	false	true	af6cbc81fe50deb640ddaa7e34e7df710d0fb8df6e13b2e2778b92fbccee76de
 PUT	/api/deployments/{id}/screens/{nodeId}	screen_update	screen_update	screens	member	update	false	false	true	0f21c84bb8015feb1b5b512b63499ff684ab12911c958e35b31a6fba2d17027e
 GET	/api/deployments/{id}/presentation	presentation	presentation	read	member	read	true	false	true	93d3e25244a9b6efeb81a27f97aefb00c39a17f416cc29232edad0da7624b07f

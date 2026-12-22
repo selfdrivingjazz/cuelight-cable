@@ -269,9 +269,9 @@ The editor API uses `POST /api/deployments/{id}/tune` with the same body and
 `GET /api/deployments/{id}/now-playing?node=mars37`. Phone input can stay off.
 On updated guides, `programId` identifies the on-air cut, `mediaId` identifies
 its library item (absent for slates), and `resumeLabel` names the saved choice.
-`lineupReady` is true once the guide has loaded its channels. The guide starts
-listening for phone keys then, so a tune sent while the lineup loads can wait
-in the screen's mailbox.
+`lineupReady` is false if the lineup failed to load and true once the guide has
+loaded its channels. Earlier guides omit this field. A tune sent while the
+lineup loads waits in the screen's mailbox.
 
 Give the signed control bridge below `node_signal`, `program_state` and
 `launch_program` scopes. Set `programMediaId` to this deployment’s published

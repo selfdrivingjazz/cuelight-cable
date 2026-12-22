@@ -988,6 +988,40 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     return schedule;
   }
 
+  for (const empty of [true, false]) {
+    await t.test(`relative keys do not promote a temporary guide with ${empty ? "an empty lineup" : "off-air neighbors"}`, async t => {
+      const schedule = fourChannels();
+      schedule.occurrences = empty ? [] : schedule.occurrences.filter(item => item.channelId === "Ad Break");
+      const { page, startScreen, next, reply } = await screen(schedule);
+      t.after(() => page.close());
+      const control = await choiceServer(page);
+      await startScreen();
+      await page.keyboard.press("PageUp");
+      await page.keyboard.press("PageDown");
+      const heartbeat = next(() => true);
+      await reply(null);
+      assert.equal((await heartbeat).state.state, "guide");
+      assert.deepEqual(control.attempts, []);
+    });
+  }
+
+  await t.test("a step queued behind an accepted tune checks its new neighbor before claiming", async t => {
+    const schedule = fourChannels();
+    schedule.occurrences = schedule.occurrences.filter(item => item.channelId !== "station-3");
+    const { page, startScreen, next } = await screen(schedule);
+    t.after(() => page.close());
+    const control = await choiceServer(page, true);
+    await startScreen();
+    await page.keyboard.press("PageUp");
+    await control.accepted.promise;
+    await page.keyboard.press("PageUp"); // 2 → 3 is off air.
+    await page.keyboard.press("PageDown");
+    const final = next(r => r.state.resumeLabel === "1 Ad Break");
+    control.release.resolve();
+    await final;
+    assert.deepEqual(control.attempts, [6, 7]);
+  });
+
   for (const key of ["g", "Escape", "Backspace", "PageUp", "Enter"]) {
     await t.test(`a delayed local PageUp serializes the next ${key} through its own claim`, async t => {
       const { page, startScreen, next } = await screen(fourChannels());
@@ -1072,6 +1106,48 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     assert.equal(reports.at(-1).state.channel.number, 4);
     assert.deepEqual(control.attempts, []);
   });
+
+  for (const gap of [false, true]) {
+    await t.test(`a sequence read between split phone polls ${gap ? "rejects the superseded step" : "preserves all three relative presses"}`, async t => {
+      const { page, startScreen, reports, next } = await screen(fourChannels(), start, true);
+      t.after(() => page.close());
+      const control = await choiceServer(page);
+      const deliver = Promise.withResolvers();
+      const presses = [7, 8].map((choiceRevision, i) => ({ type: "key", key: "ChannelUp", sequence: i + 1, choiceRevision }));
+      await page.route("**/remote/events?*", async route => {
+        const query = new URL(route.request().url()).searchParams;
+        if (query.get("waitSeconds") === "0") return route.fulfill({ json: { events: [], nextSequence: 0, choiceRevision: 6 } });
+        await deliver.promise;
+        const events = presses.filter(event => event.sequence > Number(query.get("after")));
+        if (events.length) await route.fulfill({ json: { events, nextSequence: presses.length, choiceRevision: control.revision } });
+      });
+      await startScreen();
+      let seq = lastLegacySeq + 100;
+      await page.route("**/signals:sequence", route => {
+        if (presses.length === 2) {
+          // A third key is accepted while the first step reports. With a
+          // gap, another origin claimed r9 before this third key.
+          control.revision = gap ? 10 : 9;
+          presses.push({ type: "key", key: "ChannelUp", sequence: 3, choiceRevision: control.revision });
+        }
+        return route.fulfill({ json: { seq: ++seq, choiceRevision: control.revision } });
+      });
+      const first = next(r => r.state.resumeLabel === "2 Forecast");
+      control.revision = 8;
+      deliver.resolve();
+      await first;
+      // Keep the 75 ms delay paused until the first save observes the
+      // newer revision, then allow the player and remote to run together.
+      assert.equal(presses.length, 3);
+      const last = next(r => r.state.resumeLabel === (gap ? "3 station-3" : "4 station-4"));
+      const consumed = page.waitForRequest("**/remote/events?after=3&*");
+      await page.clock.resume();
+      await Promise.all([last, consumed]);
+      assert.deepEqual([...new Set(reports.filter(r => r.state.channel).map(r => r.state.channel.number))], gap ? [2, 3] : [2, 3, 4]);
+      assert.equal(reports.at(-1).state.channel.number, gap ? 3 : 4);
+      assert.deepEqual(control.attempts, []);
+    });
+  }
 
   await t.test("a stale keyboard choice cannot tune; the next click and keyboard Back claim fresh revisions", async t => {
     const { page, startScreen, reports, next } = await screen();
@@ -1190,10 +1266,12 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     await page.route("**/presentation", route => route.fulfill({ status: 503 }), { times: 1 });
     const error = next(r => r.state.state === "error");
     await page.goto(`${server.resolvedUrls.local[0]}guide/?deployment=screen#cuelight-token=test&cuelight-api=https://cue.test`);
-    assert.equal((await error).state.lineupReady, undefined);
+    assert.equal((await error).state.lineupReady, false);
     const ready = next(r => r.state.state === "playing");
     await page.getByRole("button", { name: "Try again" }).click();
-    assert.equal((await ready).state.channel.id, "Ad Break");
+    const resumed = await ready;
+    assert.equal(resumed.state.lineupReady, true);
+    assert.equal(resumed.state.channel.id, "Ad Break");
     assert.ok(!reports.some(r => r.state.state === "guide"));
   });
 
@@ -1224,6 +1302,34 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     assert.equal(resumed.state.resumeLabel, "1 Ad Break");
     assert.equal(resumed.causedBy, undefined);
     assert.equal(resumed.ack, undefined);
+  });
+
+  await t.test("the signed channel 67 mailbox payload decodes, acknowledges the pinned UUID and confirms the cut", async t => {
+    const channelId = "00000000-0000-4000-8000-000000000067";
+    const schedule = structuredClone(lineup);
+    schedule.channels.push({ ...channels[0], number: 67, id: channelId, name: "Signal 67" });
+    schedule.occurrences.push({ ...lineup.occurrences[0], id: "show-67", channelId });
+    const { page, startScreen, send } = await screen(schedule);
+    t.after(() => page.close());
+    await startScreen();
+    const malformed = await send({ channel: 67 }, () => true);
+    assert.equal(malformed.ack.result, "failed");
+    assert.equal(malformed.causedBy, undefined);
+    assert.equal(malformed.state.state, "guide");
+    const requestId = crypto.randomUUID(), nodeId = crypto.randomUUID(), mediaId = crypto.randomUUID();
+    const node = "Screen";
+    const result = await controlGuide(async (op, args) => {
+      assert.equal(op, "node_signal");
+      assert.equal(args.type, "cable.tune.v1");
+      assert.deepEqual(args.payload, { key: "ChannelNumber:67", channelId });
+      const report = await send(args.payload, playingSaved, { type: args.type, id: args.requestId });
+      assert.deepEqual(report.ack, { id: requestId, result: "accepted", status: { channelId } });
+      assert.equal(report.causedBy, requestId);
+      return { ...report, signalId: requestId, generation: 8, delivery: report.ack.result, nodeId, node, mediaId };
+    }, { node, mediaId, key: "ChannelNumber:67", channelId }, requestId);
+    assert.equal(result.confirmed, true);
+    assert.equal(result.channel.id, channelId);
+    assert.equal(result.programId, "show-67");
   });
 
   await t.test("a pinned tune ending an override confirms only playback caused by its own signal", async t => {

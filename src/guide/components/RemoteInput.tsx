@@ -37,15 +37,15 @@ export function useRemoteInput(app: CuelightApp | undefined, onEvent: (event: Re
     let initialized = false;
     let remoteURL: string | undefined;
     const poll = async () => {
-      while (!controller.signal.aborted) {
+      pages: while (!controller.signal.aborted) {
         try {
           const page = await app.remoteEvents(after, initialized ? 25 : 0, controller.signal);
-          after = page.next;
           if (page.remote?.url && page.remote.url !== remoteURL) {
             remoteURL = page.remote.url;
             handlers.current.onRemote?.(page.remote);
           }
           if (!initialized) {
+            after = page.next;
             initialized = true;
             continue;
           }
@@ -66,16 +66,21 @@ export function useRemoteInput(app: CuelightApp | undefined, onEvent: (event: Re
           }
           for (const [i, event] of events.entries()) {
             if (controller.signal.aborted) return;
+            const tune = phoneTune(event);
+            // A playback report may see a later choice during the 75 ms
+            // gap. Re-poll from the last consumed key so the locked event
+            // snapshot distinguishes a third tap from an external choice.
+            if (tune && i >= first && app.choiceRevision !== choiceRevision) continue pages;
+            after = event.sequence;
             if (event.type === "key" && app.choiceRevision !== undefined) {
-              if (phoneTune(event)) {
-                if (i < first || app.choiceRevision !== choiceRevision) continue;
-              } else if (event.key === "Enter" || event.key === "Escape" || event.key === "Backspace") {
-                if (event.choiceRevision !== app.choiceRevision) continue;
-              }
+              if (tune && i < first) continue;
+              if ((event.key === "Enter" || event.key === "Escape" || event.key === "Backspace") &&
+                  event.choiceRevision !== app.choiceRevision) continue;
             }
             handlers.current.onEvent(event);
             await delay(75);
           }
+          after = page.next;
         } catch (error) {
           if (error instanceof AppAuthError) {
             handlers.current.onAuthError?.(error);

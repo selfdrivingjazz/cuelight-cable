@@ -10,7 +10,7 @@ import type { RuntimeState } from "./state";
 
 function view(state: RuntimeState, savedChannelId: string | null | undefined): CableState | undefined {
   if (state.kind === "boot" || state.kind === "revision-loading") return;
-  if (state.kind === "error") return { state: "error" };
+  if (state.kind === "error") return { state: "error", lineupReady: false };
   // A channel that is opening or failed to save is not the return target.
   const saved = savedChannelId && state.presentation.channels.find(c => c.id === savedChannelId && c.enabled);
   const resumeLabel = savedChannelId === undefined ? undefined : saved ? boundedTitle(`${saved.number} ${saved.name}`, 512) : "Guide";
@@ -94,16 +94,28 @@ export function useTuning(app: CuelightApp | undefined, state: RuntimeState, app
     let channel: string | undefined;
     try {
       for (const { action, revision, source } of queue) {
-        if (queue !== choices.current || !("presentation" in latest.current.state)) return;
+        const before = latest.current.state;
+        if (queue !== choices.current || !("presentation" in before)) return;
+        if (last !== app?.choiceRevision) {
+          first = last = undefined;
+          channel = undefined;
+        }
+        const chained = !source && first !== undefined && last !== undefined &&
+          revision !== undefined && revision >= first && revision <= last;
+        const expected = chained ? last : revision;
+        if (expected !== app?.choiceRevision) continue;
+
+        // Claiming promotes a temporary guide. Resolve the actual queued
+        // step first, even if the preceding tap has not rendered yet.
+        let resolved: GlobalRemoteAction | undefined;
+        if (action === "Back") resolved = { type: "guide" };
+        else if (typeof action === "string") {
+          resolved = globalRemoteAction(before.presentation, before, action, Date.now(), channel);
+        } else resolved = action;
+        if (!resolved || resolved.type === "off-air") continue;
         if (app) {
-          if (last !== app.choiceRevision) {
-            first = last = undefined;
-            channel = undefined;
-          }
-          const chained = !source && first !== undefined && last !== undefined &&
-            revision !== undefined && revision >= first && revision <= last;
-          const expected = chained ? last : revision;
-          if (expected !== app.choiceRevision) continue;
+          if (typeof action !== "string" && action.type === "tune" &&
+              !liveOccurrence(before.presentation, action.occurrence.channelId, Date.now())) continue;
           try {
             if (!await app.claimChoice(expected)) continue;
           } catch (error) {
@@ -118,16 +130,12 @@ export function useTuning(app: CuelightApp | undefined, state: RuntimeState, app
         }
         const { state, apply } = latest.current;
         if (!("presentation" in state)) return;
-        let resolved: GlobalRemoteAction | undefined;
-        if (action === "Back") resolved = { type: "guide" };
-        else if (typeof action === "string") {
-          // Consecutive taps may have arrived before the previous render.
-          resolved = globalRemoteAction(state.presentation, state, action, Date.now(), channel);
-        } else if (app && action.type === "tune") {
-          const occurrence = liveOccurrence(state.presentation, action.occurrence.channelId, Date.now());
-          if (occurrence) resolved = { type: "tune", occurrence };
-        } else resolved = action;
-        if (!resolved || resolved.type === "off-air") continue;
+        if (app && resolved.type === "tune") {
+          // Keep the validated channel, but join its live cut after the RTT.
+          const occurrence = liveOccurrence(state.presentation, resolved.occurrence.channelId, Date.now());
+          if (!occurrence) continue;
+          resolved = { type: "tune", occurrence };
+        }
         if (resolved.type === "tune") channel = resolved.occurrence.channelId;
         localInput();
         apply(resolved);
