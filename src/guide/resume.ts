@@ -19,7 +19,7 @@ function supersede(ledger: Ledger) {
 export function useScreenResume(app: CuelightApp | undefined, state: RuntimeState, apply: (action: GlobalRemoteAction) => void) {
   const [path] = useState(() => `/api/deployments/${encodeURIComponent(new URLSearchParams(location.search).get("deployment") ?? "")}/screen/resume`);
   const [startup, setStartup] = useState<ScreenChoice>();
-  const [acknowledged, setAcknowledged] = useState<string | null>();
+  const [acknowledgedSeq, setAcknowledgedSeq] = useState(0);
   const [ledger, setLedger] = useState<Ledger>([]);
   const [applied, setApplied] = useState(false);
   const [waiting, setWaiting] = useState(Boolean(app));
@@ -56,8 +56,8 @@ export function useScreenResume(app: CuelightApp | undefined, state: RuntimeStat
           // Retries reuse this ticket even when a response was lost.
           if (!boot.current) {
             const ticket = await app.sequence(request);
-            if (!ticket.ok) return ticket.status;
-            boot.current = (await ticket.json()).seq;
+            if (!ticket.ok) return ticket.response.status;
+            boot.current = ticket.seq;
           }
           const response = await fetch(path, { method: "POST", headers: { ...app.headers(), "Content-Type": "application/json" },
             body: JSON.stringify({ boot: boot.current }), credentials: "omit", redirect: "error", signal: request });
@@ -93,7 +93,6 @@ export function useScreenResume(app: CuelightApp | undefined, state: RuntimeStat
     // next window before deciding that a saved channel has gone off air.
     if (resume && startup.channelId && !occurrence && presentation.coverageEnd !== undefined && now >= presentation.coverageEnd) return;
     previous.current = startup;
-    setAcknowledged(startup.channelId);
     if (occurrence) apply({ type: "tune", occurrence });
     // Resolutions collected during a failed registration must survive the
     // read. In particular a local cancellation wins over a lost prior ack.
@@ -109,7 +108,7 @@ export function useScreenResume(app: CuelightApp | undefined, state: RuntimeStat
 
   // Only a settled picture or the guide replaces the last choice. Keep the
   // signal ID even when local input supersedes the same channel's cause.
-  const [write, setWrite] = useState<{ channelId: string | null; body: string }>();
+  const [write, setWrite] = useState<{ seq: number; channelId: string | null; body: string }>();
   const channelId = state.kind === "player-ready" ? state.occurrence.channelId
     : presentation && !("occurrence" in state) ? null
     : write ? write.channelId : startup?.channelId;
@@ -122,7 +121,8 @@ export function useScreenResume(app: CuelightApp | undefined, state: RuntimeStat
       return;
     }
     previous.current = { channelId, ledger };
-    setWrite({ channelId, body: JSON.stringify({ boot: boot.current, seq: ++sequence.current, channelId, ledger }) });
+    const seq = ++sequence.current;
+    setWrite({ seq, channelId, body: JSON.stringify({ boot: boot.current, seq, channelId, ledger }) });
   }, [active, channelId, ledger]);
   useEffect(() => {
     if (!app || !write) return;
@@ -133,7 +133,7 @@ export function useScreenResume(app: CuelightApp | undefined, state: RuntimeStat
         const response = await fetch(path, { method: "PUT", headers: { ...app.headers(), "Content-Type": "application/json" },
           body: write.body, credentials: "omit", redirect: "error", keepalive: true, signal: AbortSignal.timeout(5000) });
         if (cancelled) return;
-        if (response.ok) return setAcknowledged(write.channelId);
+        if (response.ok) return setAcknowledgedSeq(write.seq);
         if (response.status < 500) return console.warn("Screen choice rejected", response.status);
       } catch {
         if (cancelled) return;
@@ -143,8 +143,9 @@ export function useScreenResume(app: CuelightApp | undefined, state: RuntimeStat
     void save();
     return () => { cancelled = true; window.clearTimeout(timer); };
   }, [app, path, write]);
-  // Control can snapshot the return label between playback and the PUT.
-  // Omit it until the current choice is known to be durable.
-  const savedChannelId = channelId === acknowledged ? acknowledged : undefined;
+  // A → B → A can leave B in SQLite even if its response never arrived.
+  // The channel check also covers the render before the write effect runs.
+  const requested = write ? write.channelId : startup?.channelId;
+  const savedChannelId = active && (write?.seq ?? 0) === acknowledgedSeq && requested === channelId ? channelId : undefined;
   return { ledger, record, waiting, registration, interrupted, interrupt, savedChannelId };
 }

@@ -19,6 +19,7 @@ const picture = z.strictObject({
   program: z.string().max(2048).optional(),
 });
 export const cableState = picture.extend({
+  lineupReady: z.literal(true).optional(),
   programId: z.string().min(1).max(128).optional(),
   mediaId: z.string().min(1).max(80).optional(),
   resumeLabel: z.string().min(1).max(512).optional(),

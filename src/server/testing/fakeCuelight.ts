@@ -42,6 +42,7 @@ export interface FakeCuelightOptions {
   operatorToken?: string;
   appToken?: string;
   signals?: (report: Record<string, unknown>) => object;
+  choiceRevision?: number;
   legacyTune?: (report: Record<string, unknown>) => object;
   /** Operator scopes reported by /operator/me and enforced for writes. */
   scopes?: string[];
@@ -183,7 +184,13 @@ export function createFakeCuelight(options: FakeCuelightOptions = {}) {
     if (bearer(c) !== appToken) return problem(c, 401, "app token required");
     await next();
   });
-  appApi.get("/context", (c) => c.json({ nodeId: "node-1", nodeName: "Fake screen", mediaId: "guide-media", signals: !!options.signals }));
+  let choiceRevision = options.choiceRevision;
+  appApi.get("/context", (c) => c.json({ nodeId: "node-1", nodeName: "Fake screen", mediaId: "guide-media", signals: !!options.signals, choiceRevision }));
+  appApi.post("/choice", async c => {
+    if (choiceRevision === undefined) return c.body(null, 404);
+    if ((await c.req.json()).expectedChoiceRevision !== choiceRevision) return c.body(null, 412);
+    return c.json({ choiceRevision: ++choiceRevision });
+  });
   appApi.post("/signals:exchange", async c => options.signals ? c.json(options.signals(await c.req.json())) : c.body(null, 405));
   appApi.post("/remote/tuning", async c => options.legacyTune ? c.json(options.legacyTune(await c.req.json())) : c.body(null, 405));
   appApi.get("/media", (c) => c.json(page([...media.values()].map((item) => mediaJson(item, versionOf(item.id))))));

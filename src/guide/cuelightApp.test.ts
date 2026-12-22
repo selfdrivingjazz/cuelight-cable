@@ -210,6 +210,29 @@ describe("Cable server presentation source", () => {
 });
 
 describe("screen exchanges", () => {
+  it("does not apply a delayed local choice after a newer signal or revive it on an older phone poll", async () => {
+    const claim = Promise.withResolvers<Response>();
+    const attempts: unknown[] = [];
+    const app = new CuelightApp("tok", "https://cue.example/api/v1", async (input, init) => {
+      const path = new URL(String(input)).pathname;
+      if (path.endsWith("/choice")) {
+        attempts.push(JSON.parse(String(init?.body)));
+        return claim.promise;
+      }
+      if (path.endsWith("/signals:exchange")) return json({ choiceRevision: 4, signal: null });
+      return json({ choiceRevision: 2, events: [] });
+    });
+    const signal = new AbortController().signal;
+    await app.remoteEvents(0, 0, signal);
+    const pending = app.claimChoice();
+    await app.exchange({ waitSeconds: 10 }, { state: "guide" }, signal);
+    await app.remoteEvents(0, 25, signal);
+    claim.resolve(json({ choiceRevision: 3 }));
+    expect(await pending).toBe(false);
+    expect(await app.claimChoice(3)).toBe(false);
+    expect(attempts).toEqual([{ expectedChoiceRevision: 2 }]);
+  });
+
   it("does not downgrade after a rejected or failed exchange", async () => {
     for (const status of [401, 403, 409, 429, 503]) {
       const paths: string[] = [];

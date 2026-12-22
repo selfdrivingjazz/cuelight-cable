@@ -11,7 +11,8 @@ GET	/api/v1/app/remote/events	appEvents	Delegated to Cuelight with the screen ap
 POST	/api/v1/app/remote/controls	appControls	Delegated to Cuelight with the screen app token	-	-	native	-	-	-	b70095cf2766499aebe4df08362e2735e349467df4a8b678508f5e5d19dbf883
 POST	/api/v1/app/remote/tuning	appTuning	Delegated to Cuelight with the screen app token	-	-	native	-	-	-	c3c0c21d004765b3d60834b00184cca55643315faf30e33622e757b19bc8d1d3
 POST	/api/v1/app/signals:exchange	appSignals	Delegated to Cuelight with the screen app token	-	-	native	-	-	-	22a098795d79764e358cd7483e8e4147d1805365444b2ef5da6a455f7150c365
-GET	/api/v1/app/signals:sequence	appSequence	Screen app token only	-	-	native	-	-	-	22e3c6b3a727a1bc30af0e4f86500d7a23e20bfcbc127cd553d557d9134db8da
+GET	/api/v1/app/signals:sequence	appSequence	Screen app token only	-	-	native	-	-	-	66f8967d56fde87805652b55f788f0aac919633d1c9e0aa857c748ae7ee18cfc
+POST	/api/v1/app/choice	appChoice	Delegated to Cuelight with the screen app token	-	-	native	-	-	-	35332763a8714c45890fdc4b1a8087c616be2372b9269aea163378717b9b1aa8
 POST	/api/v1/app/token:renew	appRenew	Delegated to Cuelight with the screen app token	-	-	native	-	-	-	91fe1c02034c8d6fe28efe6802b71b666c4895ede244a59760d0de846f652f36
 POST	/api/deployments/{id}/assets	appAssets	Screen app token only	-	-	native	-	-	-	80d5a8ad109f4cea2c3ab685de32682dcde9b49ae32e287cfd3615eae844405c
 POST	/api/deployments/{id}/screen/resume	appStart	Screen app token only	-	-	native	-	-	-	411401bf2aaad746f60c8f445dcf75558f78acc45a436d65c942b53abbc15b88
@@ -29,8 +30,8 @@ POST	/api/deployments	deployment_create	deployment_create	deployments	organizer	
 GET	/api/deployments/{id}	deployment_get	deployment_get	read	member	read	true	false	true	76bd38ae9610f8dffce27f937d1130a9f1208e052eebb59bd1d15d5f6b2069be
 PATCH	/api/deployments/{id}	deployment_update	deployment_update	appearance	member	update	false	false	true	cf05f75bfa02ec0f0be12e9484ddb2234d410caa49cc897d4cd3abfefc7439f3
 DELETE	/api/deployments/{id}	deployment_delete	deployment_delete	deployments	organizer	delete	false	true	true	5f32c6a1ee376acae1e58eda6cf17276a63e0564df78efcc34f16000795c435a
-POST	/api/deployments/{id}/tune	tune	tune	tune	member	tune	false	true	false	e5c7cf8ed6647036792492b9626ae9059a2e32c67c9ec2c7abb214b0f860b2e9
-GET	/api/deployments/{id}/now-playing	now_playing	now_playing	tune	member	read	true	false	true	af1fce22a15b83a9929ccd36f0430f97d7d22a1f1e75133d9dc0bc2b743a9eea
+POST	/api/deployments/{id}/tune	tune	tune	tune	member	tune	false	true	false	8193b7e9ab3273a221dd6ef63e952263105ec75b69f628f5cce10abf97692d22
+GET	/api/deployments/{id}/now-playing	now_playing	now_playing	tune	member	read	true	false	true	3633527eefa36f667e6f10dd5a4d1fc33daabbb6278b0fc6e09f1d7ef188440c
 GET	/api/deployments/{id}/screens/{nodeId}	screen_get	screen_get	screens	member	read	true	false	true	af6cbc81fe50deb640ddaa7e34e7df710d0fb8df6e13b2e2778b92fbccee76de
 PUT	/api/deployments/{id}/screens/{nodeId}	screen_update	screen_update	screens	member	update	false	false	true	0f21c84bb8015feb1b5b512b63499ff684ab12911c958e35b31a6fba2d17027e
 GET	/api/deployments/{id}/presentation	presentation	presentation	read	member	read	true	false	true	93d3e25244a9b6efeb81a27f97aefb00c39a17f416cc29232edad0da7624b07f

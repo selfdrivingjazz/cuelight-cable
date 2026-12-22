@@ -3,6 +3,7 @@ import { accepted, boundedTitle, remoteTunePayload, tunePayload, tuneType, type 
 import { AppAuthError, type CuelightApp } from "./cuelightApp";
 import { withCancellation } from "./cancel";
 import { useScreenResume } from "./resume";
+import { liveOccurrence } from "./playout";
 import { globalRemoteAction, type GlobalRemoteAction } from "./remoteActions";
 import type { Presentation } from "./presentation";
 import type { RuntimeState } from "./state";
@@ -13,19 +14,19 @@ function view(state: RuntimeState, savedChannelId: string | null | undefined): C
   // A channel that is opening or failed to save is not the return target.
   const saved = savedChannelId && state.presentation.channels.find(c => c.id === savedChannelId && c.enabled);
   const resumeLabel = savedChannelId === undefined ? undefined : saved ? boundedTitle(`${saved.number} ${saved.name}`, 512) : "Guide";
-  if (!("occurrence" in state)) return { state: "guide", resumeLabel };
+  if (!("occurrence" in state)) return { state: "guide", lineupReady: true, resumeLabel };
   const { channelId, title, id: programId, media } = state.occurrence;
   const channel = saved && saved.id === channelId ? saved : state.presentation.channels.find(c => c.id === channelId);
-  if (!channel) return { state: "error", resumeLabel };
+  if (!channel) return { state: "error", lineupReady: true, resumeLabel };
   const { id, name, number } = channel;
   return { state: state.kind === "player-ready" ? "playing" : state.kind === "player-failure" ? "error" : "opening",
     channel: { id, name: boundedTitle(name, 512), number }, program: boundedTitle(title, 2048),
-    programId, mediaId: media.kind === "slate" ? undefined : media.mediaId, resumeLabel };
+    programId, mediaId: media.kind === "slate" ? undefined : media.mediaId, lineupReady: true, resumeLabel };
 }
 
 interface Receipt { ack: SignalAck; legacy: boolean; superseded?: boolean }
 interface DeferredTune {
-  command: { id: string; expiresAt: string; type: string; payload: unknown; legacy: boolean; stale: boolean };
+  command: { id: string; expiresAt: string; type: string; payload: unknown; legacy: boolean; stale: boolean; choiceRevision?: number };
   superseded: boolean;
 }
 interface PendingTune {
@@ -35,10 +36,15 @@ interface PendingTune {
   listings: Promise<Presentation | undefined>;
 }
 
+export interface Tuning {
+  localInput(): void;
+  choose(action: GlobalRemoteAction, revision?: number): Promise<void>;
+}
+
 // Collect only once the lineup has loaded. Send the acknowledgement with
 // the next render, including when the requested channel was already playing.
 export function useTuning(app: CuelightApp | undefined, state: RuntimeState, apply: (action: GlobalRemoteAction) => void,
-  onAuthError: () => void, revalidate: (signal: AbortSignal) => Promise<Presentation | undefined>) {
+  onAuthError: () => void, revalidate: (signal: AbortSignal) => Promise<Presentation | undefined>): Tuning {
   const [receipt, acknowledge] = useState<Receipt>();
   const { ledger, record, waiting, registration, interrupted, interrupt, savedChannelId } = useScreenResume(app, state, apply);
   const deferred = useRef<DeferredTune | null>(null);
@@ -69,6 +75,27 @@ export function useTuning(app: CuelightApp | undefined, state: RuntimeState, app
   }, [interrupt, record, supersedeReceipt]);
   const latest = useRef({ state, apply, ledger, interrupted });
   latest.current = { state, apply, ledger, interrupted };
+  const choose = useCallback(async (action: GlobalRemoteAction, revision?: number) => {
+    if (action.type === "off-air") return;
+    if (app) {
+      try {
+        if (!await app.claimChoice(revision)) return;
+      } catch (error) {
+        if (error instanceof AppAuthError) onAuthError();
+        else console.warn("Could not register the channel choice");
+        return;
+      }
+    }
+    const { state, apply } = latest.current;
+    if (!("presentation" in state)) return;
+    if (app && action.type === "tune") {
+      const occurrence = liveOccurrence(state.presentation, action.occurrence.channelId, Date.now());
+      if (!occurrence) return;
+      action = { type: "tune", occurrence };
+    }
+    localInput();
+    apply(action);
+  }, [app, localInput, onAuthError]);
   const report = app && view(state, savedChannelId);
   const target = receipt?.ack.status?.channelId;
   if (report && receipt?.ack.result === "accepted" && !receipt.superseded &&
@@ -95,7 +122,7 @@ export function useTuning(app: CuelightApp | undefined, state: RuntimeState, app
         // Registration can finish while the mailbox is long-polling. Pick
         // up the held command on that render, without requiring redelivery.
         const held = deferred.current;
-        const cmd = held && (registration !== "pending" || held.superseded || Date.parse(held.command.expiresAt) <= Date.now())
+        const cmd: DeferredTune["command"] | null = held && (registration !== "pending" || held.superseded || Date.parse(held.command.expiresAt) <= Date.now())
           ? held.command : await withCancellation(signal, 20_000, request => app.exchange(exchange, legacy, request));
         if (signal.aborted) return;
         if (!cmd || (ack?.id === cmd.id && !receipt?.superseded)) return void poll();
@@ -115,7 +142,7 @@ export function useTuning(app: CuelightApp | undefined, state: RuntimeState, app
           record(ack);
           acknowledge({ ack, legacy: cmd.legacy });
         };
-        if (cmd.stale) return reply({ id, result: "ignored" });
+        if (cmd.stale || app.staleChoice(cmd.choiceRevision)) return reply({ id, result: "ignored" });
         const schema = cmd.type === tuneType ? tunePayload : cmd.type === "remote.tune.v1" ? remoteTunePayload : undefined;
         if (!schema) return reply({ id, result: "unsupported" });
         const { state, apply } = latest.current;
@@ -159,7 +186,7 @@ export function useTuning(app: CuelightApp | undefined, state: RuntimeState, app
           const tune = pending.current;
           const listings = await tune.listings;
           if (signal.aborted || pending.current !== tune) return;
-          if (tune.controller.signal.aborted || Date.parse(cmd.expiresAt) <= Date.now()) return reply({ id, result: "ignored" });
+          if (tune.controller.signal.aborted || app.staleChoice(cmd.choiceRevision) || Date.parse(cmd.expiresAt) <= Date.now()) return reply({ id, result: "ignored" });
           // The first delivery can finish before React commits the read.
           // On redelivery the guide may already have adopted a later edit.
           const current = latest.current.state;
@@ -180,5 +207,5 @@ export function useTuning(app: CuelightApp | undefined, state: RuntimeState, app
     void poll();
     return () => { controller.abort(); window.clearTimeout(timer); };
   }, [app, payload, receipt, target, onAuthError, revalidate, registration, record]);
-  return localInput;
+  return { localInput, choose };
 }

@@ -57,6 +57,8 @@ export class CuelightApp {
   private expiresAt: number | undefined;
   private readonly fetcher: Fetcher;
   private failed: AppAuthError | undefined;
+  // undefined until discovery, null on controllers without choice fencing.
+  private revision: number | null | undefined;
 
   constructor(token: string, api: string, fetcher: Fetcher = (input, init) => fetch(input, init)) {
     this.current = token;
@@ -140,10 +142,57 @@ export class CuelightApp {
     return `${this.api}/app/media/${encodeURIComponent(mediaId)}/${part}?${query}`;
   }
 
-  sequence(signal: AbortSignal) {
-    return this.fetcher(`${this.api}/app/signals:sequence`, {
+  get choiceRevision() {
+    return this.revision ?? undefined;
+  }
+
+  private observeChoice(revision?: number) {
+    if (revision !== undefined && revision > (this.revision ?? -1)) this.revision = revision;
+  }
+
+  staleChoice(revision?: number) {
+    return revision !== undefined && revision < (this.revision ?? -1);
+  }
+
+  async sequence(signal: AbortSignal) {
+    const response = await this.fetcher(`${this.api}/app/signals:sequence`, {
       cache: "no-store", credentials: "omit", redirect: "error", headers: this.headers(), signal,
     });
+    if (!response.ok) {
+      if (response.status === 404 || response.status === 405) this.revision ??= null;
+      return { ok: false, response } as const;
+    }
+    const { seq, choiceRevision } = await response.json() as { seq: number; choiceRevision?: number };
+    this.observeChoice(choiceRevision);
+    this.revision ??= null;
+    return { ok: true, seq } as const;
+  }
+
+  // Only explicit local selections need a new revision. A stale gesture
+  // never retries against a newer choice; refresh only for the next input.
+  async claimChoice(expected = this.choiceRevision) {
+    const signal = AbortSignal.timeout(5000);
+    if (this.revision === undefined && expected === undefined) {
+      await this.sequence(signal);
+      expected = this.choiceRevision;
+    }
+    if (expected === undefined) return this.revision === null;
+    if (this.staleChoice(expected)) return false;
+    const token = this.current;
+    const response = await this.fetcher(`${this.api}/app/choice`, {
+      method: "POST", credentials: "omit", redirect: "error", signal,
+      headers: { ...this.headers(), "Content-Type": "application/json" },
+      body: JSON.stringify({ expectedChoiceRevision: expected }),
+    });
+    if ((response.status === 401 || response.status === 403) && token === this.current) throw this.reject();
+    if (response.status === 412) {
+      await this.sequence(signal);
+      return false;
+    }
+    if (!response.ok) return false;
+    const { choiceRevision } = await response.json() as { choiceRevision: number };
+    this.observeChoice(choiceRevision);
+    return choiceRevision > expected && choiceRevision === this.revision;
   }
 
   async exchange(report: SignalExchange, legacy: LegacyReport, signal: AbortSignal) {
@@ -157,8 +206,8 @@ export class CuelightApp {
     // replacement page can have a clock far behind the legacy proxy.
     if (report.state && report.seq === undefined) {
       const sequence = await this.sequence(signal);
-      if (sequence.ok) report.seq = (await sequence.json()).seq;
-      else response = sequence;
+      if (sequence.ok) report.seq = sequence.seq;
+      else response = sequence.response;
     }
     response ??= await post("signals:exchange", report);
     // A rolled-back Cable lacks sequence allocation; old control lacks
@@ -172,7 +221,8 @@ export class CuelightApp {
     }
     if ((response.status === 401 || response.status === 403) && token === this.current) throw this.reject();
     if (!response.ok) throw new Error(`Screen exchange returned HTTP ${response.status}.`);
-    const page = await response.json() as SignalPage | { command: LegacyCommand | null };
+    const page = await response.json() as (SignalPage | { command: LegacyCommand | null }) & { choiceRevision?: number };
+    this.observeChoice(page.choiceRevision);
     if ("command" in page) {
       if (!page.command) return null;
       const { id, expiresAt, ...payload } = page.command;
@@ -181,7 +231,7 @@ export class CuelightApp {
       const bridged = id.startsWith("sig:");
       return { id: bridged ? id.slice(4) : id, expiresAt, payload, type: tuneType, legacy: !bridged, stale: false };
     }
-    return page.signal && { ...page.signal, legacy: false, stale: page.signal.generation !== page.generation };
+    return page.signal && { ...page.signal, choiceRevision: page.choiceRevision, legacy: false, stale: page.signal.generation !== page.generation };
   }
 
   /** One long-poll of the screen's remote events. */
@@ -189,13 +239,17 @@ export class CuelightApp {
     const response = await this.fetcher(`${this.api}/app/remote/events?after=${after}&waitSeconds=${waitSeconds}&tuning=1`, { cache: "no-store", credentials: "omit", headers: this.headers(), signal });
     if (response.status === 401 || response.status === 403) throw this.reject();
     if (!response.ok) throw new Error(`Remote events returned HTTP ${response.status}.`);
-    const page = await response.json() as Partial<components["schemas"]["AppRemoteEventPage"]>;
-    return { events: page.events ?? [], next: page.nextSequence ?? after, remote: page.remote };
+    const page = await response.json() as Partial<components["schemas"]["AppRemoteEventPage"]> & { choiceRevision?: number };
+    this.observeChoice(page.choiceRevision);
+    const events: RemoteEvent[] = page.events ?? [];
+    for (const event of events) this.observeChoice(event.choiceRevision);
+    return { events, next: page.nextSequence ?? after, remote: page.remote };
   }
 }
 
 type ApiRemoteEvent = components["schemas"]["RemoteEvent"];
 export type RemoteEvent = Omit<ApiRemoteEvent, "key"> & {
+  choiceRevision?: number;
   key?: ApiRemoteEvent["key"] | `ChannelNumber:${number}`;
 };
 

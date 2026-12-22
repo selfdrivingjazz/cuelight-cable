@@ -239,8 +239,8 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
       assert.ok(body.seq > lastLegacySeq, "a slow screen clock must not put reports behind the legacy guide");
       assert.ok(Buffer.byteLength(JSON.stringify(body.state)) <= 8192);
       reports.push(body);
-      // A tune that restored the guide is already in the new assignment's
-      // mailbox. It stays there if an opening report cancels the first poll.
+      // The mailbox retains an unacknowledged command if an opening report
+      // or resume write cancels a poll before the guide receives its reply.
       if (queued && body.ack?.id !== queued.id) return route.fulfill({ json: { generation, signal: queued } });
       queued = undefined;
       pending = route;
@@ -261,9 +261,9 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     const send = async (payload, predicate, overrides = {}) => {
       const signal = { id: crypto.randomUUID(), generation, expiresAt: new Date(now + 45_000).toISOString(), type: "cable.tune.v1", payload, ...overrides };
       const result = next(r => r.ack?.id === signal.id && predicate(r));
+      queued = signal;
       await pending.fulfill({ json: { generation, signal } });
-      await result;
-      return reports.at(-1);
+      return result;
     };
     const restore = async (signal, when = now) => {
       await page.goto("about:blank");
@@ -930,6 +930,96 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     await reboot(undefined);
   });
 
+  await t.test("the returning screen waits for the lineup before advertising readiness or polling phone keys", async t => {
+    const { page, next, reports, startScreen, phone } = await screen();
+    t.after(() => page.close());
+    const release = Promise.withResolvers();
+    await page.route("**/presentation", async route => {
+      await release.promise;
+      await route.fallback();
+    });
+    const polls = [];
+    page.on("request", request => {
+      if (request.url().includes("/remote/events?")) polls.push(request.url());
+    });
+    const registered = page.waitForResponse("**/screen/resume");
+    const listing = page.waitForRequest("**/presentation");
+    const ready = startScreen();
+    await Promise.all([registered, listing]);
+    assert.deepEqual(polls, []);
+    assert.ok(!reports.some(r => r.state.lineupReady));
+    const listening = page.waitForRequest("**/remote/events?*waitSeconds=25*");
+    release.resolve();
+    await Promise.all([ready, listening]);
+    assert.equal(reports.at(-1).state.lineupReady, true);
+    const playing = next(playingSaved);
+    phone.resolve("ChannelNumber:1");
+    assert.equal((await playing).state.channel.id, "Ad Break");
+  });
+
+  async function choiceServer(page) {
+    let seq = lastLegacySeq;
+    const control = { revision: 6, attempts: [] };
+    await page.route("**/signals:sequence", route => route.fulfill({ json: { seq: ++seq, choiceRevision: control.revision } }));
+    await page.route("**/app/choice", route => {
+      const request = route.request();
+      assert.equal(request.headers().authorization, "Bearer test");
+      const { expectedChoiceRevision } = request.postDataJSON();
+      control.attempts.push(expectedChoiceRevision);
+      if (expectedChoiceRevision !== control.revision) return route.fulfill({ status: 412 });
+      return route.fulfill({ json: { choiceRevision: ++control.revision } });
+    });
+    return control;
+  }
+
+  await t.test("a stale keyboard choice cannot tune; the next click and keyboard Back claim fresh revisions", async t => {
+    const { page, startScreen, reports, next } = await screen();
+    t.after(() => page.close());
+    const control = await choiceServer(page);
+    await startScreen();
+    control.revision++;
+    const refresh = page.waitForResponse("**/signals:sequence");
+    await page.keyboard.press("Enter");
+    await refresh;
+    assert.deepEqual(control.attempts, [6]);
+    assert.ok(!reports.some(r => r.state.channel));
+    await page.keyboard.press("ArrowUp");
+    const playing = next(playingSaved);
+    await page.locator(".channel-cell").filter({ hasText: "Ad Break" }).first().dblclick();
+    assert.equal((await playing).state.channel.id, "Ad Break");
+    const guide = next(r => r.state.resumeLabel === "Guide");
+    await page.keyboard.press("Escape");
+    await guide;
+    assert.deepEqual(control.attempts, [6, 7, 8]);
+  });
+
+  await t.test("phone Enter and Escape claim choices, unlike already fenced channel keys and signals", async t => {
+    const { page, startScreen, next, send } = await screen();
+    t.after(() => page.close());
+    const control = await choiceServer(page);
+    const keys = ["Enter", "Escape", "ChannelNumber:1", "Guide"];
+    const presses = keys.map(() => Promise.withResolvers());
+    await page.route("**/remote/events?*", async route => {
+      const query = new URL(route.request().url()).searchParams;
+      const after = Number(query.get("after"));
+      if (query.get("waitSeconds") === "0") return route.fulfill({ json: { events: [], nextSequence: 0, choiceRevision: control.revision } });
+      if (!presses[after]) return;
+      const key = await presses[after].promise;
+      if (key === "Guide" || key === "ChannelNumber:1") control.revision++;
+      await route.fulfill({ json: { choiceRevision: control.revision, nextSequence: after + 1,
+        events: [{ sequence: after + 1, type: "key", key, choiceRevision: control.revision }] } });
+    });
+    await startScreen();
+    for (const [index, key] of keys.entries()) {
+      const settled = next(index % 2 ? r => r.state.resumeLabel === "Guide" : playingSaved);
+      presses[index].resolve(key);
+      await settled;
+    }
+    const mcp = await send({ key: "ChannelNumber:1", channelId: "Ad Break" }, playingSaved);
+    assert.equal(mcp.causedBy, mcp.ack.id);
+    assert.deepEqual(control.attempts, [6, 7]);
+  });
+
   await t.test("a lineup error reports through exchange; Try again resumes without AbortSignal.any", async t => {
     const { page, next, reports } = await screen();
     t.after(() => page.close());
@@ -938,7 +1028,7 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     await page.route("**/presentation", route => route.fulfill({ status: 503 }), { times: 1 });
     const error = next(r => r.state.state === "error");
     await page.goto(`${server.resolvedUrls.local[0]}guide/?deployment=screen#cuelight-token=test&cuelight-api=https://cue.test`);
-    await error;
+    assert.equal((await error).state.lineupReady, undefined);
     const ready = next(r => r.state.state === "playing");
     await page.getByRole("button", { name: "Try again" }).click();
     assert.equal((await ready).state.channel.id, "Ad Break");
@@ -1195,6 +1285,38 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     const current = await saved;
     assert.equal(current.causedBy, playing.causedBy);
     assert.ok(current.seq > playing.seq);
+  });
+
+  await t.test("A → B → A does not reuse the first A's acknowledgement while the last save is pending", async t => {
+    const { page, next, reports } = await interruptedScreen(t);
+    const b = Promise.withResolvers(), a = Promise.withResolvers();
+    let committed;
+    await page.route("**/screen/resume", async route => {
+      const { channelId } = route.request().postDataJSON();
+      if (channelId === "Forecast") {
+        committed = channelId;
+        await b.promise; // SQLite changed; only the HTTP response is delayed.
+      } else if (committed) {
+        await a.promise;
+        committed = channelId;
+      }
+      await route.fulfill({ status: 204 });
+    });
+    const savingB = page.waitForRequest(r => r.url().endsWith("/screen/resume") && r.postDataJSON().channelId === "Forecast");
+    await page.keyboard.press("PageUp");
+    await savingB;
+    const startAt = reports.length;
+    const playingA = next(r => r.state.state === "playing" && r.state.channel.id === "Ad Break");
+    const savingA = page.waitForRequest(r => r.url().endsWith("/screen/resume") && r.postDataJSON().channelId === "Ad Break");
+    await page.keyboard.press("PageDown");
+    await Promise.all([savingA, playingA]);
+    b.resolve();
+    assert.equal(committed, "Forecast");
+    assert.ok(!reports.slice(startAt).some(r => r.state.resumeLabel === "1 Ad Break"));
+    const saved = next(r => r.state.resumeLabel === "1 Ad Break");
+    a.resolve();
+    await saved;
+    assert.equal(committed, "Ad Break");
   });
 
   await t.test("a rejected save is surfaced without blocking tuning", async t => {

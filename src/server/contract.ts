@@ -35,7 +35,8 @@ const tuneRequest = screenQuery.extend({
 export const screenStatus = z.object({ node: z.string(), nodeId: z.uuid(), confirmed: z.boolean(),
   state: z.enum(["guide", "playing", "opening", "error", "unknown", "not_assigned", "unsupported", "pending"]),
   channel: cableState.shape.channel, program: cableState.shape.program, programId: cableState.shape.programId,
-  mediaId: cableState.shape.mediaId, resumeLabel: cableState.shape.resumeLabel, message: z.string().optional() });
+  mediaId: cableState.shape.mediaId, resumeLabel: cableState.shape.resumeLabel,
+  lineupReady: cableState.shape.lineupReady, message: z.string().optional() });
 const lineupPath = "/api/channels/:id/lineup";
 const lineupSource = z.strictObject({ mediaId: z.uuid(), title: id.max(100).optional() });
 const lineupOrder = z.strictObject({ order: z.array(z.uuid()).min(1).max(100) });
@@ -64,7 +65,9 @@ export const routes = {
   appControls: { ...app, method: "POST", path: "/api/v1/app/remote/controls", native: protocol, body: passthrough, status: 204 },
   appTuning: { ...app, method: "POST", path: "/api/v1/app/remote/tuning", native: protocol, body: passthrough, result: passthrough },
   appSignals: { ...app, method: "POST", path: "/api/v1/app/signals:exchange", native: protocol, body: passthrough, result: passthrough },
-  appSequence: { ...app, method: "GET", path: "/api/v1/app/signals:sequence", result: z.object({ seq: z.int().positive() }) },
+  appSequence: { ...app, method: "GET", path: "/api/v1/app/signals:sequence", result: z.object({ seq: z.int().positive(), choiceRevision: z.int().positive().optional() }) },
+  appChoice: { ...app, method: "POST", path: "/api/v1/app/choice", native: protocol,
+    body: z.strictObject({ expectedChoiceRevision: z.int().positive() }), result: z.object({ choiceRevision: z.int().positive() }) },
   appRenew: { ...app, method: "POST", path: "/api/v1/app/token:renew", native: protocol, result: passthrough },
   appAssets: { ...app, method: "POST", path: "/api/deployments/:id/assets", body: assetRequest, status: 204 },
   appStart: { ...app, method: "POST", path: `${screenApp}/resume`, body: launch, result: screenChoice },

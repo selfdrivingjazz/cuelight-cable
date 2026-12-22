@@ -462,6 +462,19 @@ describe("Cable server", () => {
     expect(reports[1]!.seq).toBeGreaterThan(second);
   });
 
+  it("relays a local channel choice with the screen's revision and rejects stale or unauthenticated changes", async () => {
+    const { call, fake } = await harness({ choiceRevision: 1 });
+    const headers = { Authorization: `Bearer ${fake.appToken}` };
+    const path = "/api/v1/app/choice";
+    const sequence = () => call("GET", "/api/v1/app/signals:sequence", undefined, headers);
+    const body = { expectedChoiceRevision: (await sequence()).body.choiceRevision };
+    expect((await call("POST", `${path}?access_token=${fake.appToken}`, body)).status).toBe(401);
+    expect((await call("POST", path, body, { Authorization: `Bearer ${fake.operatorToken}` })).status).toBe(401);
+    expect((await call("POST", path, body, headers)).body).toEqual({ choiceRevision: 2 });
+    expect((await call("POST", path, body, headers)).status).toBe(412);
+    expect((await sequence()).body.choiceRevision).toBe(2);
+  });
+
   it("relays signals only with the app bearer, not query credentials or any player route", async () => {
     const reports: object[] = [];
     const { call, fake } = await harness({ signals: report => {

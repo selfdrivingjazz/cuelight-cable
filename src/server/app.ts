@@ -227,7 +227,7 @@ export function createApp({ store, cuelight, catalog, publicUrl, distDir, access
   }
   route("tune", async (c, input) => c.json(await editorScreen(c, c.req.param("id"), { op: "tune", input })));
   route("now_playing", async c => c.json(await editorScreen(c, c.req.param("id"), { op: "now_playing", input: operations.now_playing.input.parse(c.req.query()) })));
-  for (const key of ["appContent", "appThumbnail", "appEvents", "appControls", "appTuning", "appSignals", "appSequence", "appRenew"] as const) {
+  for (const key of ["appContent", "appThumbnail", "appEvents", "appControls", "appTuning", "appSignals", "appSequence", "appChoice", "appRenew"] as const) {
     route(key, c => cuelight.guideRequest(c.req.raw));
   }
 

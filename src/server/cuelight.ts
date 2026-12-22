@@ -128,7 +128,7 @@ export class CuelightClient implements CuelightCatalog {
     }));
     if (response.status === 401 || response.status === 403) return undefined;
     if (!response.ok) throw new CuelightError(response.status, "Screen context unavailable");
-    return await response.json() as components["schemas"]["AppContext"];
+    return await response.json() as components["schemas"]["AppContext"] & { choiceRevision?: number };
   }
 
   async nominateAssets(grant: string, appToken: string, deploymentId: string, assets: { id: string; priority: number }[], signal: AbortSignal) {
@@ -151,7 +151,8 @@ export class CuelightClient implements CuelightCatalog {
     const events = method === "GET" && url.pathname === "/api/v1/app/remote/events";
     const sequence = method === "GET" && url.pathname === "/api/v1/app/signals:sequence";
     const tuning = method === "POST" && url.pathname === "/api/v1/app/remote/tuning";
-    const controls = tuning || method === "POST" && (url.pathname === "/api/v1/app/remote/controls" || url.pathname === "/api/v1/app/signals:exchange");
+    const controls = tuning || method === "POST" && (url.pathname === "/api/v1/app/remote/controls" ||
+      url.pathname === "/api/v1/app/signals:exchange" || url.pathname === "/api/v1/app/choice");
     const renew = method === "POST" && url.pathname === "/api/v1/app/token:renew";
     if (!media && !events && !controls && !renew && !sequence) return new Response(null, { status: 404 });
 
@@ -170,9 +171,9 @@ export class CuelightClient implements CuelightCatalog {
       if (value) headers.set(key, value);
     }
     const seq = tuning || sequence ? this.nextReportSequence() : 0;
-    const context = seq && await this.screenContext(auth, request.signal);
+    const context = seq ? await this.screenContext(auth, request.signal) : undefined;
     if (seq && !context) return new Response(null, { status: 401 });
-    if (sequence) return Response.json({ seq }, { headers: { "Cache-Control": "no-store" } });
+    if (sequence) return Response.json({ seq, choiceRevision: context?.choiceRevision }, { headers: { "Cache-Control": "no-store" } });
     const upstream = context && context.signals ? await bridgeLegacyGuide(request, seq, body =>
       this.send(new Request(`${this.apiBase}/app/signals:exchange`, {
         method, headers, signal: request.signal, redirect: "error", body: JSON.stringify(body),
