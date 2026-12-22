@@ -179,7 +179,7 @@ export const operations = {
 export type Operation = keyof typeof operations;
 export type Args<K extends Operation> = z.output<(typeof operations)[K]["input"]>;
 export const names = Object.keys(operations) as Operation[];
-export const kioskOperations: readonly Operation[] = ["tune"];
+export const kioskOperations: readonly Operation[] = ["channels", "channel_create", "lineup_add", "lineup_reorder", "tune", "now_playing"];
 export const tools: Tool[] = names.map(name => {
   const { description, input, role, effect } = operations[name];
   return { name, description, inputSchema: z.toJSONSchema(input, { io: "input" }) as Tool["inputSchema"],

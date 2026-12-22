@@ -110,7 +110,24 @@ describe("Cable MCP", () => {
     expect(store.listDeployments()).toHaveLength(2);
   });
 
-  it("limits signed kiosks to tuning and forwards attribution to control", async () => {
+  it("exposes exactly the Cable tools in the deployed Chiba kiosk guard", async () => {
+    const { rpc } = harness();
+    const eligible: string[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await rpc("organizer-mount", "", { cursor });
+      for (const tool of page.tools) if (tool._meta?.["mcp/kiosk"]) eligible.push(`mars__cable__${tool.name}`);
+      cursor = page.nextCursor;
+    } while (cursor);
+    // chiba/discord-guard/kiosk.js also mounts list_nodes and clear_override
+    // directly from Control, not from Cable.
+    expect(eligible.sort()).toEqual([
+      "mars__cable__channels", "mars__cable__channel_create", "mars__cable__lineup_add",
+      "mars__cable__lineup_reorder", "mars__cable__tune", "mars__cable__now_playing",
+    ].sort());
+  });
+
+  it("permits signed kiosk lineup and screen operations, but not destructive changes even on its own channel", async () => {
     const node = "Lobby", nodeId = randomUUID();
     const send = vi.fn<ControlScreen>().mockResolvedValue({ node, nodeId, state: "guide", confirmed: true });
     const imported = vi.fn<ImportMedia>().mockResolvedValue({ id: randomUUID() });
@@ -124,33 +141,32 @@ describe("Cable MCP", () => {
       return rpc("organizer-mount", op, args, `${token}.${sign(null, Buffer.from(token), keys.privateKey).toString("base64url")}`);
     };
     const denied = { error: "Permission denied" };
-    const { channelId } = await rpc("alice", "channel_create", { name: "New show" });
-    const target = { channelId, version: 1 };
+    expect(await call("channel_create", { name: "Hidden", standby: true })).toEqual(denied);
+    const { channelId } = await call("channel_create", { name: "New show" });
+    const first = await call("lineup_add", { channelId, version: 1, webUrl: "https://example.org/movie" });
+    expect(imported.mock.calls[0]?.[0].kioskSubject).toBe(sub);
+    const second = await call("lineup_add", { channelId, version: 2, mediaId: randomUUID() });
+    const itemId = first.lineup[0].id;
+    const order = [second.lineup[1].id, itemId];
+    expect(await call("lineup_reorder", { channelId, version: 3, order })).toMatchObject({ version: 4 });
+    expect((await call("channels", { channelId })).channels[0]).toMatchObject({
+      name: "New show", lineup: order.map(id => ({ id })),
+    });
     const tune = { node, channel: "New show" };
     expect(await call("tune", tune, "kiosk", "kiosk:other")).toEqual(denied);
     expect(await call("tune", tune, "organizer")).toEqual(denied);
     expect(await call("tune", tune)).toMatchObject({ nodeId, confirmed: true });
-    expect(await call("now_playing", { node })).toEqual(denied);
-    expect(await call("channels", {})).toEqual(denied);
-    expect(await call("channel_create", { name: "New channel" })).toEqual(denied);
-    expect(await call("lineup_add", { ...target, webUrl: "https://example.org/movie" })).toEqual(denied);
-    for (const op of ["lineup_reorder", "channel_retire", "channel_delete", "lineup_remove", "channel_update", "guide_publish"]) {
-      expect(await call(op, target)).toEqual(denied);
+    expect(await call("now_playing", { node })).toMatchObject({ nodeId, confirmed: true });
+    expect(send.mock.calls.map(([actor]) => actor.kioskSubject)).toEqual([sub, sub]);
+    const target = { channelId, version: 4 };
+    for (const op of ["channel_retire", "channel_delete", "lineup_remove", "channel_update", "guide_publish"]) {
+      expect(await call(op, op === "lineup_remove" ? { ...target, itemId } : target)).toEqual(denied);
     }
-    expect(imported).not.toHaveBeenCalled();
-    expect(send.mock.calls.map(([actor]) => actor.kioskSubject)).toEqual([sub]);
-    expect(store.channel(channelId)).toMatchObject({ version: 1, enabled: true });
+    expect(store.channel(channelId)).toMatchObject({ version: 4, enabled: true });
     const audit = store.db.prepare("SELECT operation,outcome FROM cable_audit WHERE actor=? ORDER BY id").all(JSON.stringify([issuer, sub]));
-    expect(audit.filter(row => row.outcome === "ok").map(row => row.operation)).toEqual(["tune"]);
-    expect(audit.filter(row => row.outcome === "denied")).toHaveLength(10);
-    const eligible: string[] = [];
-    let cursor: string | undefined;
-    do {
-      const page = await rpc("organizer-mount", "", { cursor });
-      for (const tool of page.tools) if (tool._meta?.["mcp/kiosk"]) eligible.push(tool.name);
-      cursor = page.nextCursor;
-    } while (cursor);
-    expect(eligible).toEqual(["tune"]);
+    expect(audit.filter(row => row.outcome === "ok").map(row => row.operation)).toEqual(
+      ["channel_create", "lineup_add", "lineup_add", "lineup_reorder", "channels", "tune", "now_playing"]);
+    expect(audit.filter(row => row.outcome === "denied")).toHaveLength(6);
   });
   it("binds block and program writes to the real parent, shares ETags and rolls back the entire audit transaction", async () => {
     const { rpc, store, other, app } = harness();

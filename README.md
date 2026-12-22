@@ -229,9 +229,12 @@ The gateway bearer alone cannot execute a tool.
 For a shared kiosk, set `kioskSubject` (for example `kiosk:lobby`) on the
 delegating principal and on both corresponding control grants. The gateway
 must sign that exact `sub` with `role: kiosk` and `via: service:NAME`.
-Cable allows a kiosk to `tune` only. Discovery marks that tool with
-`_meta["mcp/kiosk"]`. Enable the program grant on control before switching
-the gateway. **Back to TV** uses control’s `clear_override` directly.
+Within the grant’s scopes the kiosk can list channels, create one, append
+or reorder its lineup, tune a screen and check what’s playing. It cannot
+retire or delete channels or start a playback override. **Back to TV** uses
+control’s `clear_override` directly. Discovery marks eligible tools with
+`_meta["mcp/kiosk"]`. Control receives the kiosk role for imports and
+screen changes, so enable the program grant before switching the gateway.
 
 | Scope | Operations |
 |---|---|
