@@ -79,6 +79,11 @@ export class ListingSnapshot {
   private constructor(readonly value: Presentation, readonly tag: string | null, private parts: Map<string, Listings>) {}
 
   static parse(payload: unknown, tag: string | null, previous?: ListingSnapshot) {
+    if (!payload || typeof payload !== "object" || !("slices" in payload)) {
+      const legacy = presentationSchema.safeParse(payload);
+      if (!legacy.success) throw invalid();
+      return new ListingSnapshot(legacy.data, null, new Map());
+    }
     const result = slicedSchema.safeParse(payload);
     if (!result.success) throw invalid();
     const { slices, ...settings } = result.data;

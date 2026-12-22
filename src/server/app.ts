@@ -344,6 +344,8 @@ export function createApp({ store, cuelight, catalog, publicUrl, distDir, access
     }
     const prior = c.req.header("If-None-Match");
     const headers = { "Cache-Control": "no-store", ETag: snapshot.tag, Vary: "X-Cable-Slices, X-Cable-Profile, X-Cable-Live",
+      // Coverage advances even when an unchanged schedule returns 304.
+      "X-Cable-Until": snapshot.until, "X-Cable-Generated-At": snapshot.generatedAt,
       ...(live && { "X-Cable-Live": "1" }) };
     if (prior === snapshot.tag) return new Response(null, { status: 304, headers });
     const known = prior && history.get(prior);

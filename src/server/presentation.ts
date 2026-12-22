@@ -177,7 +177,7 @@ async function stationWindow(store: Store, catalog: CuelightCatalog, deploymentI
   const { channels, blocks, occurrences } = await compileListings(store, catalog, deployment, store.listChannels(deploymentId),
     at, end, Infinity, viewer, edits);
   const content = { theme, timezone, guideDensity, skin, uiScale, gallery, seekPolicy, fit, banner, bannerSeconds, autoScroll, rowsPerMinute, topHoldSeconds, bottomHoldSeconds, channels, blocks, occurrences };
-  return { content, version: deployment.version, assetRevision: edits?.digest("hex"), at };
+  return { content, version: deployment.version, assetRevision: edits?.digest("hex"), at, end };
 }
 
 /** Compile stable slots in a moving window without replaying old rotations. */
@@ -202,7 +202,7 @@ const sliceMs = 30 * minuteMs;
 /** Every cut belongs to its start slice. Carry a spanning cut or block into
  * the first retained slice only, without clipping its original clock. */
 export async function listingSlices(store: Store, catalog: CuelightCatalog, deploymentId: string, appAssets: boolean, now = new Date(), live = false) {
-  const { content, version, assetRevision, at } = await stationWindow(store, catalog, deploymentId, now, false, appAssets, sliceMs);
+  const { content, version, assetRevision, at, end } = await stationWindow(store, catalog, deploymentId, now, false, appAssets, sliceMs);
   const { blocks, occurrences, ...settings } = content;
   const first = at - guideLookbackMs;
   type Slice = { blocks: PresentationBlock[]; occurrences: PresentationProgram[] };
@@ -217,7 +217,7 @@ export async function listingSlices(store: Store, catalog: CuelightCatalog, depl
   // narrow the wire window, preserving original clocks across both reads.
   // A screen clock slightly behind the station still needs the preceding cut.
   const from = new Date(now.getTime() - 15_000).toISOString();
-  const until = new Date(now.getTime() + 2 * minuteMs).toISOString();
+  const until = new Date(live ? now.getTime() + 10 * minuteMs : end).toISOString();
   const overlaps = (item: { startsAt: string; endsAt: string }) => item.startsAt < until && item.endsAt > from;
   for (const block of blocks) if (!live || overlaps(block)) slice(block).blocks.push(block);
   for (const cut of occurrences) if (!live || overlaps(cut)) slice(cut).occurrences.push(cut);
@@ -255,7 +255,8 @@ export async function listingSlices(store: Store, catalog: CuelightCatalog, depl
       for (const track of cut.audioBed.tracks) if (track.artifactRevision) files.set(track.mediaId, track.artifactRevision);
     }
   }
-  return { tag: `W/"${digest}"`, ids: new Set(parts.map(part => part.id)), assetRevision, files, encode };
+  return { tag: `W/"${digest}"`, ids: new Set(parts.map(part => part.id)), assetRevision, files, encode,
+    generatedAt: header.revision.generatedAt, until };
 }
 
 // The compiler shares a bed across its block. Intern the track list rather

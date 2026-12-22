@@ -2,7 +2,7 @@ import * as React from "react";
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, Link, Outlet, useNavigate } from "@tanstack/react-router";
 import { loadPresentation, type Occurrence, type Presentation, type PresentationSource } from "./presentation";
 import { initialRuntimeState, runtimeReducer, type RuntimeAction, type RuntimeState } from "./state";
-import { CableServerSource, GuideLinkError, ListingHttpError, ViewerSource, type CuelightApp, type GuideSession, type RemoteDescriptor, type RemoteEvent } from "./cuelightApp";
+import { CableServerSource, GuideLinkError, ListingHttpError, ViewerSource, listingsDeadline, minimumCoverage, type CuelightApp, type GuideSession, type RemoteDescriptor, type RemoteEvent } from "./cuelightApp";
 import { PhoneGuide, ViewerControls } from "./components/Viewer";
 import { globalRemoteAction, type GlobalRemoteAction } from "./remoteActions";
 import { useTuning } from "./tuning";
@@ -138,14 +138,31 @@ export function RuntimeProvider({ children, session, linkError, source }: Runtim
     let hydration: AbortController | undefined;
     let hydrationRetry: number | undefined;
     let hydrationBackoff = 1000;
+    let sequence = 0;
+    let adopted = 0;
     reducerDispatch({ type: "START_REVISION_LOAD" });
-    const adopt = (value: Presentation) => {
+    const adopt = (candidate: PresentationSource, value: Presentation, order: number, started: number, tune = false) => {
+      // A request owns its validator until this commit. Check the station
+      // generation as well as request order: a late full read can race
+      // any number of live edits.
+      if (order < adopted || (candidate instanceof CableServerSource && source instanceof CableServerSource &&
+          candidate.generatedAt < source.generatedAt)) return false;
+      adopted = order;
+      source = candidate;
       if (viewer) setSuspended(document.hidden);
       reducerDispatch(loaded
         ? { type: "REFRESH_REVISION", presentation: value, now: Date.now(), holdChannel: Boolean(window.cuelightAssets && session?.app && value.assetRevision) }
         : { type: "SYNC_REVISION", presentation: value });
       loaded = value;
       backoff = 1000;
+      if (source instanceof CableServerSource && source.liveOnly) {
+        // Even if a trickle consumes the whole deadline, leave two slow
+        // attempts plus backoff before the last playable minute.
+        const now = Date.now();
+        const margin = minimumCoverage + listingsDeadline + 2 * Math.max(35_000, now - started) + 20_000;
+        schedule(Math.max(1000, source.until - now - margin));
+      } else if (!tune || timer === undefined) schedule(refreshInterval);
+      return true;
     };
     const schedule = (delay: number) => {
       window.clearTimeout(timer);
@@ -158,38 +175,35 @@ export function RuntimeProvider({ children, session, linkError, source }: Runtim
     // an independent validator and retry clock while live polls keep playing.
     const hydrate = async () => {
       if (!(source instanceof CableServerSource && source.liveOnly) || hydration || hydrationRetry !== undefined) return;
-      const initial = loaded;
-      const full = source.fullGuide();
+      const full = source.fork(true);
+      const order = ++sequence;
+      const started = Date.now();
       const request = new AbortController();
       hydration = request;
       try {
-        let value = await loadPresentation(full, request.signal);
+        const value = await loadPresentation(full, request.signal);
         if (request.signal.aborted) return;
-        // A newer live poll may have picked up station edits during the
-        // transfer. Revalidate the completed grid before replacing that poll.
-        if (initial !== loaded) {
-          value = await loadPresentation(full, request.signal);
-          if (request.signal.aborted) return;
-        }
-        reading?.abort();
-        source = full;
-        adopt(value);
-        schedule(refreshInterval);
+        if (!reading && adopt(full, value, order, started)) return;
       } catch {
         if (request.signal.aborted) return;
-        hydrationRetry = window.setTimeout(() => {
-          hydrationRetry = undefined;
-          void hydrate();
-        }, retryDelay(hydrationBackoff));
-        hydrationBackoff = Math.min(hydrationBackoff * 2, 15_000);
       } finally {
         if (hydration === request) hydration = undefined;
       }
+      hydrationRetry = window.setTimeout(() => {
+        hydrationRetry = undefined;
+        void hydrate();
+      }, retryDelay(hydrationBackoff));
+      hydrationBackoff = Math.min(hydrationBackoff * 2, 15_000);
     };
     const refresh = async (tune?: AbortSignal) => {
       // A periodic read may predate the edit that triggered a tune. Replace
       // it, rather than waiting for it or racing two snapshot writers.
-      if ((!tune && reading) || (loaded && viewer && document.hidden)) return;
+      if (loaded && viewer && document.hidden) return;
+      if (!tune && reading) {
+        // A tune may fail under its much shorter command deadline.
+        schedule(retryDelay(1000));
+        return;
+      }
       if (tune) {
         // A pre-edit full response must not roll back the requested channel.
         hydration?.abort();
@@ -200,14 +214,16 @@ export function RuntimeProvider({ children, session, linkError, source }: Runtim
       reading?.abort();
       const request = new AbortController();
       reading = request;
+      const candidate = source instanceof CableServerSource ? source.fork() : source;
+      const order = ++sequence;
+      const started = Date.now();
       try {
         const value = tune
-          ? await withCancellation(request.signal, tune, signal => loadPresentation(source, signal))
-          : await loadPresentation(source, request.signal);
+          ? await withCancellation(request.signal, tune, signal => loadPresentation(candidate, signal))
+          : await loadPresentation(candidate, request.signal);
         if (request.signal.aborted || tune?.aborted) return;
-        adopt(value);
-        if (!tune) schedule(refreshInterval);
-        return value;
+        if (adopt(candidate, value, order, started, Boolean(tune))) return value;
+        schedule(retryDelay(1000));
       } catch (error) {
         // A failed on-demand read must not interrupt a healthy programme.
         if (request.signal.aborted || tune) return;
@@ -228,7 +244,7 @@ export function RuntimeProvider({ children, session, linkError, source }: Runtim
       } finally {
         if (reading === request) {
           reading = undefined;
-          if (tune && timer === undefined) schedule(refreshInterval);
+          if (tune && timer === undefined && !request.signal.aborted) schedule(retryDelay(1000));
           if (loaded && !request.signal.aborted) void hydrate();
         }
       }

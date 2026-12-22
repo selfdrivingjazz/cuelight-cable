@@ -270,8 +270,143 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     });
   }
 
+  function cutsWindow(generated, until, label, live = true) {
+    const { revision, blocks, ...settings } = lineup;
+    const occurrences = Array.from({ length: Math.ceil(until / 30) }, (_, index) => ({
+      ...lineup.occurrences[0], startsAt: at(index * 30), endsAt: at(index * 30 + 30),
+      title: `${label} ${index}`, id: `cut-${index}`,
+    })).filter(cut => cut.endsAt > at(generated - 15));
+    return {
+      headers: { ...(live && { "X-Cable-Live": "1" }), "X-Cable-Until": at(until), ETag: `"${label}"` },
+      json: { ...settings, revision: { ...revision, generatedAt: at(generated), id: label },
+        slices: [{ id: label, data: { blocks, occurrences, beds: [] } }] },
+    };
+  }
+
+  async function resumedScreen(t) {
+    const session = await screen(lineup, start, true);
+    const { page } = session;
+    t.after(() => page.close());
+    const saved = [];
+    await page.route("**/screen/resume", route => {
+      if (route.request().method() === "POST") return route.fulfill({ json: { channelId: "Ad Break", ledger: [] } });
+      saved.push(route.request().postDataJSON().channelId);
+      return route.fulfill({ status: 204 });
+    });
+    const open = () => page.goto(`${server.resolvedUrls.local[0]}guide/?deployment=screen#cuelight-token=test&cuelight-api=https://cue.test`);
+    return { ...session, saved, open };
+  }
+
+  await t.test("an expiring bootstrap cannot clear resume; two 35-second live transfers cover the next cut", { timeout: 10000 }, async t => {
+    const { page, next, open, saved, reports } = await resumedScreen(t);
+    // Headers arrive immediately. The body advances in three chunks, taking
+    // 35 seconds on the browser's clock without ever stalling for 20.
+    await page.addInitScript(() => {
+      const fetch = window.fetch;
+      window.streams = 0;
+      window.fetch = async (url, init) => {
+        const response = await fetch(url, init);
+        if (!response.headers.has("X-Cable-Live") || !response.headers.has("X-Slow")) return response;
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        return new Response(new ReadableStream({
+          start(controller) {
+            window.streams++;
+            setTimeout(() => controller.enqueue(bytes.subarray(0, 10)), 12000);
+            setTimeout(() => controller.enqueue(bytes.subarray(10, 20)), 24000);
+            setTimeout(() => { controller.enqueue(bytes.subarray(20)); controller.close(); }, 35000);
+          },
+        }), { headers: response.headers });
+      };
+    });
+    let live = 0;
+    await page.route("**/presentation", route => {
+      if (!route.request().headers()["x-cable-live"]) return route.fulfill({ status: 503 });
+      if (++live === 1) {
+        const stale = cutsWindow(-570, 30, "expired");
+        stale.json.slices = [];
+        return route.fulfill(stale);
+      }
+      const reply = live === 2 ? cutsWindow(1, 390, "first") : cutsWindow(60, 660, "second");
+      reply.headers["X-Slow"] = "1";
+      return route.fulfill(reply);
+    });
+    const rejected = page.waitForEvent("requestfinished", r => r.url().endsWith("/presentation"));
+    await open();
+    await rejected;
+    await page.clock.fastForward(1000);
+    for (const [index, title] of ["first 1", "second 3"].entries()) {
+      if (index) await page.clock.fastForward(24_000);
+      await page.waitForFunction(n => window.streams === n, index + 1, { polling: 20 });
+      const playing = next(r => r.state.state === "playing" && r.state.program === title);
+      for (const delay of [12000, 12000, 11000]) await page.clock.fastForward(delay);
+      await playing;
+    }
+    assert.equal(live, 3);
+    assert.ok(!saved.includes(null));
+    assert.ok(reports.every(r => r.state.channel?.id === "Ad Break"));
+  });
+
+  await t.test("a failed tune interrupting the minute renewal promptly restores live coverage", { timeout: 10000 }, async t => {
+    const { page, next, send, open, saved } = await resumedScreen(t);
+    let reads = 0;
+    const renewing = Promise.withResolvers();
+    const tuning = Promise.withResolvers();
+    await page.route("**/presentation", route => {
+      if (!route.request().headers()["x-cable-live"]) return route.fulfill({ status: 503 });
+      if (++reads === 1) return route.fulfill(cutsWindow(0, 390, "start"));
+      if (reads === 2) return renewing.resolve();
+      if (reads === 3) return tuning.resolve();
+      return route.fulfill(cutsWindow(63, 663, "renewed"));
+    });
+    const playing = next(r => r.state.state === "playing");
+    await open();
+    await playing;
+    const third = next(r => r.state.state === "playing" && r.state.program === "start 2");
+    await page.clock.fastForward(60_000);
+    await Promise.all([third, renewing.promise]);
+    const failed = send({ key: "ChannelNumber:9", channelId: "missing" }, () => true, { expiresAt: at(90) });
+    await tuning.promise;
+    await page.clock.fastForward(2000);
+    assert.equal((await failed).ack.result, "failed");
+    const renewed = next(r => r.state.program === "renewed 2");
+    await page.clock.fastForward(1000);
+    await renewed;
+    assert.ok(!saved.includes(null));
+  });
+
+  await t.test("a delayed full grid cannot undo a newer live edit", { timeout: 10000 }, async t => {
+    const { page, next, open, reports, saved } = await resumedScreen(t);
+    const held = Promise.withResolvers();
+    let live = 0, full = 0;
+    await page.route("**/presentation", route => {
+      if (route.request().headers()["x-cable-live"]) {
+        return route.fulfill(++live === 1 ? cutsWindow(0, 336, "before") : cutsWindow(6, 606, "edited"));
+      }
+      if (++full === 1) return held.resolve(route);
+      return route.fulfill(cutsWindow(1, 900, "stale", false));
+    });
+    const playing = next(r => r.state.state === "playing");
+    await open();
+    await playing;
+    const delayed = await held.promise;
+    const edited = next(r => r.state.program === "edited 0");
+    await page.clock.fastForward(6000);
+    await edited;
+    const finished = page.waitForEvent("requestfinished", request => request === delayed.request());
+    await delayed.fulfill(cutsWindow(0, 900, "stale", false));
+    await finished;
+    const retried = page.waitForEvent("requestfinished", request => request.url().endsWith("/presentation"));
+    await page.clock.fastForward(1000);
+    await retried;
+    const advanced = next(r => r.state.program === "edited 1" && r.state.state === "playing");
+    await page.clock.fastForward(23_000);
+    await advanced;
+    assert.ok(!reports.some(r => r.state.program?.startsWith("stale")));
+    assert.ok(!saved.includes(null));
+  });
+
   for (const cached of [false, true]) {
-    await t.test(`resumed ${cached ? "cached" : "streamed"} cuts outlast repeated full-guide failures`, async t => {
+    await t.test(`15 minutes of resumed ${cached ? "cached" : "streamed"} cuts keep coverage under jitter and failures`, async t => {
       const store = new Store(":memory:");
       t.after(() => store.close());
       const { id } = store.createDeployment(parseDeploymentInput({ name: "Short cuts", timezone: "UTC" }));
@@ -280,7 +415,7 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
       const catalog = { media: async id => ({ id, kind: "file", title: "Still", tags: [],
         artifact: { digest: "1".repeat(64), size: 1000, mediaType: "image/png", state: "ready" } }) };
       store.createBlock(channelId, parseBlockInput({ mediaId: crypto.randomUUID(), durationSeconds: 30,
-        startsAt: at(-30), endsAt: at(300) }));
+        startsAt: at(-30), endsAt: at(1800) }));
       // The saved programme is still playing two seconds before the boundary
       // on this screen, while the station has already entered the next cut.
       const { page, next, reports } = await screen(lineup, start - 2000, true);
@@ -303,6 +438,21 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
         saved.push(route.request().postDataJSON().channelId);
         return route.fulfill({ status: 204 });
       });
+      // Reproducible network jitter on the browser clock, independent of
+      // Playwright's real-time connection to the test server.
+      await page.addInitScript(seed => {
+        const fetch = window.fetch;
+        let reads = 0;
+        window.fetch = async (url, init) => {
+          const response = await fetch(url, init);
+          if (!String(url).endsWith("/presentation") || !init.headers.get("X-Cable-Live") || ++reads === 1) return response;
+          seed = (1664525 * seed + 1013904223) >>> 0;
+          await new Promise(resolve => setTimeout(resolve, 1 + seed % 12000));
+          if (reads === 2) return Response.json({});
+          if (reads === 3 || (seed % 5 === 0 && reads < 6)) return new Response(null, { status: 503 });
+          return response;
+        };
+      }, cached ? 712 : 421);
       let live = 0, full = 0;
       await page.route("**/presentation", async route => {
         if (!route.request().headers()["x-cable-live"]) {
@@ -312,19 +462,26 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
         live++;
         const station = await page.evaluate(() => Date.now() + 3000);
         const snapshot = await listingSlices(store, catalog, id, cached, new Date(station), true);
-        return route.fulfill({ contentType: "application/json", headers: { ETag: snapshot.tag, "X-Cable-Live": "1" },
-          body: [...snapshot.encode()].join("") });
+        const json = JSON.parse([...snapshot.encode()].join(""));
+        for (const slice of json.slices) for (const cut of slice.data.occurrences) {
+          // The screen's real playback reports identify the adopted window.
+          cut.title = `${Date.parse(snapshot.until)}:${Date.parse(cut.startsAt)}`;
+        }
+        return route.fulfill({ headers: { ETag: snapshot.tag, "X-Cable-Live": "1", "X-Cable-Until": snapshot.until }, json });
       });
-      const playing = () => next(r => r.state.state === "playing" && r.state.channel.id === channelId);
-      const resumed = playing();
+      const playing = cut => next(r => r.state.state === "playing" && r.state.channel.id === channelId && r.state.program.endsWith(`:${cut}`));
+      const resumed = playing(start - 30_000);
       await page.goto(`${server.resolvedUrls.local[0]}guide/?deployment=screen#cuelight-token=test&cuelight-api=https://cue.test`);
       await resumed;
-      for (let i = 0; i < 6; i++) {
-        const advanced = playing();
-        await page.clock.fastForward(30_000);
+      for (let i = 0; i < 30; i++) {
+        const advanced = playing(start + i * 30_000);
+        for (let step = 0; step < 30; step++) await page.clock.fastForward(1000);
         await advanced;
+        const report = reports.findLast(r => r.state.state === "playing");
+        const until = Number(report.state.program.split(":")[0]);
+        assert.ok(until >= start + (i + 1) * 30_000 + 60_000, `lost coverage at cut ${i} after ${live} reads: ${report.state.program}`);
       }
-      assert.ok(live >= 3 && full >= 3, `${live} live and ${full} full reads`);
+      assert.ok(live >= 4 && full >= 3, `${live} live and ${full} full reads`);
       assert.equal(streamed > 0, !cached);
       assert.ok(!saved.includes(null));
       assert.ok(reports.every(r => r.state.channel?.id === channelId && r.state.state !== "error"));
@@ -357,7 +514,7 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     }
     const retry = await pending[4].promise;
     const guide = next(r => r.state.state === "guide");
-    await retry.fulfill({ headers: { "X-Cable-Live": "1" }, json: { ...head, slices: [
+    await retry.fulfill({ headers: { "X-Cable-Live": "1", "X-Cable-Until": at(180) }, json: { ...head, slices: [
       { id: "live", data: { occurrences, blocks, beds: [] } },
     ] } });
     await guide;
@@ -594,6 +751,8 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
       const json = response.status === 304 ? undefined : await response.json();
       pulls.push({ live, prior: headers["if-none-match"], tag, slices: json?.slices });
       await route.fulfill({ status: response.status, json, headers: { ETag: tag,
+        "X-Cable-Until": response.headers.get("X-Cable-Until"),
+        "X-Cable-Generated-At": response.headers.get("X-Cable-Generated-At"),
         ...(response.headers.has("X-Cable-Live") && { "X-Cable-Live": "1" }) } });
       if (!live) hydrated.resolve();
     });

@@ -208,11 +208,14 @@ export interface RemoteEventPage {
 /** The node's active phone-remote session; the guide renders the QR for `url` when `showQr` is set. */
 export type RemoteDescriptor = components["schemas"]["AppRemote"];
 
+export const listingsDeadline = 180_000;
+export const minimumCoverage = 60_000;
+
 // Allow slow transfers but bound both silence and an endless trickle.
 async function readListings<T>(owner: AbortSignal | undefined, run: (signal: AbortSignal, progress: () => void) => Promise<T>) {
   const controller = new AbortController();
   const abort = () => controller.abort();
-  const deadline = setTimeout(abort, 180_000);
+  const deadline = setTimeout(abort, listingsDeadline);
   let timer = setTimeout(abort, 20_000);
   const progress = () => {
     clearTimeout(timer);
@@ -291,14 +294,19 @@ export class CableServerSource implements PresentationSource {
   }
 
   liveOnly = false;
+  generatedAt = -Infinity;
+  until = Infinity;
   private background = false;
 
   // Hydration can outlast several live polls. Pin the exact snapshot whose
   // validator we send so concurrent live deltas cannot evict its slices.
-  fullGuide() {
+  fork(background = false) {
     const source = new CableServerSource(this.deploymentId, this.fetcher, this.profile);
     source.snapshot = this.snapshot;
-    source.background = true;
+    source.liveOnly = !background && this.liveOnly;
+    source.generatedAt = this.generatedAt;
+    source.until = this.until;
+    source.background = background;
     return source;
   }
 
@@ -311,7 +319,11 @@ export class CableServerSource implements PresentationSource {
     try {
       const headers = new Headers({ Accept: "application/json", "X-Cable-Slices": "1" });
       if (this.profile) headers.set("X-Cable-Profile", this.profile);
-      if (!this.snapshot || this.liveOnly) headers.set("X-Cable-Live", "1");
+      // If a full guide has failed to revalidate for most of its horizon,
+      // replenish playout first, just as at startup.
+      if (!this.snapshot || this.liveOnly || (!this.background && this.until - Date.now() <= 2 * listingsDeadline)) {
+        headers.set("X-Cable-Live", "1");
+      }
       if (this.snapshot?.tag) headers.set("If-None-Match", this.snapshot.tag);
       response = await this.fetcher(`/api/deployments/${encodeURIComponent(this.deploymentId)}/presentation`, {
         cache: "no-store", headers, signal, priority: this.background ? "low" : "auto",
@@ -319,24 +331,35 @@ export class CableServerSource implements PresentationSource {
     } catch {
       throw new PresentationError("The Cable guide could not be reached.");
     }
-    this.background = false;
-    if (response.status === 304 && this.snapshot) return this.snapshot;
     if (response.status === 404) throw new GuideLinkError("This guide's deployment no longer exists.");
-    if (!response.ok) throw new ListingHttpError(`The Cable guide returned HTTP ${response.status}.`);
-    let payload: unknown;
-    try {
-      payload = await listingJSON(response, progress);
-    } catch {
-      throw new PresentationError("The Cable guide returned invalid JSON.");
+    let snapshot = this.snapshot;
+    if (response.status !== 304 || !snapshot) {
+      if (!response.ok) throw new ListingHttpError(`The Cable guide returned HTTP ${response.status}.`);
+      let payload: unknown;
+      try {
+        payload = await listingJSON(response, progress);
+      } catch {
+        throw new PresentationError("The Cable guide returned invalid JSON.");
+      }
+      snapshot = ListingSnapshot.parse(payload, response.headers.get("ETag"), snapshot);
     }
-    // A tune can supersede a poll that started before the channel was added.
     signal.throwIfAborted();
-    if (!payload || typeof payload !== "object" || !("slices" in payload)) {
-      this.liveOnly = false;
-      return payload;
+    const live = response.headers.get("X-Cable-Live") === "1";
+    const generation = response.status === 304
+      ? Date.parse(response.headers.get("X-Cable-Generated-At") ?? snapshot.value.revision.generatedAt)
+      : Date.parse(snapshot.value.revision.generatedAt);
+    const end = response.headers.get("X-Cable-Until");
+    // Older servers only serve complete guides. Never invent coverage for a
+    // partial response or treat a late response as proof a station is off air.
+    const until = end === null && !live ? Infinity : Date.parse(end ?? "");
+    if (!(generation >= this.generatedAt && until > Date.now() + minimumCoverage)) {
+      throw new PresentationError("The Cable guide returned an invalid presentation.");
     }
-    this.snapshot = ListingSnapshot.parse(payload, response.headers.get("ETag"), this.snapshot);
-    this.liveOnly = response.headers.get("X-Cable-Live") === "1";
-    return this.snapshot;
+    this.snapshot = snapshot;
+    this.generatedAt = generation;
+    this.until = until;
+    this.liveOnly = live;
+    this.background = false;
+    return snapshot;
   }
 }

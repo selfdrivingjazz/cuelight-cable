@@ -50,8 +50,9 @@ it("revalidates slices, preserves the station clock and adopts edits atomically"
   expect(live.headers.get("X-Cable-Live")).toBe("1");
   const boot = slicedView.parse(await new Response(live.body!.pipeThrough(new DecompressionStream("gzip"))).json());
   const cuts = boot.slices.flatMap(s => s.data!.occurrences);
-  expect(cuts.map(cut => cut.startsAt)).toEqual([at(-3.75), at(0)]);
-  expect(cuts.at(-1)!.endsAt).toBe(at(3.75));
+  expect(live.headers.get("X-Cable-Until")).toBe(at(10));
+  expect(cuts.map(cut => cut.startsAt)).toEqual([at(-3.75), at(0), at(3.75), at(7.5)]);
+  expect(cuts.at(-1)!.endsAt).toBe(at(11.25));
   expect(boot.slices.flatMap(s => s.data!.beds)[0]!.startsAt).toBe(at(-90));
   const initial = await request();
   const validator = initial.headers.get("ETag")!;
@@ -75,7 +76,10 @@ it("revalidates slices, preserves the station clock and adopts edits atomically"
   const current = await selectAssets(store, catalog, id, { channelId, profile: "1080p" }, start, pinned);
   expect(current[0]).toMatchObject({ id: clip, sha256: hd });
   vi.setSystemTime(start + 60_000);
-  expect((await request(validator)).status).toBe(304);
+  const unchanged = await request(validator);
+  expect(unchanged.status).toBe(304);
+  expect(unchanged.headers.get("X-Cable-Generated-At")).toBe(at(1));
+  expect(unchanged.headers.get("X-Cable-Until")).toBe(at(390));
   store.updateBlock(edited.id, edited.version, block(30, 60, other));
   const updated = await request(validator);
   const patch = slicedView.parse(await updated.json());

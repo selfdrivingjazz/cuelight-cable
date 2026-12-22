@@ -129,6 +129,35 @@ describe("Cable server presentation source", () => {
     await vi.advanceTimersByTimeAsync(9000);
     await trickle;
   });
+  it("keeps the live mode and validator on invalid, stale and nearly expired 200s", async ({ onTestFinished }) => {
+    const { occurrences, blocks, ...settings } = presentationFixture;
+    const now = Date.parse(settings.revision.generatedAt);
+    vi.useFakeTimers({ now });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const wire = { ...settings, slices: [{ id: "a", data: { blocks, beds: [], occurrences } }] };
+    const headers = { "X-Cable-Live": "1", "X-Cable-Until": new Date(now + 600_000).toISOString(), ETag: '"live"' };
+    const replies = [
+      Response.json(wire, { headers }),
+      Response.json({}, { headers: { ETag: '"bad"' } }),
+      Response.json({ ...wire, revision: { ...wire.revision, generatedAt: new Date(now - 1).toISOString() } }),
+      Response.json(wire, { headers: { ...headers, "X-Cable-Until": new Date(now + 30_000).toISOString() } }),
+      new Response(null, { status: 304, headers: { ...headers, "X-Cable-Until": new Date(now + 900_000).toISOString(),
+        "X-Cable-Generated-At": new Date(now + 300_000).toISOString() } }),
+    ];
+    const requests: Headers[] = [];
+    const source = new CableServerSource("dep", async (_, init) => {
+      requests.push(new Headers(init?.headers));
+      return replies.shift()!;
+    });
+    const first = await loadPresentation(source);
+    for (let i = 0; i < 3; i++) await expect(loadPresentation(source)).rejects.toThrow("invalid presentation");
+    expect(await loadPresentation(source)).toBe(first);
+    expect(source.until).toBe(now + 900_000);
+    for (const request of requests.slice(1)) {
+      expect(request.get("X-Cable-Live")).toBe("1");
+      expect(request.get("If-None-Match")).toBe('"live"');
+    }
+  });
   it("retains only complete windows, with shared beds and no stale cuts after a failed delta", async () => {
     const { occurrences, blocks, ...head } = presentationFixture;
     const bed = { policy: "mix", startsAt: occurrences[0]!.startsAt, tracks: [{ mediaId: "audio", durationSeconds: 300 }], level: 0.5 };
