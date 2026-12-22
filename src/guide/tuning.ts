@@ -20,7 +20,7 @@ function view(state: RuntimeState): CableState | undefined {
 }
 
 interface Receipt { ack: SignalAck; legacy: boolean; superseded?: boolean }
-interface DeferredStep {
+interface DeferredTune {
   command: { id: string; expiresAt: string; type: string; payload: unknown; legacy: boolean; stale: boolean };
   superseded: boolean;
 }
@@ -41,7 +41,7 @@ export function useTuning(app: CuelightApp | undefined, state: RuntimeState, app
   const [applied, setApplied] = useState<string>();
   const { startup, waiting, registration, interrupted, interrupt } = useScreenResume(app, state, apply,
     applied, receipt?.ack.result !== "accepted" || Boolean(receipt.superseded));
-  const deferred = useRef<DeferredStep | null>(null);
+  const deferred = useRef<DeferredTune | null>(null);
   // A new playback report replaces the exchange, not the command. Retain
   // even a settled read until its signal is acknowledged or superseded.
   const pending = useRef<PendingTune | null>(null);
@@ -108,20 +108,19 @@ export function useTuning(app: CuelightApp | undefined, state: RuntimeState, app
         if (!(remaining > 0) || pending.current?.controller.signal.aborted || deferred.current?.superseded) {
           return reply({ id, result: "ignored" });
         }
-        if (payload.key === "ChannelUp" || payload.key === "ChannelDown") {
-          if (registration === "rejected") return reply({ id, result: "ignored" });
-          if (registration === "pending") {
-            // Neither the provisional guide nor early phone playback is
-            // a safe base for a step. Keep polling for replacement commands.
-            deferred.current ??= { command: cmd, superseded: false };
-            timer = window.setTimeout(poll, Math.min(remaining, 500));
-            return;
-          }
+        const { startup, interrupted } = latest.current;
+        const step = payload.key === "ChannelUp" || payload.key === "ChannelDown";
+        // Even Guide or a named tune can be a replay superseded by phone
+        // input on either page. Only a replacement in the single-command
+        // mailbox is known to be newer than the command seen at launch.
+        const replacement = held && held.command.id !== id;
+        if (registration === "rejected") return reply({ id, result: "ignored" });
+        if (registration === "pending" && (step || interrupted || !replacement)) {
+          deferred.current ??= { command: cmd, superseded: false };
+          timer = window.setTimeout(poll, Math.min(remaining, 500));
+          return;
         }
         if (!("presentation" in state)) return reply({ id, result: "failed" });
-        // The previous page may have saved the step but lost its ack. Never
-        // compute another step relative to the channel just restored.
-        const { startup, interrupted } = latest.current;
         if (startup?.signalId === id) {
           const channel = "occurrence" in state ? state.occurrence.channelId : null;
           if (interrupted || latest.current.applied || !startup.causal || startup.channelId !== channel || (payload.key === "Guide") !== !channel) {

@@ -538,8 +538,13 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     assert.equal(choice.channelId, "Ad Break");
   });
 
-  for (const earlyPhone of [false, true]) {
-    await t.test(`a redelivered Down waits for ${earlyPhone ? "delayed registration after a phone tune" : "a failed startup retry"}`, async t => {
+  for (const [earlyPhone, payload] of [
+    [false, { key: "ChannelDown" }],
+    [true, { key: "ChannelDown" }],
+    [true, { key: "ChannelNumber:1", channelId: "Ad Break" }],
+    [true, { key: "Guide" }],
+  ]) {
+    await t.test(`a redelivered ${payload.key} waits for ${earlyPhone ? "delayed registration after a phone tune" : "a failed startup retry"}`, async t => {
       const schedule = structuredClone(lineup);
       schedule.occurrences.at(-1).media = { kind: "slate" };
       const { page, startScreen, phone, next, reply, reports } = await screen(schedule, start, true);
@@ -552,7 +557,7 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
         attempts++;
         if (earlyPhone) await registration.promise;
         else if (attempts === 1) return route.fulfill({ status: 503 });
-        return route.fulfill({ json: { channelId: "Ad Break", signalId: id, causal: true } });
+        return route.fulfill({ json: { channelId: payload.key === "Guide" ? null : "Ad Break", signalId: id, causal: true } });
       });
       if (earlyPhone) {
         const playing = next(r => r.state.state === "playing");
@@ -562,9 +567,9 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
         assert.equal((await playing).state.channel.id, "Forecast");
       } else await startScreen();
       const pending = next(() => true);
-      await reply({ id, generation: 8, type: "cable.tune.v1", payload: { key: "ChannelDown" }, expiresAt: at(45) });
+      await reply({ id, generation: 8, type: "cable.tune.v1", payload, expiresAt: at(45) });
       await page.clock.runFor(700);
-      assert.equal((await pending).ack, undefined, "no provisional step or acknowledgement");
+      assert.equal((await pending).ack, undefined, "no provisional tune or acknowledgement");
       const result = next(r => r.ack?.id === id && r.state.state === "playing");
       if (earlyPhone) registration.resolve();
       else await page.clock.fastForward(4400);
