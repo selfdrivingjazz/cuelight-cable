@@ -1179,7 +1179,9 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     await startScreen();
     await page.route("**/screen/resume", route => route.fulfill({ status: 409 }));
     const warning = page.waitForEvent("console", message => message.type() === "warning" && message.text().includes("409"));
-    await send({ key: "ChannelNumber:1", channelId: "Ad Break" }, r => r.state.state === "playing");
+    const unsaved = await send({ key: "ChannelNumber:1", channelId: "Ad Break" },
+      r => r.state.state === "playing" && r.state.resumeLabel === undefined);
+    assert.equal(unsaved.causedBy, unsaved.ack.id);
     await warning;
     assert.equal((await send({ key: "Guide" }, () => true)).state.state, "guide");
   });
