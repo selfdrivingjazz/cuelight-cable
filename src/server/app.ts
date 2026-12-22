@@ -300,9 +300,13 @@ export function createApp({ store, cuelight, catalog, publicUrl, distDir, access
     await cuelight.nominateAssets(appAssets!.get(id)!, c.req.header("Authorization")!.slice(7), id, assets, c.req.raw.signal);
     return c.body(null, 204);
   });
-  route("appStart", c => c.json(store.startScreen(c.req.param("id"), c.get("node")), 200, { "Cache-Control": "no-store" }));
-  route("appRemember", (c, { boot, seq, channelId }) => {
-    store.rememberScreen(c.req.param("id"), c.get("node"), boot, seq, channelId);
+  route("appStart", (c, { boot }) => {
+    // Cable issues launch numbers from its sequence clock, not the screen's clock.
+    if (boot > Date.now() + 60_000) throw new ValidationError("boot", "Invalid launch sequence");
+    return c.json(store.startScreen(c.req.param("id"), c.get("node"), boot), 200, { "Cache-Control": "no-store" });
+  });
+  route("appRemember", (c, choice) => {
+    store.rememberScreen(c.req.param("id"), c.get("node"), choice);
     return c.body(null, 204);
   });
   route("appScreen", c => {

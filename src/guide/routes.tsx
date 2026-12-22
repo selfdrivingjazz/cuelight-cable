@@ -6,7 +6,6 @@ import { CableServerSource, GuideLinkError, ViewerSource, type CuelightApp, type
 import { PhoneGuide, ViewerControls } from "./components/Viewer";
 import { globalRemoteAction, type GlobalRemoteAction } from "./remoteActions";
 import { useTuning } from "./tuning";
-import { useScreenResume } from "./resume";
 import { withCancellation } from "./cancel";
 import { useFrameHealth, useNominations, type AssetAccess } from "./assets";
 import { FileSurface, StationStill, useAudioBed, useBoundary } from "./playback";
@@ -254,19 +253,10 @@ function Shell() {
     const occurrence = viewerTune(presentation, new URLSearchParams(location.search).get("ch"), Date.now());
     if (occurrence) apply({ type: "tune", occurrence });
   }, [viewer, presentation, apply]);
-  const { interrupted, waiting } = useScreenResume(app, state, apply);
-  const command = React.useCallback((action: GlobalRemoteAction) => {
-    interrupted.current = true;
-    apply(action);
-  }, [apply, interrupted]);
-  const supersede = useTuning(waiting ? undefined : app, state, command, appRejected, revalidate);
-  const localInput = React.useCallback(() => {
-    interrupted.current = true;
-    supersede();
-  }, [interrupted, supersede]);
+  const localInput = useTuning(app, state, apply, appRejected, revalidate);
   const relayRemoteEvent = React.useCallback((event: RemoteEvent) => {
-    localInput();
     const action = event.type === "key" && presentation ? globalRemoteAction(presentation, state, event.key) : undefined;
+    if (presentation && (action || event.type === "key" && /^(Arrow.+|Enter|Escape|Backspace)$/.test(event.key ?? ""))) localInput();
     if (action) return apply(action);
     if (state.kind === "player-failure" && (event.key === "Escape" || event.key === "Backspace")) return apply({ type: "guide" });
     input.pause();
@@ -283,7 +273,7 @@ function Shell() {
   React.useEffect(() => () => {
     if (remoteBus.current.timer) window.clearTimeout(remoteBus.current.timer);
   }, []);
-  return <RemoteEventContext.Provider value={remoteBus}><SkinRoot state={state} app={app}><div className={`legacy-root theme-${presentation?.theme ?? "nebula"}`} data-runtime-state={state.kind} data-mode={viewer ? "viewer" : app ? "screen" : "preview"} onClickCapture={localInput}><Outlet /><SplashScreen active={showSplash} /></div></SkinRoot></RemoteEventContext.Provider>;
+  return <RemoteEventContext.Provider value={remoteBus}><SkinRoot state={state} app={app}><div className={`legacy-root theme-${presentation?.theme ?? "nebula"}`} data-runtime-state={state.kind} data-mode={viewer ? "viewer" : app ? "screen" : "preview"} onClickCapture={presentation ? localInput : undefined}><Outlet /><SplashScreen active={showSplash} /></div></SkinRoot></RemoteEventContext.Provider>;
 }
 
 function SyncState() {

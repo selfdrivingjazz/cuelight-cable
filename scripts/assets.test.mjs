@@ -16,8 +16,8 @@ const cut = (id, from, to, channelId = "Film", media = { kind: "video", mime: "v
 
 // Generate decodable bytes in Chromium rather than relying on system codecs,
 // external video downloads, or synthetic media events.
-async function record(page) {
-  return page.evaluate(async () => {
+async function record(page, frames = 8) {
+  return page.evaluate(async frames => {
     const canvas = document.createElement("canvas");
     canvas.width = canvas.height = 32;
     const ctx = canvas.getContext("2d");
@@ -26,7 +26,7 @@ async function record(page) {
     const { promise, resolve } = Promise.withResolvers();
     recorder.ondataavailable = async event => resolve(Array.from(new Uint8Array(await event.data.arrayBuffer())));
     recorder.start();
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < frames; i++) {
       ctx.fillStyle = i % 2 ? "red" : "blue";
       ctx.fillRect(0, 0, 32, 32);
       const tick = Promise.withResolvers();
@@ -35,8 +35,74 @@ async function record(page) {
     }
     recorder.stop();
     return promise;
-  });
+  }, frames);
 }
+
+test("a reboot rejoins the live video at its scheduled position from a warm cache", async t => {
+  const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(4000);
+  const bytes = await record(page, 100);
+  const listing = {
+    assetRevision: "first", revision: { id: "a", digest: "a", generatedAt: at(0), timezone: "UTC", stale: false },
+    bridge: { protocolVersion: "2", state: "online" }, theme: "nebula", channels, blocks: [],
+    occurrences: [cut("film", 0, 30)],
+  };
+  await page.addInitScript(({ bytes, digest }) => {
+    document.addEventListener("seeking", event => {
+      if (event.target instanceof HTMLVideoElement) window.firstSeek ??= event.target.currentTime;
+    }, true);
+    window.cuelightAssets = {
+      async resolveAsset(id, revision) {
+        if (id !== "film" || revision !== digest) return null;
+        return URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: "video/webm" }));
+      },
+    };
+  }, { bytes, digest });
+  const nominations = [], downloads = [];
+  let seq = 0;
+  let choice = { channelId: null, signalId: null, causal: false };
+  await page.route("**/api/**", route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path.endsWith("/presentation")) return route.fulfill({ json: listing });
+    if (path.endsWith("/signals:sequence")) return route.fulfill({ json: { seq: ++seq } });
+    if (path.endsWith("/resume")) {
+      if (request.method() === "POST") return route.fulfill({ json: choice });
+      choice = request.postDataJSON();
+      return route.fulfill({ status: 204 });
+    }
+    if (path.endsWith("/assets")) {
+      nominations.push(request.postDataJSON());
+      return route.fulfill({ status: 204 });
+    }
+    if (path.endsWith("/content")) { downloads.push(path); return route.abort(); }
+    if (path.endsWith("/events") || path.endsWith("/signals:exchange")) return;
+    return route.fulfill({ json: { items: [] } });
+  });
+  const url = `${server.resolvedUrls.local[0]}guide/?deployment=guide#cuelight-token=app-token&cuelight-api=https://control.test/api/v1`;
+  await page.clock.setFixedTime(new Date(start));
+  await page.goto(url);
+  await page.locator('[data-runtime-state="ready"]').waitFor();
+  const saved = page.waitForResponse(r => r.url().endsWith("/resume") && r.request().method() === "PUT");
+  await page.keyboard.press("Enter");
+  await saved;
+  assert.equal(choice.channelId, "Film");
+  await page.goto("about:blank");
+  nominations.length = 0;
+  await page.clock.setFixedTime(new Date(start + 750));
+  await page.goto(url);
+  const video = page.locator('[data-runtime-state="player-ready"] video[src^="blob:"]');
+  await video.waitFor();
+  const position = await page.evaluate(() => window.firstSeek);
+  assert.ok(Math.abs(position - 0.75) < 0.05, `joined at ${position}s instead of 0.75s`);
+  t.diagnostic(`First cached video seek after restart: ${position}s (scheduled 0.75s)`);
+  assert.ok(nominations.some(n => n.channelId === "Film" && n.revision === "first"));
+  assert.deepEqual(downloads, []);
+});
 
 test("posters hold through a cold join, rapid flips skip sites and a repeat keeps its decoder", async t => {
   const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });

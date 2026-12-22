@@ -140,27 +140,43 @@ describe("Cable server", () => {
   });
 
   it("binds resume to the published screen and ignores late changes across flips and reboots", async () => {
-    const { call, store, fake } = await harness();
+    const { call, store, fake, cuelight } = await harness();
     try {
       const { id } = store.createDeployment(parseDeploymentInput({ name: "Guide", timezone: "UTC" }));
       const channel = store.createChannel(id, { number: 1, name: "Fast", callsign: "", description: "", accent: "", enabled: true, standby: false });
       const path = `/api/deployments/${id}/screen/resume`;
       const headers = { Authorization: `Bearer ${fake.appToken}` };
-      const start = () => call("POST", path, undefined, headers);
-      expect((await call("POST", path)).status).toBe(401);
-      expect((await start()).status).toBe(403);
+      const start = (boot: number) => call("POST", path, { boot }, headers);
+      expect((await call("POST", path, { boot: 1 })).status).toBe(401);
+      expect((await start(1)).status).toBe(403);
       store.setDeploymentCuelightMedia(id, "guide-media");
-      const { boot } = (await start()).body;
-      const save = (seq: number, channelId: string | null) => call("PUT", path, { boot, seq, channelId }, headers);
+      const pending = Promise.withResolvers<void>();
+      const context = cuelight.screenContext.bind(cuelight);
+      vi.spyOn(cuelight, "screenContext").mockImplementationOnce(async auth => {
+        await pending.promise;
+        return context(auth);
+      });
+      const older = start(1);
+      expect((await start(2)).status).toBe(200);
+      pending.resolve();
+      expect((await older).status).toBe(409);
+      const signalId = randomUUID();
+      const save = (seq: number, channelId: string | null) => call("PUT", path,
+        { boot: 2, seq, channelId, signalId, causal: true }, headers);
       expect((await save(2, channel.id)).status).toBe(204);
-      await save(1, null);
-      expect(store.startScreen(id, "other").channelId).toBeNull();
-      expect((await start()).body.channelId).toBe(channel.id);
-      await save(3, null);
-      expect((await start()).body.channelId).toBe(channel.id);
+      expect((await start(2)).body).toEqual({ channelId: channel.id, signalId, causal: true });
+      expect((await save(1, null)).status).toBe(409);
+      expect((await save(2, channel.id)).status).toBe(204);
+      expect((await save(3, null)).status).toBe(204);
+      expect((await start(2)).body.channelId).toBeNull();
+      expect((await save(4, channel.id)).status).toBe(204);
+      expect(store.startScreen(id, "other", 1).channelId).toBeNull();
+      expect((await start(3)).body.channelId).toBe(channel.id);
+      expect((await save(5, null)).status).toBe(409);
+      expect((await start(4)).body.channelId).toBe(channel.id);
       expect(store.screen(id, "node-1").version).toBe(0);
       store.deleteChannel(channel.id, channel.version);
-      expect((await start()).body.channelId).toBeNull();
+      expect((await start(5)).body.channelId).toBeNull();
     } finally {
       store.close();
     }

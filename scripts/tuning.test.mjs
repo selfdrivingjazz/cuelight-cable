@@ -18,7 +18,14 @@ const lastLegacySeq = start + 60_000;
 async function sequenceServer(page) {
   let seq = lastLegacySeq;
   await page.route("**/signals:sequence", route => route.fulfill({ json: { seq: ++seq } }));
-  await page.route("**/screen/resume", route => route.fulfill({ status: 404 }));
+  let choice = { channelId: null, signalId: null, causal: false };
+  await page.route("**/screen/resume", route => {
+    const request = route.request();
+    if (request.method() === "POST") return route.fulfill({ json: choice });
+    const { channelId, signalId, causal } = request.postDataJSON();
+    choice = { channelId, signalId, causal };
+    return route.fulfill({ status: 204 });
+  });
 }
 const channels = ["Ad Break", "Forecast"].map((name, n) => ({
   name, number: n + 1, id: name, callsign: name, enabled: true, accent: "#ffffff",
@@ -441,12 +448,25 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     };
     await mcpSaved;
     await reboot(created.channelId);
+    // Simulate losing the acknowledgement at control after the choice was
+    // saved. Delivering the same Down must not step back to 15.
+    const stepped = saved(empty.channelId);
+    const step = await send({ key: "ChannelDown" }, r => r.state.state === "playing");
+    await stepped;
+    await reboot(empty.channelId);
+    const repeated = await send({ key: "ChannelDown" }, () => true, { id: step.ack.id });
+    assert.equal(repeated.ack.status.channelId, empty.channelId);
+    assert.equal(repeated.causedBy, step.ack.id);
     const phoneSaved = saved(empty.channelId);
     phone.resolve("ChannelNumber:14");
     await phoneSaved;
     await page.unroute("**/remote/events?*");
     await page.route("**/remote/events?*", () => {});
     await reboot(empty.channelId);
+    const superseded = await send({ key: "ChannelDown" }, () => true, { id: step.ack.id });
+    assert.equal(superseded.ack.result, "ignored");
+    assert.equal(superseded.causedBy, undefined);
+    assert.equal(superseded.state.channel.id, empty.channelId);
     const keySaved = saved(created.channelId);
     await page.keyboard.press("PageUp");
     await keySaved;
@@ -466,6 +486,67 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     const channel = store.channel(empty.channelId);
     store.updateChannel(channel.id, channel.version, { ...channel, enabled: false });
     await reboot(undefined);
+  });
+
+  await t.test("a lineup error reports through exchange; Try again resumes without AbortSignal.any", async t => {
+    const { page, next, reports } = await screen();
+    t.after(() => page.close());
+    await page.addInitScript(() => { delete AbortSignal.any; });
+    await page.route("**/screen/resume", route => route.fulfill({ json: { channelId: "Ad Break", signalId: null, causal: false } }));
+    await page.route("**/presentation", route => route.fulfill({ status: 503 }), { times: 1 });
+    const error = next(r => r.state.state === "error");
+    await page.goto(`${server.resolvedUrls.local[0]}guide/?deployment=screen#cuelight-token=test&cuelight-api=https://cue.test`);
+    await error;
+    const ready = next(r => r.state.state === "playing");
+    await page.getByRole("button", { name: "Try again" }).click();
+    assert.equal((await ready).state.channel.id, "Ad Break");
+    assert.ok(!reports.some(r => r.state.state === "guide"));
+  });
+
+  await t.test("a schedule gap at boot clears the saved channel and stays on the guide", async t => {
+    const schedule = structuredClone(lineup);
+    schedule.occurrences[1].startsAt = at(12);
+    const { page, startScreen, reports } = await screen(schedule, start + 9000);
+    t.after(() => page.close());
+    await page.route("**/screen/resume", route => route.fulfill({ json: { channelId: "Ad Break", signalId: null, causal: false } }), { times: 1 });
+    const cleared = page.waitForRequest(r => r.url().endsWith("/screen/resume") && r.method() === "PUT");
+    await startScreen();
+    assert.equal((await cleared).postDataJSON().channelId, null);
+    assert.equal(reports[0].state.state, "guide");
+  });
+
+  await t.test("a lost startup response reuses its ticket and cannot override a phone tune", async t => {
+    const { page, startScreen, phone, next } = await screen(lineup, start, true);
+    t.after(() => page.close());
+    const boots = [];
+    await page.route("**/screen/resume", route => {
+      const request = route.request();
+      if (request.method() === "PUT") return route.fulfill({ status: 204 });
+      boots.push(request.postDataJSON().boot);
+      if (boots.length === 1) return route.fulfill({ status: 503 });
+      return route.fulfill({ json: { channelId: "Forecast", signalId: null, causal: false } });
+    });
+    await startScreen();
+    const playing = next(r => r.state.state === "playing");
+    phone.resolve("ChannelNumber:1");
+    assert.equal((await playing).state.channel.id, "Ad Break");
+    const save = page.waitForRequest(r => r.url().endsWith("/screen/resume") && r.method() === "PUT");
+    await page.clock.fastForward(5100);
+    const choice = (await save).postDataJSON();
+    assert.ok(choice.boot > lastLegacySeq);
+    assert.deepEqual(boots, [choice.boot, choice.boot]);
+    assert.equal(choice.channelId, "Ad Break");
+  });
+
+  await t.test("a rejected save is surfaced without blocking tuning", async t => {
+    const { page, startScreen, send } = await screen();
+    t.after(() => page.close());
+    await startScreen();
+    await page.route("**/screen/resume", route => route.fulfill({ status: 409 }));
+    const warning = page.waitForEvent("console", message => message.type() === "warning" && message.text().includes("409"));
+    await send({ key: "ChannelNumber:1", channelId: "Ad Break" }, r => r.state.state === "playing");
+    await warning;
+    assert.equal((await send({ key: "Guide" }, () => true)).state.state, "guide");
   });
 
   await t.test("a phone command supersedes a named tune waiting for listings", async () => {

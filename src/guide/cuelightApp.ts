@@ -137,6 +137,12 @@ export class CuelightApp {
     return `${this.api}/app/media/${encodeURIComponent(mediaId)}/${part}?${query}`;
   }
 
+  sequence(signal: AbortSignal) {
+    return this.fetcher(`${this.api}/app/signals:sequence`, {
+      cache: "no-store", credentials: "omit", redirect: "error", headers: this.headers(), signal,
+    });
+  }
+
   async exchange(report: SignalExchange, legacy: LegacyReport, signal: AbortSignal) {
     const token = this.current;
     const post = (path: string, body: unknown) => this.fetcher(`${this.api}/app/${path}`, {
@@ -147,9 +153,7 @@ export class CuelightApp {
     // Reserve once per changed report; heartbeats reuse that sequence. A
     // replacement page can have a clock far behind the legacy proxy.
     if (report.state && report.seq === undefined) {
-      const sequence = await this.fetcher(`${this.api}/app/signals:sequence`, {
-        cache: "no-store", credentials: "omit", redirect: "error", headers: this.headers(), signal,
-      });
+      const sequence = await this.sequence(signal);
       if (sequence.ok) report.seq = (await sequence.json()).seq;
       else response = sequence;
     }

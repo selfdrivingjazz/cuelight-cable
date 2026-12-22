@@ -205,7 +205,9 @@ const migrations = [
      deployment_id TEXT NOT NULL REFERENCES deployments(id) ON DELETE CASCADE,
      node_id TEXT NOT NULL,
      channel_id TEXT REFERENCES channels(id) ON DELETE SET NULL,
-     boot INTEGER NOT NULL DEFAULT 1,
+     signal_id TEXT,
+     causal INTEGER NOT NULL DEFAULT 0,
+     boot INTEGER NOT NULL,
      seq INTEGER NOT NULL DEFAULT 0,
      PRIMARY KEY (deployment_id, node_id)
    );`,
@@ -383,17 +385,28 @@ export class Store {
 
   // Fence delayed writes from a previous page, independently of settings
   // versions and Cuelight's signal acknowledgement sequence.
-  startScreen(deploymentId: string, nodeId: string) {
-    return this.db.prepare(`INSERT INTO screen_resume (deployment_id, node_id) VALUES (?, ?)
-      ON CONFLICT (deployment_id, node_id) DO UPDATE SET boot = boot + 1, seq = 0
-      RETURNING boot, channel_id AS channelId`).get(deploymentId, nodeId) as { boot: number; channelId: string | null };
+  startScreen(deploymentId: string, nodeId: string, boot: number) {
+    const row = this.db.prepare(`INSERT INTO screen_resume (deployment_id, node_id, boot) VALUES (?, ?, ?)
+      ON CONFLICT (deployment_id, node_id) DO UPDATE SET boot = excluded.boot,
+        seq = CASE WHEN excluded.boot > boot THEN 0 ELSE seq END
+      WHERE excluded.boot >= boot
+      RETURNING channel_id AS channelId, signal_id AS signalId, causal`).get(deploymentId, nodeId, boot) as
+      { channelId: string | null; signalId: string | null; causal: number } | undefined;
+    if (!row) throw new ConflictError("A newer guide has started");
+    return { ...row, causal: Boolean(row.causal) };
   }
 
-  rememberScreen(deploymentId: string, nodeId: string, boot: number, seq: number, channelId: string | null) {
-    this.db.prepare(`UPDATE screen_resume SET seq = ?,
-      channel_id = (SELECT id FROM channels WHERE deployment_id = ? AND id = ? AND enabled = 1)
-      WHERE deployment_id = ? AND node_id = ? AND boot = ? AND seq < ?`)
-      .run(seq, deploymentId, channelId, deploymentId, nodeId, boot, seq);
+  rememberScreen(deploymentId: string, nodeId: string, choice: {
+    boot: number; seq: number; channelId: string | null; signalId: string | null; causal: boolean;
+  }) {
+    const { boot, seq, channelId, signalId, causal } = choice;
+    const result = this.db.prepare(`UPDATE screen_resume SET seq = ?, channel_id = ?, signal_id = ?, causal = ?
+      WHERE deployment_id = ? AND node_id = ? AND boot = ?
+        AND (seq < ? OR (seq = ? AND channel_id IS ? AND signal_id IS ? AND causal = ?))
+        AND (? IS NULL OR EXISTS (SELECT 1 FROM channels WHERE deployment_id = ? AND id = ? AND enabled = 1))`)
+      .run(seq, channelId, signalId, Number(causal), deploymentId, nodeId, boot,
+        seq, seq, channelId, signalId, Number(causal), channelId, deploymentId, channelId);
+    if (!result.changes) throw new ConflictError("Screen choice is no longer current");
   }
 
   screen(deploymentId: string, nodeId: string): ScreenSettings {

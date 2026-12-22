@@ -1,19 +1,22 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { withCancellation } from "./cancel";
 import type { CuelightApp } from "./cuelightApp";
 import { liveOccurrence } from "./playout";
 import type { GlobalRemoteAction } from "./remoteActions";
 import type { RuntimeState } from "./state";
 
-interface Startup { boot: number; channelId: string | null }
+interface Choice { channelId: string | null; signalId: string | null; causal: boolean }
 
-export function useScreenResume(app: CuelightApp | undefined, state: RuntimeState, apply: (action: GlobalRemoteAction) => void) {
+export function useScreenResume(app: CuelightApp | undefined, state: RuntimeState, apply: (action: GlobalRemoteAction) => void,
+  signalId: string | undefined, superseded: boolean) {
   const [path] = useState(() => `/api/deployments/${encodeURIComponent(new URLSearchParams(location.search).get("deployment") ?? "")}/screen/resume`);
-  const [startup, setStartup] = useState<Startup>();
+  const [startup, setStartup] = useState<Choice>();
   const [waiting, setWaiting] = useState(Boolean(app));
   const [active, setActive] = useState(false);
-  const interrupted = useRef(false);
+  const [interrupted, interrupt] = useState(false);
+  const boot = useRef<number | undefined>(undefined);
   const sequence = useRef(0);
-  const previous = useRef<string | null>(null);
+  const previous = useRef<Choice | undefined>(undefined);
   useEffect(() => {
     if (!app) return;
     const controller = new AbortController();
@@ -21,15 +24,26 @@ export function useScreenResume(app: CuelightApp | undefined, state: RuntimeStat
     let timer: number;
     const start = async () => {
       try {
-        const response = await fetch(path, { method: "POST", headers: app.headers(), credentials: "omit", redirect: "error",
-          signal: AbortSignal.any([signal, AbortSignal.timeout(2000)]) });
-        // Older Cable servers do not have this endpoint.
-        if (response.status >= 400 && response.status < 500) return setWaiting(false);
-        if (!response.ok) throw new Error(`Screen startup returned HTTP ${response.status}`);
-        const saved: Startup = await response.json();
-        if (!signal.aborted) setStartup(saved);
+        const saved = await withCancellation(signal, 2000, async request => {
+          // Reserve once, before the registration's asynchronous authentication.
+          // Retries reuse this ticket even when a response was lost.
+          if (!boot.current) {
+            const ticket = await app.sequence(request);
+            if (!ticket.ok) return ticket.status;
+            boot.current = (await ticket.json()).seq;
+          }
+          const response = await fetch(path, { method: "POST", headers: { ...app.headers(), "Content-Type": "application/json" },
+            body: JSON.stringify({ boot: boot.current }), credentials: "omit", redirect: "error", signal: request });
+          return response.ok ? await response.json() as Choice : response.status;
+        });
+        if (signal.aborted) return;
+        if (typeof saved === "number") {
+          if (saved >= 500) throw new Error(`Screen startup returned HTTP ${saved}`);
+          if (saved !== 404 && saved !== 405) console.warn("Screen startup rejected", saved);
+          return setWaiting(false);
+        }
+        setStartup(saved);
       } catch {
-        // Keep tuning available while the controller recovers.
         if (!signal.aborted) {
           setWaiting(false);
           timer = window.setTimeout(start, 5000);
@@ -43,38 +57,47 @@ export function useScreenResume(app: CuelightApp | undefined, state: RuntimeStat
   const presentation = "presentation" in state ? state.presentation : undefined;
   useLayoutEffect(() => {
     if (!startup || !presentation || active) return;
-    previous.current = startup.channelId;
-    if (startup.channelId && !interrupted.current) {
+    previous.current = startup;
+    if (startup.channelId && !interrupted && !signalId) {
       const occurrence = liveOccurrence(presentation, startup.channelId, Date.now());
       if (occurrence) apply({ type: "tune", occurrence });
     }
-    // Never persist or report the temporary guide before the tune commits.
     setActive(true);
     setWaiting(false);
-  }, [startup, presentation, active, apply]);
+  }, [startup, presentation, active, apply, interrupted, signalId]);
 
-  const [channelId, setChannelId] = useState<string | null>();
+  // Only a settled picture or the guide replaces the last choice. Keep the
+  // signal ID even when local input supersedes the same channel's cause.
+  const [write, setWrite] = useState<string>();
   useEffect(() => {
-    if (!active) return;
-    if (state.kind === "player-ready") setChannelId(state.occurrence.channelId);
-    else if (presentation && !("occurrence" in state)) setChannelId(null);
-  }, [active, presentation, state]);
+    const prior = previous.current;
+    if (!active || !prior || !presentation) return;
+    // A phone can supersede the saved signal before the new transport
+    // opens. Invalidate its cause immediately without claiming playback.
+    const opening = "occurrence" in state && state.kind !== "player-ready";
+    if (opening && !(signalId ? superseded : interrupted)) return;
+    const channelId = opening ? prior.channelId : state.kind === "player-ready" ? state.occurrence.channelId : null;
+    const causal = signalId ? !superseded : prior.causal && !interrupted && prior.channelId === channelId;
+    const choice = { channelId, signalId: signalId ?? prior.signalId, causal };
+    if (prior.channelId === channelId && prior.signalId === choice.signalId && prior.causal === causal) return;
+    previous.current = choice;
+    setWrite(JSON.stringify({ boot: boot.current, seq: ++sequence.current, ...choice }));
+  }, [active, presentation, state, signalId, superseded, interrupted]);
   useEffect(() => {
-    if (!app || !startup || !active || channelId === undefined || previous.current === channelId) return;
-    previous.current = channelId;
-    const body = JSON.stringify({ boot: startup.boot, seq: ++sequence.current, channelId });
+    if (!app || !write) return;
     let cancelled = false;
     let timer: number;
     const save = async () => {
       try {
         const response = await fetch(path, { method: "PUT", headers: { ...app.headers(), "Content-Type": "application/json" },
-          body, credentials: "omit", redirect: "error", keepalive: true, signal: AbortSignal.timeout(5000) });
-        if (response.ok || response.status < 500) return;
+          body: write, credentials: "omit", redirect: "error", keepalive: true, signal: AbortSignal.timeout(5000) });
+        if (response.ok) return;
+        if (response.status < 500) return console.warn("Screen choice rejected", response.status);
       } catch { /* Retry the latest choice after a disconnect. */ }
       if (!cancelled) timer = window.setTimeout(save, 5000);
     };
     void save();
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [active, app, channelId, path, startup]);
-  return { interrupted, waiting };
+  }, [app, path, write]);
+  return { startup, waiting, interrupted, interrupt };
 }

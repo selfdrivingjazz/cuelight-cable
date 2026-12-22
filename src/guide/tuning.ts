@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { accepted, boundedTitle, tunePayload, tuneType, type CableState, type LegacyReport, type SignalAck, type SignalExchange } from "../server/shared/tuning";
 import { AppAuthError, type CuelightApp } from "./cuelightApp";
 import { withCancellation } from "./cancel";
+import { useScreenResume } from "./resume";
 import { globalRemoteAction, type GlobalRemoteAction } from "./remoteActions";
 import type { Presentation } from "./presentation";
 import type { RuntimeState } from "./state";
@@ -31,6 +32,8 @@ interface PendingTune {
 export function useTuning(app: CuelightApp | undefined, state: RuntimeState, apply: (action: GlobalRemoteAction) => void,
   onAuthError: () => void, revalidate: (signal: AbortSignal) => Promise<Presentation | undefined>) {
   const [receipt, acknowledge] = useState<Receipt>();
+  const { startup, waiting, interrupted, interrupt } = useScreenResume(app, state, apply,
+    receipt?.ack.result === "accepted" ? receipt.ack.id : undefined, Boolean(receipt?.superseded));
   // A new playback report replaces the exchange, not the command. Retain
   // even a settled read until its signal is acknowledged or superseded.
   const pending = useRef<PendingTune | null>(null);
@@ -42,16 +45,17 @@ export function useTuning(app: CuelightApp | undefined, state: RuntimeState, app
     acknowledge(r => r && !r.superseded ? { ...r, superseded: true } : r);
   }, []);
   const localInput = useCallback(() => {
+    interrupt(true);
     pending.current?.controller.abort();
     supersedeReceipt();
-  }, [supersedeReceipt]);
-  const latest = useRef({ state, apply });
-  latest.current = { state, apply };
+  }, [interrupt, supersedeReceipt]);
+  const latest = useRef({ state, apply, startup, interrupted });
+  latest.current = { state, apply, startup, interrupted };
   const report = app && view(state);
   const target = receipt?.ack.status?.channelId;
   if (report && receipt?.ack.result === "accepted" && !receipt.superseded &&
       (target !== report.channel?.id || (!target && report.state !== "guide"))) supersedeReceipt();
-  const payload = report && JSON.stringify(report);
+  const payload = report && !(waiting && report.state === "guide") && JSON.stringify(report);
   useEffect(() => {
     if (!app || !payload) return;
     const controller = new AbortController();
@@ -86,6 +90,16 @@ export function useTuning(app: CuelightApp | undefined, state: RuntimeState, app
         const remaining = Date.parse(cmd.expiresAt) - Date.now();
         if (!(remaining > 0) || pending.current?.controller.signal.aborted) {
           return reply({ id, result: "ignored" });
+        }
+        // The previous page may have saved the step but lost its ack. Never
+        // compute another step relative to the channel just restored.
+        const { startup, interrupted } = latest.current;
+        if (startup?.signalId === id) {
+          const channel = "occurrence" in state ? state.occurrence.channelId : null;
+          if (interrupted || !startup.causal || startup.channelId !== channel || (payload.key === "Guide") !== !channel) {
+            return reply({ id, result: "ignored" });
+          }
+          return reply(accepted(id, channel ?? undefined));
         }
         let action = globalRemoteAction(state.presentation, state, payload.key);
         if ("channelId" in payload && (pending.current || action?.type !== "tune" || action.occurrence.channelId !== payload.channelId)) {
