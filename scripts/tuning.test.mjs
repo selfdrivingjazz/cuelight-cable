@@ -405,6 +405,83 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     assert.ok(!saved.includes(null));
   });
 
+  // Simulate actual response-body progress, including cancellation, on the
+  // browser clock. The first renewal trickles until its absolute deadline.
+  async function slowRenewals(page, seed) {
+    await page.addInitScript(seed => {
+      const fetch = window.fetch;
+      window.liveReads = 0;
+      window.trickleAborted = false;
+      window.fetch = async (url, init) => {
+        const response = await fetch(url, init);
+        if (!String(url).endsWith("/presentation") || !init.headers.get("X-Cable-Live")) return response;
+        const read = ++window.liveReads;
+        if (read === 1) return response;
+        const random = seed !== null;
+        if (random) seed = (1664525 * seed + 1013904223) >>> 0;
+        if (read > 3) {
+          if (!random) return response;
+          await new Promise(resolve => setTimeout(resolve, 1 + seed % 12000));
+          if (read === 4) return Response.json({});
+          if (read === 5 || (seed % 5 === 0 && read < 8)) return new Response(null, { status: 503 });
+          return response;
+        }
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        return new Response(new ReadableStream({
+          start(controller) {
+            const progress = setInterval(() => controller.enqueue(new Uint8Array([32])), 15000);
+            const finish = read === 3 && setTimeout(() => {
+              clearInterval(progress);
+              controller.enqueue(bytes);
+              controller.close();
+            }, random ? 35000 + seed % 10000 : 155000);
+            init.signal.addEventListener("abort", () => {
+              if (read === 2) window.trickleAborted = true;
+              clearInterval(progress);
+              clearTimeout(finish);
+              controller.error(init.signal.reason);
+            }, { once: true });
+            window.streamingRead = read;
+          },
+        }), { headers: response.headers });
+      };
+    }, seed);
+  }
+
+  await t.test("a 180-second trickle and slow retry hold the final picture through 600s and rejoin at 606s", async t => {
+    const { page, next, open, saved, reports } = await resumedScreen(t);
+    await slowRenewals(page, null);
+    let live = 0;
+    await page.route("**/presentation", route => {
+      if (!route.request().headers()["x-cable-live"]) return route.fulfill({ status: 503 });
+      const generated = [0, 270, 451][live++];
+      return route.fulfill(cutsWindow(generated, generated + 600, live === 1 ? "boot" : "fresh"));
+    });
+    const resumed = next(r => r.state.state === "playing");
+    await open();
+    await resumed;
+    await page.clock.fastForward(270_000);
+    await page.waitForFunction(() => window.streamingRead === 2);
+    for (let i = 0; i < 12; i++) await page.clock.fastForward(15_000);
+    assert.equal(await page.evaluate(() => window.trickleAborted), true);
+    await page.clock.fastForward(1000);
+    await page.waitForFunction(() => window.streamingRead === 3);
+    for (let i = 0; i < 9; i++) await page.clock.fastForward(15_000);
+    const picture = page.locator('[data-runtime-state="player-ready"] .player-viewport .cable-station-slate');
+    await picture.filter({ hasText: "boot 19" }).waitFor();
+    const last = await picture.elementHandle();
+    await page.clock.fastForward(15_000);
+    await page.clock.fastForward(4999);
+    assert.ok(await last.evaluate(el => el.isConnected));
+    assert.equal(await picture.textContent(), "boot 19");
+    const joined = next(r => r.state.state === "playing" && r.state.program === "fresh 20");
+    await page.clock.fastForward(1);
+    await joined;
+    assert.equal(await page.evaluate(() => Date.now()), start + 606_000);
+    assert.ok(reports.every(r => r.state.channel?.id === "Ad Break" && r.state.state !== "error"));
+    assert.ok(!saved.includes(null));
+  });
+
   for (const cached of [false, true]) {
     await t.test(`15 minutes of resumed ${cached ? "cached" : "streamed"} cuts keep coverage under jitter and failures`, async t => {
       const store = new Store(":memory:");
@@ -438,21 +515,7 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
         saved.push(route.request().postDataJSON().channelId);
         return route.fulfill({ status: 204 });
       });
-      // Reproducible network jitter on the browser clock, independent of
-      // Playwright's real-time connection to the test server.
-      await page.addInitScript(seed => {
-        const fetch = window.fetch;
-        let reads = 0;
-        window.fetch = async (url, init) => {
-          const response = await fetch(url, init);
-          if (!String(url).endsWith("/presentation") || !init.headers.get("X-Cable-Live") || ++reads === 1) return response;
-          seed = (1664525 * seed + 1013904223) >>> 0;
-          await new Promise(resolve => setTimeout(resolve, 1 + seed % 12000));
-          if (reads === 2) return Response.json({});
-          if (reads === 3 || (seed % 5 === 0 && reads < 6)) return new Response(null, { status: 503 });
-          return response;
-        };
-      }, cached ? 712 : 421);
+      await slowRenewals(page, cached ? 712 : 421);
       let live = 0, full = 0;
       await page.route("**/presentation", async route => {
         if (!route.request().headers()["x-cable-live"]) {
@@ -481,7 +544,8 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
         const until = Number(report.state.program.split(":")[0]);
         assert.ok(until >= start + (i + 1) * 30_000 + 60_000, `lost coverage at cut ${i} after ${live} reads: ${report.state.program}`);
       }
-      assert.ok(live >= 4 && full >= 3, `${live} live and ${full} full reads`);
+      assert.equal(await page.evaluate(() => window.trickleAborted), true);
+      assert.ok(live >= 6 && full >= 3, `${live} live and ${full} full reads`);
       assert.equal(streamed > 0, !cached);
       assert.ok(!saved.includes(null));
       assert.ok(reports.every(r => r.state.channel?.id === channelId && r.state.state !== "error"));

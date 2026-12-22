@@ -143,6 +143,7 @@ describe("Cable server presentation source", () => {
       Response.json(wire, { headers: { ...headers, "X-Cable-Until": new Date(now + 30_000).toISOString() } }),
       new Response(null, { status: 304, headers: { ...headers, "X-Cable-Until": new Date(now + 900_000).toISOString(),
         "X-Cable-Generated-At": new Date(now + 300_000).toISOString() } }),
+      new Response(null, { status: 304 }),
     ];
     const requests: Headers[] = [];
     const source = new CableServerSource("dep", async (_, init) => {
@@ -153,6 +154,11 @@ describe("Cable server presentation source", () => {
     for (let i = 0; i < 3; i++) await expect(loadPresentation(source)).rejects.toThrow("invalid presentation");
     expect(await loadPresentation(source)).toBe(first);
     expect(source.until).toBe(now + 900_000);
+    // A rollback can omit the headers after a prior 304 advanced the clock.
+    expect(await loadPresentation(source)).toBe(first);
+    expect(source.generatedAt).toBe(now + 300_000);
+    expect(source.until).toBe(now + 900_000);
+    expect(source.liveOnly).toBe(true);
     for (const request of requests.slice(1)) {
       expect(request.get("X-Cable-Live")).toBe("1");
       expect(request.get("If-None-Match")).toBe('"live"');

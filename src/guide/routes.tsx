@@ -150,10 +150,12 @@ export function RuntimeProvider({ children, session, linkError, source }: Runtim
       adopted = order;
       source = candidate;
       if (viewer) setSuspended(document.hidden);
+      const presentation = source instanceof CableServerSource && Number.isFinite(source.until)
+        ? { ...value, coverageEnd: source.until } : value;
       reducerDispatch(loaded
-        ? { type: "REFRESH_REVISION", presentation: value, now: Date.now(), holdChannel: Boolean(window.cuelightAssets && session?.app && value.assetRevision) }
-        : { type: "SYNC_REVISION", presentation: value });
-      loaded = value;
+        ? { type: "REFRESH_REVISION", presentation, now: Date.now(), holdChannel: Boolean(window.cuelightAssets && session?.app && presentation.assetRevision) }
+        : { type: "SYNC_REVISION", presentation });
+      loaded = presentation;
       backoff = 1000;
       if (source instanceof CableServerSource && source.liveOnly) {
         // Even if a trickle consumes the whole deadline, leave two slow

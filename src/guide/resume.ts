@@ -85,9 +85,13 @@ export function useScreenResume(app: CuelightApp | undefined, state: RuntimeStat
   const presentation = "presentation" in state ? state.presentation : undefined;
   useLayoutEffect(() => {
     if (!startup || !presentation || active) return;
-    previous.current = startup;
     const resume = !interrupted && !applied;
-    const occurrence = resume && startup.channelId ? liveOccurrence(presentation, startup.channelId, Date.now()) : undefined;
+    const now = Date.now();
+    const occurrence = resume && startup.channelId ? liveOccurrence(presentation, startup.channelId, now) : undefined;
+    // Registration can arrive after the guide ran out of data. Wait for the
+    // next window before deciding that a saved channel has gone off air.
+    if (resume && startup.channelId && !occurrence && presentation.coverageEnd !== undefined && now >= presentation.coverageEnd) return;
+    previous.current = startup;
     if (occurrence) apply({ type: "tune", occurrence });
     // Resolutions collected during a failed registration must survive the
     // read. In particular a local cancellation wins over a lost prior ack.

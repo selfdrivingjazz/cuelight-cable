@@ -324,7 +324,7 @@ export class CableServerSource implements PresentationSource {
       if (!this.snapshot || this.liveOnly || (!this.background && this.until - Date.now() <= 2 * listingsDeadline)) {
         headers.set("X-Cable-Live", "1");
       }
-      if (this.snapshot?.tag) headers.set("If-None-Match", this.snapshot.tag);
+      if (this.snapshot?.tag && this.until > Date.now() + minimumCoverage) headers.set("If-None-Match", this.snapshot.tag);
       response = await this.fetcher(`/api/deployments/${encodeURIComponent(this.deploymentId)}/presentation`, {
         cache: "no-store", headers, signal, priority: this.background ? "low" : "auto",
       });
@@ -344,14 +344,16 @@ export class CableServerSource implements PresentationSource {
       snapshot = ListingSnapshot.parse(payload, response.headers.get("ETag"), snapshot);
     }
     signal.throwIfAborted();
-    const live = response.headers.get("X-Cable-Live") === "1";
-    const generation = response.status === 304
-      ? Date.parse(response.headers.get("X-Cable-Generated-At") ?? snapshot.value.revision.generatedAt)
-      : Date.parse(snapshot.value.revision.generatedAt);
     const end = response.headers.get("X-Cable-Until");
+    const unchanged = response.status === 304;
+    const live = unchanged && end === null ? this.liveOnly : response.headers.get("X-Cable-Live") === "1";
+    const stamp = response.headers.get("X-Cable-Generated-At");
+    const generation = unchanged
+      ? stamp === null ? this.generatedAt : Date.parse(stamp)
+      : Date.parse(snapshot.value.revision.generatedAt);
     // Older servers only serve complete guides. Never invent coverage for a
     // partial response or treat a late response as proof a station is off air.
-    const until = end === null && !live ? Infinity : Date.parse(end ?? "");
+    const until = unchanged && end === null ? this.until : end === null && !live ? Infinity : Date.parse(end ?? "");
     if (!(generation >= this.generatedAt && until > Date.now() + minimumCoverage)) {
       throw new PresentationError("The Cable guide returned an invalid presentation.");
     }

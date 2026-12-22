@@ -43,6 +43,20 @@ describe("Cable runtime state", () => {
       .toMatchObject({ kind: "player-opening", occurrence: next });
   });
 
+  it("holds the picture beyond coverage, but honors a confirmed gap on refresh", () => {
+    const occurrence = presentationFixture.occurrences[0]!;
+    const now = Date.parse(occurrence.endsAt);
+    const presentation = { ...presentationFixture, occurrences: [occurrence], coverageEnd: now };
+    const playing = { kind: "player-ready" as const, presentation, occurrence };
+    for (const holdChannel of [false, true]) {
+      const held = runtimeReducer(playing, { type: "ADVANCE_LIVE", now, holdChannel });
+      expect(held).toBe(playing);
+      const gap = runtimeReducer(held, { type: "REFRESH_REVISION", now, holdChannel,
+        presentation: { ...presentation, coverageEnd: now + 600_000 } });
+      expect(gap.kind).toBe(holdChannel ? "player-failure" : "ready");
+    }
+  });
+
   it("preserves stale offline state and supports retry", () => {
     const stale = { ...presentationFixture, revision: { ...presentationFixture.revision, stale: true } };
     const state = runtimeReducer(initialRuntimeState, { type: "SYNC_REVISION", presentation: stale });

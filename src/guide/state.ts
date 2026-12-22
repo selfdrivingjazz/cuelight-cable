@@ -107,6 +107,10 @@ export function runtimeReducer(state: RuntimeState, action: RuntimeAction): Runt
 
 function reconcilePlayer(state: Extract<RuntimeState, { occurrence: Occurrence }>, presentation: Presentation, now: number, holdChannel?: boolean): RuntimeState {
   const occurrence = liveOccurrence(presentation, state.occurrence.channelId, now);
+  // No next cut beyond the fetched window says nothing about the station.
+  // Keep the mounted transport (including its last frame) and the tune until
+  // a refresh can actually resolve this boundary.
+  if (!occurrence && presentation.coverageEnd !== undefined && now >= presentation.coverageEnd) return state;
   if (!occurrence && holdChannel && presentation.channels.some(channel => channel.id === state.occurrence.channelId && channel.enabled)) {
     return { kind: "player-failure", presentation, occurrence: state.occurrence, message: "Off air", gap: true };
   }

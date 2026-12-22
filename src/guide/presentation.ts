@@ -47,7 +47,9 @@ export const presentationSchema = z.object({
   gallery: z.boolean().optional(),
   seekPolicy: seekSchema.optional(),
 });
-export type Presentation = z.infer<typeof presentationSchema>;
+// Only the transport can attest to coverage, including on a 304. The last
+// occurrence is not a horizon: a channel may have real gaps or spanning cuts.
+export type Presentation = z.infer<typeof presentationSchema> & { coverageEnd?: number };
 export type Channel = Presentation["channels"][number];
 export type Occurrence = Presentation["occurrences"][number];
 export type OccurrenceMedia = Occurrence["media"];
