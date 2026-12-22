@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { accepted, boundedTitle, tunePayload, tuneType, type CableState, type LegacyReport, type SignalAck, type SignalExchange } from "../server/shared/tuning";
+import { accepted, boundedTitle, remoteTunePayload, tunePayload, tuneType, type CableState, type LegacyReport, type SignalAck, type SignalExchange } from "../server/shared/tuning";
 import { AppAuthError, type CuelightApp } from "./cuelightApp";
 import { withCancellation } from "./cancel";
 import { useScreenResume } from "./resume";
@@ -7,16 +7,20 @@ import { globalRemoteAction, type GlobalRemoteAction } from "./remoteActions";
 import type { Presentation } from "./presentation";
 import type { RuntimeState } from "./state";
 
-function view(state: RuntimeState): CableState | undefined {
+function view(state: RuntimeState, savedChannelId: string | null | undefined): CableState | undefined {
   if (state.kind === "boot" || state.kind === "revision-loading") return;
   if (state.kind === "error") return { state: "error" };
-  if (!("occurrence" in state)) return { state: "guide" };
-  const { channelId, title } = state.occurrence;
-  const channel = state.presentation.channels.find(c => c.id === channelId);
-  if (!channel) return { state: "error" };
+  // A channel that is opening or failed to save is not the return target.
+  const saved = savedChannelId && state.presentation.channels.find(c => c.id === savedChannelId && c.enabled);
+  const resumeLabel = savedChannelId === undefined ? undefined : saved ? boundedTitle(`${saved.number} ${saved.name}`, 512) : "Guide";
+  if (!("occurrence" in state)) return { state: "guide", resumeLabel };
+  const { channelId, title, id: programId, media } = state.occurrence;
+  const channel = saved && saved.id === channelId ? saved : state.presentation.channels.find(c => c.id === channelId);
+  if (!channel) return { state: "error", resumeLabel };
   const { id, name, number } = channel;
   return { state: state.kind === "player-ready" ? "playing" : state.kind === "player-failure" ? "error" : "opening",
-    channel: { id, name: boundedTitle(name, 512), number }, program: boundedTitle(title, 2048) };
+    channel: { id, name: boundedTitle(name, 512), number }, program: boundedTitle(title, 2048),
+    programId, mediaId: media.kind === "slate" ? undefined : media.mediaId, resumeLabel };
 }
 
 interface Receipt { ack: SignalAck; legacy: boolean; superseded?: boolean }
@@ -36,7 +40,7 @@ interface PendingTune {
 export function useTuning(app: CuelightApp | undefined, state: RuntimeState, apply: (action: GlobalRemoteAction) => void,
   onAuthError: () => void, revalidate: (signal: AbortSignal) => Promise<Presentation | undefined>) {
   const [receipt, acknowledge] = useState<Receipt>();
-  const { ledger, record, waiting, registration, interrupted, interrupt } = useScreenResume(app, state, apply);
+  const { ledger, record, waiting, registration, interrupted, interrupt, savedChannelId } = useScreenResume(app, state, apply);
   const deferred = useRef<DeferredTune | null>(null);
   // A new playback report replaces the exchange, not the command. Retain
   // even a settled read until its signal is acknowledged or superseded.
@@ -65,7 +69,7 @@ export function useTuning(app: CuelightApp | undefined, state: RuntimeState, app
   }, [interrupt, record, supersedeReceipt]);
   const latest = useRef({ state, apply, ledger, interrupted });
   latest.current = { state, apply, ledger, interrupted };
-  const report = app && view(state);
+  const report = app && view(state, savedChannelId);
   const target = receipt?.ack.status?.channelId;
   if (report && receipt?.ack.result === "accepted" && !receipt.superseded &&
       (target !== report.channel?.id || (!target && report.state !== "guide"))) supersedeReceipt();
@@ -79,8 +83,12 @@ export function useTuning(app: CuelightApp | undefined, state: RuntimeState, app
     const causal = ack?.result === "accepted" && !receipt?.superseded;
     const exchange: SignalExchange = { state, waitSeconds: 10, ack: receipt?.legacy ? undefined : ack,
       causedBy: causal && !receipt?.legacy ? ack.id : undefined };
-    const legacy: LegacyReport = receipt?.legacy ? { ...state, ack: receipt.ack.id,
-      ackChannelId: target as string | undefined, rejected: !causal } : state;
+    const legacy: LegacyReport = { state: state.state, channel: state.channel, program: state.program };
+    if (receipt?.legacy) {
+      legacy.ack = receipt.ack.id;
+      legacy.ackChannelId = target as string | undefined;
+      legacy.rejected = !causal;
+    }
     let timer: number;
     const poll = async () => {
       try {
@@ -108,9 +116,10 @@ export function useTuning(app: CuelightApp | undefined, state: RuntimeState, app
           acknowledge({ ack, legacy: cmd.legacy });
         };
         if (cmd.stale) return reply({ id, result: "ignored" });
-        if (cmd.type !== tuneType) return reply({ id, result: "unsupported" });
+        const schema = cmd.type === tuneType ? tunePayload : cmd.type === "remote.tune.v1" ? remoteTunePayload : undefined;
+        if (!schema) return reply({ id, result: "unsupported" });
         const { state, apply } = latest.current;
-        const payload = tunePayload.safeParse(cmd.payload).data;
+        const payload = schema.safeParse(cmd.payload).data;
         if (!payload) return reply({ id, result: "failed" });
         const remaining = Date.parse(cmd.expiresAt) - Date.now();
         if (!(remaining > 0) || pending.current?.controller.signal.aborted || deferred.current?.superseded) {

@@ -3,14 +3,25 @@ import type { components } from "../../cuelight-api.d.ts";
 
 export const tuneType = "cable.tune.v1";
 const channelId = z.string().min(1).max(80);
+const direction = z.enum(["Guide", "ChannelUp", "ChannelDown"]);
 export const tunePayload = z.union([
-  z.strictObject({ key: z.enum(["Guide", "ChannelUp", "ChannelDown"]) }),
+  z.strictObject({ key: direction }),
   z.strictObject({ key: z.string().regex(/^ChannelNumber:[1-9][0-9]{0,3}$/), channelId }),
 ]);
-export const cableState = z.strictObject({
+// A phone restoring the guide has a key, not the lineup's channel UUID.
+// Keep this separate from the pinned channel required for Cable MCP tunes.
+export const remoteTunePayload = z.strictObject({
+  key: z.union([direction, z.string().regex(/^ChannelNumber:[0-9]{1,3}$/)]),
+});
+const picture = z.strictObject({
   state: z.enum(["guide", "opening", "playing", "error"]),
   channel: z.strictObject({ id: channelId, number: z.int().min(1).max(9999), name: z.string().min(1).max(512) }).optional(),
   program: z.string().max(2048).optional(),
+});
+export const cableState = picture.extend({
+  programId: z.string().min(1).max(128).optional(),
+  mediaId: z.string().min(1).max(80).optional(),
+  resumeLabel: z.string().min(1).max(512).optional(),
 });
 export type CableState = z.infer<typeof cableState>;
 export type SignalAck = components["schemas"]["SignalAck"];
@@ -42,7 +53,7 @@ export function accepted(id: string, channelId?: string): SignalAck {
 }
 
 // Control 0.5.2 and guides already open during the upgrade.
-export const legacyReport = cableState.extend({
+export const legacyReport = picture.extend({
   ack: z.string().max(64).optional(), ackChannelId: channelId.optional(), rejected: z.boolean().optional(),
 });
 export type LegacyReport = z.infer<typeof legacyReport>;

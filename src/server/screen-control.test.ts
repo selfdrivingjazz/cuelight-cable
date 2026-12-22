@@ -57,6 +57,9 @@ it("reports an old guide's same-channel receipt without confirming the sender ca
 it("reports actual phone playback without a cause but not stale, malformed or other-program state", async () => {
   const now = (reply: object) => controlGuide(async () => ({ ...screen, delivery: "unknown", ...reply }), { node, mediaId }, signalId);
   expect(await now({ seq: 1, state: playing.state })).toEqual({ node, nodeId, confirmed: true, ...playing.state });
+  const cut = { ...playing.state, programId: `${randomUUID()}:3`, mediaId: randomUUID(), resumeLabel: "22 Forecast" };
+  expect(await now({ seq: 2, state: cut })).toEqual({ node, nodeId, confirmed: true, ...cut });
+  expect(await now({ seq: 3, state: { state: "guide", mediaId: cut.mediaId } })).toMatchObject({ confirmed: false, state: "unknown" });
   expect(await now({})).toMatchObject({ confirmed: false, state: "unknown" });
   expect(await now({ seq: 1, state: { state: "playing" } })).toMatchObject({ confirmed: false, state: "unknown" });
   expect(await now({ mediaId: randomUUID(), seq: 1, state: playing.state })).toEqual({ node, nodeId, confirmed: false, state: "not_assigned" });

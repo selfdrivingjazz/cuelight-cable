@@ -10,6 +10,10 @@ guide keeps it there on the next restart. Cable remembers this per screen and de
 even with a fresh browser profile. Deleted, retired or off-air channels open the guide.
 Preview and viewer links do not change what a screen remembers.
 
+When **Play now** interrupts Cable, **Back to TV** on the phone remote or
+dashboard rejoins the saved channel live. Tuning another channel ends the
+interruption and goes straight to that channel.
+
 Cable stores schedules and screen choices in SQLite. Media and playlists live in Cuelight: blocks store
 Cuelight playlist and media ids, the Cable server reads their metadata through the Cuelight
 operator API, and Cable streams media with the screen's app token or plays
@@ -225,11 +229,9 @@ The gateway bearer alone cannot execute a tool.
 For a shared kiosk, set `kioskSubject` (for example `kiosk:lobby`) on the
 delegating principal and on both corresponding control grants. The gateway
 must sign that exact `sub` with `role: kiosk` and `via: service:NAME`.
-Within the grant’s scopes the kiosk can list channels, create one, append
-or reorder its lineup, tune one screen and check what’s playing. It cannot
-retire or delete even a channel it created. Discovery marks eligible tools
-with `_meta["mcp/kiosk"]`. Control receives the kiosk role for imports and
-screen changes, so enable the program grant before switching the gateway.
+Cable allows a kiosk to `tune` only. Discovery marks that tool with
+`_meta["mcp/kiosk"]`. Enable the program grant on control before switching
+the gateway. **Back to TV** uses control’s `clear_override` directly.
 
 | Scope | Operations |
 |---|---|
@@ -258,12 +260,15 @@ For `screen_update`, use version 0 for a screen without saved choices and
 `skins` lists installed IDs; installing a package is a local operation.
 
 Use `tune` with `{"node":"mars37","channel":"DooM tv"}` or a channel number.
-Instead of `channel`, pass `direction` (`up`, `down` or `guide`). If the
-screen isn't on Cable this replaces its assignment with the published guide.
+Instead of `channel`, pass `direction` (`up`, `down` or `guide`). A tune ends
+any temporary override. If the screen normally shows something other than
+Cable, tuning replaces that assignment with the published guide.
 Check `confirmed` or call `now_playing` with `{"node":"mars37"}`. A pending
 command expires after 45 seconds; a report older than 25 seconds is unknown.
 The editor API uses `POST /api/deployments/{id}/tune` with the same body and
 `GET /api/deployments/{id}/now-playing?node=mars37`. Phone input can stay off.
+On updated guides, `programId` identifies the on-air cut, `mediaId` identifies
+its library item (absent for slates), and `resumeLabel` names the saved choice.
 
 Give the signed control bridge below `node_signal`, `program_state` and
 `launch_program` scopes. Set `programMediaId` to this deployment’s published

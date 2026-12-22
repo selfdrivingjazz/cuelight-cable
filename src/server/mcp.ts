@@ -92,7 +92,6 @@ export async function executeChannel(ctx: Context, deployment: string, actor: Ac
     const rows = store.listChannels(deployment).filter(c => !input.channelId || c.id === input.channelId);
     const { items, nextOffset } = page(rows, input);
     const channels = await summaries(ctx, deployment, items, !!input.channelId);
-    if (actor.kioskSubject) audit(store, actor, deployment, op, "ok", { attempted: input });
     return { channels, nextOffset };
   }
   if (op === "channel_get") return scopedChannel(store, deployment, input.channelId);
@@ -227,8 +226,7 @@ export async function mcpRequest(request: Request, access: Access, ctx: Context)
       if (!Object.hasOwn(operations, op) || !permitted(grant, op as Operation)) throw new Denied();
       const policy = operations[op as Operation];
       if (policy.role === "organizer" && !actor.organizer) throw new Denied();
-      if (actor.kioskSubject && (!kioskOperations.includes(op as Operation) || op === "channel_create" &&
-          Object.keys(args).some(key => !["name", "number", "callsign", "description", "first", "last"].includes(key)))) throw new Denied();
+      if (actor.kioskSubject && !kioskOperations.includes(op as Operation)) throw new Denied();
       const call = { op, input: policy.input.parse(args) } as Call;
       const data = channelCall(call) ? await executeChannel(ctx, grant.deployment, actor, call)
         : await executeAction(ctx, grant.deployment, actor, call);

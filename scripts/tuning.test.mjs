@@ -157,6 +157,7 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     assert.equal(playing.ack, "1");
     assert.equal(playing.channel.number, 2);
     assert.equal(playing.program, "Local weather");
+    assert.equal("mediaId" in playing || "programId" in playing || "resumeLabel" in playing, false);
     assert.equal(guide.state, "guide");
     await page.close();
   });
@@ -226,7 +227,7 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     });
     const reports = [];
     const polls = new EventEmitter();
-    let pending;
+    let pending, queued, generation = 8;
     await page.route("**/signals:exchange", route => {
       const request = route.request();
       assert.equal(request.headers().authorization, "Bearer test");
@@ -234,6 +235,10 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
       assert.ok(body.seq > lastLegacySeq, "a slow screen clock must not put reports behind the legacy guide");
       assert.ok(Buffer.byteLength(JSON.stringify(body.state)) <= 8192);
       reports.push(body);
+      // A tune that restored the guide is already in the new assignment's
+      // mailbox. It stays there if an opening report cancels the first poll.
+      if (queued && body.ack?.id !== queued.id) return route.fulfill({ json: { generation, signal: queued } });
+      queued = undefined;
       pending = route;
       polls.emit("exchange", body);
     });
@@ -250,13 +255,22 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
       await ready;
     };
     const send = async (payload, predicate, overrides = {}) => {
-      const signal = { id: crypto.randomUUID(), generation: 8, expiresAt: new Date(now + 45_000).toISOString(), type: "cable.tune.v1", payload, ...overrides };
+      const signal = { id: crypto.randomUUID(), generation, expiresAt: new Date(now + 45_000).toISOString(), type: "cable.tune.v1", payload, ...overrides };
       const result = next(r => r.ack?.id === signal.id && predicate(r));
-      await pending.fulfill({ json: { generation: 8, signal } });
+      await pending.fulfill({ json: { generation, signal } });
       await result;
       return reports.at(-1);
     };
-    return { page, reports, phone, startScreen, send, next, reply: signal => pending.fulfill({ json: { generation: 8, signal } }) };
+    const restore = async (signal, when = now) => {
+      await page.goto("about:blank");
+      generation += 2; // Override, then restored base.
+      await page.clock.setFixedTime(new Date(when));
+      if (signal) queued = { ...signal, generation, expiresAt: new Date(when + 45_000).toISOString() };
+      const playing = next(r => r.state.state === "playing" && r.ack?.id === signal?.id);
+      await page.goto(`${server.resolvedUrls.local[0]}guide/?deployment=screen#cuelight-token=test&cuelight-api=https://cue.test`);
+      return playing;
+    };
+    return { page, reports, phone, startScreen, send, next, restore, reply: signal => pending.fulfill({ json: { generation, signal } }) };
   }
 
   async function watchListings(page) {
@@ -832,10 +846,13 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     const began = performance.now();
     const created = await call("channel_create", { name: "Marble Run", number: 15 });
     for (const { channelId } of [created, empty]) {
-      await call("lineup_add", { channelId, version: 1, mediaId: crypto.randomUUID() });
+      const mediaId = crypto.randomUUID();
+      await call("lineup_add", { channelId, version: 1, mediaId });
       const result = await call("tune", { node: "Screen", channel: channelId === created.channelId ? "Marble Run" : 14 });
       assert.equal(result.confirmed, true, JSON.stringify(result));
       assert.equal(result.channel.id, channelId);
+      assert.equal(result.mediaId, mediaId);
+      assert.equal(result.programId, reports.at(-1).state.programId);
       if (channelId === created.channelId) {
         const elapsed = performance.now() - began;
         t.diagnostic(`MCP create + add + confirmed playback: ${Math.round(elapsed)} ms`);
@@ -922,6 +939,72 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
     await page.getByRole("button", { name: "Try again" }).click();
     assert.equal((await ready).state.channel.id, "Ad Break");
     assert.ok(!reports.some(r => r.state.state === "guide"));
+  });
+
+  const savedChoice = (page, channel) => page.waitForResponse(r => r.url().endsWith("/screen/resume") &&
+    r.request().method() === "PUT" && r.request().postDataJSON().channelId === channel && r.ok());
+  async function interruptedScreen(t) {
+    const session = await screen();
+    const { page, startScreen, send } = session;
+    t.after(() => page.close());
+    await page.route("https://forecast.test/", route => route.fulfill({ contentType: "text/html", body: "Forecast" }));
+    await startScreen();
+    const saved = savedChoice(page, "Ad Break");
+    const first = await send({ key: "ChannelNumber:1", channelId: "Ad Break" }, r => r.state.state === "playing");
+    await saved;
+    assert.equal(first.state.resumeLabel, "1 Ad Break");
+    assert.equal(first.state.programId, "a");
+    assert.equal(first.causedBy, first.ack.id);
+    return session;
+  }
+
+  await t.test("Back to TV opens the saved channel's live cut, not the interrupted cut or its cause", async t => {
+    const { restore } = await interruptedScreen(t);
+    const resumed = await restore(undefined, start + 9000);
+    assert.equal(resumed.state.channel.id, "Ad Break");
+    assert.equal(resumed.state.programId, "b");
+    assert.equal(resumed.state.program, "Second");
+    assert.equal(resumed.state.mediaId, undefined);
+    assert.equal(resumed.state.resumeLabel, "1 Ad Break");
+    assert.equal(resumed.causedBy, undefined);
+    assert.equal(resumed.ack, undefined);
+  });
+
+  await t.test("a pinned tune ending an override confirms only playback caused by its own signal", async t => {
+    const { restore } = await interruptedScreen(t);
+    const node = "Room", nodeId = crypto.randomUUID(), mediaId = crypto.randomUUID(), requestId = crypto.randomUUID();
+    const result = await controlGuide(async (op, args) => {
+      assert.equal(op, "node_signal");
+      assert.equal(args.ensureMediaId, mediaId);
+      const actual = await restore({ id: args.requestId, type: args.type, payload: args.payload });
+      return { ...actual, node, nodeId, mediaId, generation: 10, signalId: args.requestId, delivery: actual.ack.result };
+    }, { node, mediaId, key: "ChannelNumber:2", channelId: "Forecast" }, requestId);
+    assert.equal(result.confirmed, true);
+    assert.equal(result.channel.id, "Forecast");
+    assert.equal(result.mediaId, "site");
+  });
+
+  await t.test("a phone tune ending an override reaches the restored guide's mailbox once", async t => {
+    const { page, restore, send } = await interruptedScreen(t);
+    const type = "remote.tune.v1";
+    const command = { type, payload: { key: "ChannelUp" }, id: crypto.randomUUID() };
+    const saved = savedChoice(page, "Forecast");
+    const up = await restore(command);
+    await saved;
+    assert.equal(up.state.resumeLabel, "2 Forecast");
+    assert.equal(up.state.programId, "site");
+    assert.equal(up.state.mediaId, "site");
+    assert.equal(up.state.channel.id, "Forecast");
+    assert.equal(up.causedBy, up.ack.id);
+    assert.deepEqual(up.ack.status, { channelId: "Forecast" });
+    const replay = await restore(command);
+    assert.equal(replay.state.channel.id, "Forecast");
+    assert.equal(replay.causedBy, up.ack.id);
+    const dial = await send({ key: "ChannelNumber:001" }, r => r.state.state === "playing" && r.state.resumeLabel === "1 Ad Break", { type });
+    assert.equal(dial.state.channel.id, "Ad Break");
+    assert.equal(dial.causedBy, dial.ack.id);
+    const guide = await send({ key: "Guide" }, r => r.state.state === "guide" && r.state.resumeLabel === "Guide", { type });
+    assert.deepEqual(guide.ack.status, { guide: true });
   });
 
   await t.test("a schedule gap at boot clears the saved channel and stays on the guide", async t => {
@@ -1220,6 +1303,9 @@ test("a channel flip, not a new media element, starts the tuning sequence", asyn
       [{ key: "ChannelUp" }, { type: "slides.next" }, "unsupported"],
       [{ key: "ChannelNumber:1", channelId: "Forecast" }, {}, "failed"],
       [{ key: "ChannelNumber:1" }, {}, "failed"],
+      [{ key: "ChannelNumber:1", channelId: "Ad Break" }, { type: "remote.tune.v1" }, "failed"],
+      [{ key: "Enter" }, { type: "remote.tune.v1" }, "failed"],
+      [{ key: "ChannelUp" }, { type: "remote.tune.v1", generation: 7 }, "ignored"],
       [{ key: "ChannelUp", extra: true }, {}, "failed"],
     ]) {
       const body = await send(payload, () => true, overrides);

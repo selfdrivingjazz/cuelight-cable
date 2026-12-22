@@ -45,7 +45,7 @@ export async function controlGuide(call: Call, { node, mediaId, key, channelId }
       }
     }
     const view = cableState.safeParse(current.state).data;
-    if (!seq || !view || (view.state === "guide" && (view.channel || view.program)) ||
+    if (!seq || !view || (view.state === "guide" && (view.channel || view.program !== undefined || view.programId || view.mediaId)) ||
         ((view.state === "playing" || view.state === "opening") && !view.channel)) {
       return unconfirmed(key ? "error" : "unknown");
     }

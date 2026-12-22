@@ -19,6 +19,7 @@ function supersede(ledger: Ledger) {
 export function useScreenResume(app: CuelightApp | undefined, state: RuntimeState, apply: (action: GlobalRemoteAction) => void) {
   const [path] = useState(() => `/api/deployments/${encodeURIComponent(new URLSearchParams(location.search).get("deployment") ?? "")}/screen/resume`);
   const [startup, setStartup] = useState<ScreenChoice>();
+  const [saveFailed, setSaveFailed] = useState(false);
   const [ledger, setLedger] = useState<Ledger>([]);
   const [applied, setApplied] = useState(false);
   const [waiting, setWaiting] = useState(Boolean(app));
@@ -107,20 +108,21 @@ export function useScreenResume(app: CuelightApp | undefined, state: RuntimeStat
 
   // Only a settled picture or the guide replaces the last choice. Keep the
   // signal ID even when local input supersedes the same channel's cause.
-  const [write, setWrite] = useState<string>();
+  const [write, setWrite] = useState<{ channelId: string | null; body: string }>();
+  const channelId = state.kind === "player-ready" ? state.occurrence.channelId
+    : presentation && !("occurrence" in state) ? null
+    : write ? write.channelId : startup?.channelId;
   useEffect(() => {
     const prior = previous.current;
-    if (!active || !prior) return;
-    const channelId = state.kind === "player-ready" ? state.occurrence.channelId
-      : presentation && !("occurrence" in state) ? null : prior.channelId;
+    if (!active || !prior || channelId === undefined) return;
     if (prior.channelId === channelId && prior.ledger === ledger) return;
     if (prior.channelId !== channelId && ledger.some(entry => entry.causal && entry.channelId !== channelId)) {
       setLedger(supersede);
       return;
     }
     previous.current = { channelId, ledger };
-    setWrite(JSON.stringify({ boot: boot.current, seq: ++sequence.current, channelId, ledger }));
-  }, [active, presentation, state, ledger]);
+    setWrite({ channelId, body: JSON.stringify({ boot: boot.current, seq: ++sequence.current, channelId, ledger }) });
+  }, [active, channelId, ledger]);
   useEffect(() => {
     if (!app || !write) return;
     let cancelled = false;
@@ -128,14 +130,22 @@ export function useScreenResume(app: CuelightApp | undefined, state: RuntimeStat
     const save = async () => {
       try {
         const response = await fetch(path, { method: "PUT", headers: { ...app.headers(), "Content-Type": "application/json" },
-          body: write, credentials: "omit", redirect: "error", keepalive: true, signal: AbortSignal.timeout(5000) });
+          body: write.body, credentials: "omit", redirect: "error", keepalive: true, signal: AbortSignal.timeout(5000) });
+        if (cancelled) return;
+        setSaveFailed(!response.ok);
         if (response.ok) return;
         if (response.status < 500) return console.warn("Screen choice rejected", response.status);
-      } catch { /* Retry the latest choice after a disconnect. */ }
-      if (!cancelled) timer = window.setTimeout(save, 5000);
+      } catch {
+        if (cancelled) return;
+        setSaveFailed(true);
+      }
+      timer = window.setTimeout(save, 5000);
     };
     void save();
     return () => { cancelled = true; window.clearTimeout(timer); };
   }, [app, path, write]);
-  return { ledger, record, waiting, registration, interrupted, interrupt };
+  // Publish the same choice we send to SQLite. A successful save must not
+  // cancel a mailbox read or issue a second receipt for the same picture.
+  const savedChannelId = active && !saveFailed ? channelId : undefined;
+  return { ledger, record, waiting, registration, interrupted, interrupt, savedChannelId };
 }

@@ -110,7 +110,7 @@ describe("Cable MCP", () => {
     expect(store.listDeployments()).toHaveLength(2);
   });
 
-  it("limits signed kiosks even on their own channels and forwards attribution to control", async () => {
+  it("limits signed kiosks to tuning and forwards attribution to control", async () => {
     const node = "Lobby", nodeId = randomUUID();
     const send = vi.fn<ControlScreen>().mockResolvedValue({ node, nodeId, state: "guide", confirmed: true });
     const imported = vi.fn<ImportMedia>().mockResolvedValue({ id: randomUUID() });
@@ -124,27 +124,33 @@ describe("Cable MCP", () => {
       return rpc("organizer-mount", op, args, `${token}.${sign(null, Buffer.from(token), keys.privateKey).toString("base64url")}`);
     };
     const denied = { error: "Permission denied" };
-    expect(await call("channels", {}, "kiosk", "kiosk:other")).toEqual(denied);
-    expect(await call("channel_create", { name: "Hidden", standby: true })).toEqual(denied);
-    const { channelId } = await call("channel_create", { name: "New show" });
-    const added = await call("lineup_add", { channelId, version: 1, webUrl: "https://example.org/movie" });
-    expect(imported.mock.calls[0]?.[0].kioskSubject).toBe(sub);
-    const itemId = added.lineup[0].id;
-    expect(await call("lineup_reorder", { channelId, version: 2, order: [itemId] })).toMatchObject({ version: 3 });
-    expect((await call("channels", { channelId })).channels[0].name).toBe("New show");
-    await call("tune", { node, channel: "New show" });
-    await call("now_playing", { node });
-    expect(send.mock.calls.map(([actor]) => actor.kioskSubject)).toEqual([sub, sub]);
-    const target = { channelId, version: 3 };
-    for (const op of ["channel_retire", "channel_delete", "lineup_remove", "channel_update", "guide_publish"]) {
-      expect(await call(op, op === "lineup_remove" ? { ...target, itemId } : target)).toEqual(denied);
+    const { channelId } = await rpc("alice", "channel_create", { name: "New show" });
+    const target = { channelId, version: 1 };
+    const tune = { node, channel: "New show" };
+    expect(await call("tune", tune, "kiosk", "kiosk:other")).toEqual(denied);
+    expect(await call("tune", tune, "organizer")).toEqual(denied);
+    expect(await call("tune", tune)).toMatchObject({ nodeId, confirmed: true });
+    expect(await call("now_playing", { node })).toEqual(denied);
+    expect(await call("channels", {})).toEqual(denied);
+    expect(await call("channel_create", { name: "New channel" })).toEqual(denied);
+    expect(await call("lineup_add", { ...target, webUrl: "https://example.org/movie" })).toEqual(denied);
+    for (const op of ["lineup_reorder", "channel_retire", "channel_delete", "lineup_remove", "channel_update", "guide_publish"]) {
+      expect(await call(op, target)).toEqual(denied);
     }
-    expect(await call("channel_retire", target, "organizer")).toEqual(denied);
-    expect(store.channel(channelId)).toMatchObject({ version: 3, enabled: true });
+    expect(imported).not.toHaveBeenCalled();
+    expect(send.mock.calls.map(([actor]) => actor.kioskSubject)).toEqual([sub]);
+    expect(store.channel(channelId)).toMatchObject({ version: 1, enabled: true });
     const audit = store.db.prepare("SELECT operation,outcome FROM cable_audit WHERE actor=? ORDER BY id").all(JSON.stringify([issuer, sub]));
-    expect(audit.filter(row => row.outcome === "ok").map(row => row.operation)).toEqual(
-      ["channel_create", "lineup_add", "lineup_reorder", "channels", "tune", "now_playing"]);
-    expect(audit.filter(row => row.outcome === "denied")).toHaveLength(6);
+    expect(audit.filter(row => row.outcome === "ok").map(row => row.operation)).toEqual(["tune"]);
+    expect(audit.filter(row => row.outcome === "denied")).toHaveLength(10);
+    const eligible: string[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await rpc("organizer-mount", "", { cursor });
+      for (const tool of page.tools) if (tool._meta?.["mcp/kiosk"]) eligible.push(tool.name);
+      cursor = page.nextCursor;
+    } while (cursor);
+    expect(eligible).toEqual(["tune"]);
   });
   it("binds block and program writes to the real parent, shares ETags and rolls back the entire audit transaction", async () => {
     const { rpc, store, other, app } = harness();

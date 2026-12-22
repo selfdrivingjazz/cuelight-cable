@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import type { Grant } from "./access.ts";
 import { overridesSchema, skinId } from "./shared/manifest.ts";
-import { screenChoice } from "./shared/tuning.ts";
+import { cableState, screenChoice } from "./shared/tuning.ts";
 import * as schema from "./schemas.ts";
 import { assetRequest } from "./assets.ts";
 import { playlistSlot } from "./domain.ts";
@@ -34,8 +34,8 @@ const tuneRequest = screenQuery.extend({
 }).refine(input => (input.channel === undefined) !== (input.direction === undefined));
 export const screenStatus = z.object({ node: z.string(), nodeId: z.uuid(), confirmed: z.boolean(),
   state: z.enum(["guide", "playing", "opening", "error", "unknown", "not_assigned", "unsupported", "pending"]),
-  channel: z.object({ id: z.string(), number: z.int(), name: z.string() }).optional(),
-  program: z.string().optional(), message: z.string().optional() });
+  channel: cableState.shape.channel, program: cableState.shape.program, programId: cableState.shape.programId,
+  mediaId: cableState.shape.mediaId, resumeLabel: cableState.shape.resumeLabel, message: z.string().optional() });
 const lineupPath = "/api/channels/:id/lineup";
 const lineupSource = z.strictObject({ mediaId: z.uuid(), title: id.max(100).optional() });
 const lineupOrder = z.strictObject({ order: z.array(z.uuid()).min(1).max(100) });
@@ -133,7 +133,7 @@ function operation<T extends z.ZodObject>(route: RouteName, scope: Scope, effect
 }
 export const operations = {
   prepare_editor_playlist: operation("mcp", "editor_prepare", "update", "Find this channel’s playlists or convert its media schedule to a playlist.", z.strictObject({ channelId })),
-  tune: operation("tune", "tune", "tune", "Tune one screen. Give either channel (number or exact name) or direction (up, down, guide). Replaces non-Cable content. Only confirmed=true verifies the change.", tuneRequest),
+  tune: operation("tune", "tune", "tune", "Tune one screen. Give either channel (number or exact name) or direction (up, down, guide). Ends any override and replaces non-Cable content. Only confirmed=true verifies the change.", tuneRequest),
   now_playing: operation("now_playing", "tune", "read", "Read the screen’s current Cable channel and program or guide state.", screenQuery),
   channels: operation("channels", "read", "read", "List numbers, now and next. Pass nextOffset as offset for more. Pass channelId to see the ordered lineup and item IDs.", z.strictObject({ channelId: channelId.optional(), ...list })),
   channel_get: operation("channel_get", "read", "read", "Read channel settings and version.", z.strictObject({ channelId })),
@@ -176,7 +176,7 @@ export const operations = {
 export type Operation = keyof typeof operations;
 export type Args<K extends Operation> = z.output<(typeof operations)[K]["input"]>;
 export const names = Object.keys(operations) as Operation[];
-export const kioskOperations: readonly Operation[] = ["channels", "channel_create", "lineup_add", "lineup_reorder", "tune", "now_playing"];
+export const kioskOperations: readonly Operation[] = ["tune"];
 export const tools: Tool[] = names.map(name => {
   const { description, input, role, effect } = operations[name];
   return { name, description, inputSchema: z.toJSONSchema(input, { io: "input" }) as Tool["inputSchema"],
